@@ -21,12 +21,18 @@ class HistoryRecordTile extends StatelessWidget {
     this.busy = false,
     this.selected,
     this.onToggleSelect,
+    this.onHandoff,
   });
 
   final History history;
   final VoidCallback onPlay;
   final VoidCallback onDetails;
   final Future<void> Function() onDelete;
+
+  /// Batch 289 (#7): send this record's stopping point
+  /// to another device on the LAN. Null hides the
+  /// menu entry.
+  final VoidCallback? onHandoff;
   final CollectType collectType;
   final ValueChanged<CollectType>? onChangeCollect;
   final BorderRadius borderRadius;
@@ -276,6 +282,11 @@ class HistoryRecordTile extends StatelessWidget {
             onPressed: onDetails,
             label: S.t('番剧详情'),
           ),
+          if (onHandoff != null)
+            AnikumoMenuItem(
+              onPressed: onHandoff,
+              label: S.t('发送到设备'),
+            ),
           SubmenuButton(
             menuChildren: [
               for (final type in CollectType.values)

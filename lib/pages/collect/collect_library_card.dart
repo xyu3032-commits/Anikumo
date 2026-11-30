@@ -29,10 +29,26 @@ Widget _selectionBadge(BuildContext context, bool selected) {
   );
 }
 
+/// Batch 286 (#22): the watch-progress line for a
+/// collect card, or null when nothing has been watched.
+/// The percent form only appears when a total episode
+/// count is known; locally it never is (BangumiItem
+/// carries none), so cards normally show 已看 N 集.
+String? _progressLabel(WatchProgress progress) {
+  if (progress.watchedEpisodes <= 0) return null;
+  final percent = progress.percent;
+  final total = progress.totalEpisodes;
+  if (percent != null && total != null) {
+    return S.f('已看 {} / {} 集 · {}%', [progress.watchedEpisodes, total, percent]);
+  }
+  return S.f('已看 {} 集', [progress.watchedEpisodes]);
+}
+
 class _CollectPosterCard extends StatelessWidget {
   const _CollectPosterCard({
     super.key,
     required this.entry,
+    required this.progress,
     required this.showRating,
     required this.showStatus,
     required this.onOpen,
@@ -42,6 +58,9 @@ class _CollectPosterCard extends StatelessWidget {
   });
 
   final CollectedBangumi entry;
+
+  /// Batch 286 (#22): watch progress for this entry.
+  final WatchProgress progress;
   final bool showRating;
   final bool showStatus;
   final VoidCallback onOpen;
@@ -100,6 +119,7 @@ class _CollectPosterCard extends StatelessWidget {
     final type = CollectType.fromValue(entry.type);
     final hasRating = showRating && item.ratingScore > 0;
     final showDetails = showStatus || showRating;
+    final progressLabel = _progressLabel(progress);
 
     Widget detailLine(String value, {bool status = false}) => SizedBox(
           height: status ? _statusHeight(scaler) : _detailsHeight(scaler),
@@ -143,13 +163,20 @@ class _CollectPosterCard extends StatelessWidget {
                         hasRating ? item.ratingScore.toStringAsFixed(1) : ''),
                   if (showStatus) ...[
                     if (showRating) const SizedBox(height: 2),
-                    detailLine(S.t(type.label), status: true),
+                    detailLine(
+                      [
+                        S.t(type.label),
+                        ?progressLabel,
+                      ].join(' · '),
+                      status: true,
+                    ),
                   ],
                 ],
               )
             : detailLine([
                 if (hasRating) S.f('{} 分', [item.ratingScore.toStringAsFixed(1)]),
                 if (showStatus) S.t(type.label),
+                ?progressLabel,
               ].join(' · ')),
       );
       final menu = _CollectEntryMenu(entry: entry, onChanged: onChangeType);
@@ -225,6 +252,7 @@ class _CollectPosterCard extends StatelessWidget {
             S.t(type.label),
             if (year != null) S.f('{} 年', [year]),
             if (hasRating) S.f('{} 分', [item.ratingScore.toStringAsFixed(1)]),
+            ?progressLabel,
           ].join('，'),
           child: InkWell(
             onTap: onOpen,
@@ -262,6 +290,7 @@ class _CollectListTile extends StatelessWidget {
   const _CollectListTile({
     super.key,
     required this.entry,
+    required this.progress,
     required this.showRating,
     required this.onOpen,
     required this.onChangeType,
@@ -270,6 +299,9 @@ class _CollectListTile extends StatelessWidget {
   });
 
   final CollectedBangumi entry;
+
+  /// Batch 286 (#22): watch progress for this entry.
+  final WatchProgress progress;
   final bool showRating;
   final VoidCallback onOpen;
   final ValueChanged<CollectType>? onChangeType;
@@ -291,6 +323,7 @@ class _CollectListTile extends StatelessWidget {
       if (showRating && item.ratingScore > 0)
         S.f('{} 分', [item.ratingScore.toStringAsFixed(1)]),
     ];
+    final progressLabel = _progressLabel(progress);
 
     return Material(
       color: colors.surfaceContainerLow,
@@ -363,6 +396,36 @@ class _CollectListTile extends StatelessWidget {
                                             theme.textTheme.bodySmall?.copyWith(
                                           color: colors.onSurfaceVariant,
                                         ),
+                                      ),
+                                    ),
+                                  // Batch 286 (#22): progress
+                                  // line, with a thin bar when
+                                  // a percent is known.
+                                  if (progressLabel != null)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            progressLabel,
+                                            style: theme.textTheme.bodySmall
+                                                ?.copyWith(
+                                              color: colors.onSurfaceVariant,
+                                            ),
+                                          ),
+                                          if (progress.percent != null) ...[
+                                            const SizedBox(height: 4),
+                                            LinearProgressIndicator(
+                                              value:
+                                                  progress.percent! / 100,
+                                              minHeight: 3,
+                                              borderRadius:
+                                                  BorderRadius.circular(2),
+                                            ),
+                                          ],
+                                        ],
                                       ),
                                     ),
                                 ],

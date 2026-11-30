@@ -18,6 +18,7 @@ import '../../services/novel/moyuan_host.dart';
 import '../../services/novel/novel_api.dart';
 import '../../services/reader_chrome_prefs.dart';
 import '../../services/novel/novel_features.dart';
+import '../../services/novel/novel_reader_layout.dart';
 import '../../services/novel/novel_reader_themes.dart';
 import '../../services/novel/novel_bookmarks.dart';
 import '../../services/novel/tts_service.dart';
@@ -25,6 +26,7 @@ import '../../services/player/audio_controller.dart';
 import '../../services/novel/novel_sources.dart';
 import '../../services/novel/novel_downloads.dart';
 import '../../services/novel/novel_library.dart';
+import '../../services/novel/novel_stats.dart';
 import '../../services/storage/storage.dart';
 import 'novel_dict_sheet.dart';
 import 'novel_verification_dialog.dart';
@@ -164,6 +166,20 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   bool _chromeVisible = true;
   Timer? _chromeTimer;
 
+  // Batch 286 (#1): reading-time accumulation for the
+  // stats page, mirroring the manga reader's Batch 15
+  // stamp. Flushed on chapter switches, on scroll at a
+  // 30-second cadence, and on dispose; failures are
+  // swallowed inside NovelStatsStore.
+  DateTime _statsStamp = DateTime.now();
+
+  void _flushReadingStats() {
+    final now = DateTime.now();
+    final seconds = now.difference(_statsStamp).inSeconds;
+    _statsStamp = now;
+    if (seconds > 0) NovelStatsStore.recordSeconds(seconds, now);
+  }
+
   void _armChromeTimer() {
     _chromeTimer?.cancel();
     if (!_chromeVisible || _webViewMode) return;
@@ -190,6 +206,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
   void _pokeChrome() {
     if (_chromeVisible) _armChromeTimer();
+    // Batch 286: keep the reading-time stamp fresh on
+    // the same cadence the manga reader uses, so a long
+    // session is not lost if the app dies.
+    if (DateTime.now().difference(_statsStamp).inSeconds >= 30) {
+      _flushReadingStats();
+    }
   }
 
   void _syncSystemUi() {
@@ -206,6 +228,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
   @override
   void dispose() {
+    _flushReadingStats();
     _chromeTimer?.cancel();
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     _tts.removeListener(_onTtsChanged);
@@ -549,6 +572,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   @override
   void initState() {
     super.initState();
+    _statsStamp = DateTime.now();
     _tts.addListener(_onTtsChanged);
     _tts.onQueueFinished = _onTtsQueueFinished;
     _scrollController.addListener(_pokeChrome);
@@ -557,6 +581,9 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   }
 
   Future<void> _load() async {
+    // Batch 286: a chapter (or source) switch closes
+    // the current reading segment.
+    _flushReadingStats();
     _showChrome();
     final ticket = ++_loadTicket;
     if (_chapterWantsWebView) {
@@ -772,6 +799,17 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
             GStorage.getSetting(SettingsKeys.novelReaderTheme),
           )
         : null;
+    // Batch 289 (#6): line height / paragraph spacing
+    // overrides — unset follows the theme preset (or
+    // the built-in 1.75 / 14 px), so an untouched
+    // install renders exactly as before.
+    final lineHeight = effectiveNovelLineHeight(
+      override: GStorage.getSetting(SettingsKeys.novelLineHeight),
+      preset: readerTheme?.lineHeight ?? 1.75,
+    );
+    final paragraphSpacing = effectiveNovelParagraphSpacing(
+      GStorage.getSetting(SettingsKeys.novelParagraphSpacing),
+    );
     return Scaffold(
       backgroundColor: readerTheme?.background,
       appBar: _chromeVisible
@@ -980,7 +1018,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                       final block = _blocks[index];
                       return switch (block) {
                         NovelTextBlock(:final text) => Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
+                          padding: EdgeInsets.only(bottom: paragraphSpacing),
                           // Batch 32: plain Text, not
                           // SelectableText — a selection overlay
                           // per paragraph made long chapters
@@ -998,14 +1036,14 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                               '　　$text',
                               style: theme.textTheme.bodyLarge?.copyWith(
                                 fontSize: fontSize,
-                                height: readerTheme?.lineHeight ?? 1.75,
+                                height: lineHeight,
                                 color: readerTheme?.foreground,
                               ),
                             ),
                           ),
                         ),
                         NovelImageBlock(:final url, :final headers) => Padding(
-                          padding: const EdgeInsets.only(bottom: 14),
+                          padding: EdgeInsets.only(bottom: paragraphSpacing),
                           child: url.startsWith('file://')
                               ? Image.file(
                                   File(url.substring('file://'.length)),

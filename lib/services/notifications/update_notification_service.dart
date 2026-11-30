@@ -151,6 +151,28 @@ class UpdateNotificationService {
     }
   }
 
+  /// Batch 287 (#9): posts a one-off notification from
+  /// outside the update checks (download completions).
+  /// Same channel, same inbox recording — the inbox
+  /// category is the key's prefix, as in [_show].
+  static Future<void> showExternal({
+    required String key,
+    required String title,
+    required String body,
+  }) async {
+    if (!await _ensurePlugin()) {
+      // The inbox record inside _show still applies
+      // when the plugin is unavailable.
+      await NotificationInbox.record(
+        title: title,
+        body: body,
+        category: key.split(':').first,
+      );
+      return;
+    }
+    await _show(key: key, title: title, body: body);
+  }
+
   static Future<void> _show({
     required String key,
     required String title,

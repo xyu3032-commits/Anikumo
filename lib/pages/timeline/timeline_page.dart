@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/bean/card/bangumi_timeline_card.dart';
 import 'package:anikumo/bean/dialog/adaptive_bottom_sheet.dart';
+import 'package:anikumo/bean/dialog/dialog.dart';
+import 'package:anikumo/services/calendar/calendar_ics.dart';
 import 'package:anikumo/bean/dialog/material_bottom_sheet.dart';
 import 'package:anikumo/bean/widget/bangumi_mirror_error_widget.dart';
 import 'package:anikumo/bean/widget/content_section.dart';
@@ -48,6 +53,31 @@ class _TimelinePageState extends State<TimelinePage> {
 
   String _seasonLabel(DateTime date) {
     return S.f('{}年{}季', [date.year, getSeasonStringByMonth(date.month)]);
+  }
+
+  /// Batch 287 (#17): exports the whole broadcast
+  /// calendar as an .ics file (weekly all-day events) —
+  /// same landing as the favorites export: documents
+  /// folder + path copied + toast.
+  Future<void> _exportCalendar() async {
+    try {
+      final result = await exportAnimeCalendarFile();
+      await Clipboard.setData(ClipboardData(text: result.file.path));
+      if (!mounted) return;
+      AnikumoDialog.showToast(
+        context: context,
+        message: result.count > 0
+            ? S.f('已导出 {} 条日程，文件路径已复制', [result.count])
+            : S.t('没有可导出的日程'),
+      );
+    } catch (_) {
+      if (mounted) {
+        AnikumoDialog.showToast(
+          context: context,
+          message: S.t('导出失败，请稍后重试'),
+        );
+      }
+    }
   }
 
   void _showSeasonBottomSheet(BuildContext context) {
@@ -206,6 +236,11 @@ class _TimelinePageState extends State<TimelinePage> {
                       loading: loading,
                       compact: constraints.maxHeight < 500,
                     ),
+                  ),
+                  IconButton(
+                    tooltip: S.t('导出日历'),
+                    onPressed: () => unawaited(_exportCalendar()),
+                    icon: const Icon(AnikumoIcons.ios_share_rounded),
                   ),
                   _TimelineOptionsButton(
                     availableWidth: constraints.maxWidth,

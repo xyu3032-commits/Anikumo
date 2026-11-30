@@ -1,8 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:liuguang_core/liuguang_core.dart';
 
+import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
+import 'package:anikumo/services/calendar/calendar_ics.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/tvmaze_calendar.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
@@ -21,6 +26,7 @@ class FilmCalendarPage extends StatefulWidget {
 
 class _FilmCalendarPageState extends State<FilmCalendarPage> {
   List<TvmazeCalendarEntry> _entries = const [];
+  List<String> _titles = const [];
   bool _loading = true;
   bool _hadSeries = false;
 
@@ -43,6 +49,7 @@ class _FilmCalendarPageState extends State<FilmCalendarPage> {
         }
       }
       _hadSeries = titles.isNotEmpty;
+      _titles = titles;
       if (titles.isNotEmpty) {
         _entries = await TvmazeCalendar.upcoming(titles: titles, days: 14);
       }
@@ -50,6 +57,31 @@ class _FilmCalendarPageState extends State<FilmCalendarPage> {
       _entries = const [];
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Batch 287 (#17): exports the favorited series'
+  /// upcoming episodes (90 days — wider than this
+  /// page's two-week view) as an .ics file, same
+  /// landing as the favorites export.
+  Future<void> _exportCalendar() async {
+    try {
+      final result = await exportFilmCalendarFile(_titles);
+      await Clipboard.setData(ClipboardData(text: result.file.path));
+      if (!mounted) return;
+      AnikumoDialog.showToast(
+        context: context,
+        message: result.count > 0
+            ? S.f('已导出 {} 条日程，文件路径已复制', [result.count])
+            : S.t('没有可导出的日程'),
+      );
+    } catch (_) {
+      if (mounted) {
+        AnikumoDialog.showToast(
+          context: context,
+          message: S.t('导出失败，请稍后重试'),
+        );
+      }
     }
   }
 
@@ -67,7 +99,17 @@ class _FilmCalendarPageState extends State<FilmCalendarPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(S.t('追剧日历'))),
+      appBar: AppBar(
+        title: Text(S.t('追剧日历')),
+        actions: [
+          IconButton(
+            tooltip: S.t('导出日历'),
+            onPressed:
+                _loading || !_hadSeries ? null : () => unawaited(_exportCalendar()),
+            icon: const Icon(AnikumoIcons.ios_share_rounded),
+          ),
+        ],
+      ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _entries.isEmpty

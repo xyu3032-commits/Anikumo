@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/subtitle/subtitle_document.dart';
+import 'package:anikumo/services/subtitle/subtitle_style.dart';
 import 'package:anikumo/services/subtitle/subtitle_translator.dart';
 
 /// Batch 278: the live machine-translation overlay —
@@ -126,6 +127,12 @@ class _LiveTranslateOverlayState extends State<LiveTranslateOverlay> {
             if (_translatedLine.isEmpty) {
               return const SizedBox.shrink();
             }
+            // Batch 285 (#18): the user's subtitle style
+            // reaches this self-drawn line too — font
+            // scale, text color and the outline choice
+            // follow the settings. (The chip background
+            // is this overlay's own chrome and stays.)
+            final style = SubtitleStyleSettings.fromStorage();
             return Positioned(
               left: 32,
               right: 32,
@@ -144,13 +151,15 @@ class _LiveTranslateOverlayState extends State<LiveTranslateOverlay> {
                     child: Text(
                       _translatedLine,
                       textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
+                      style: TextStyle(
+                        color: style.textColor,
+                        fontSize: 15 * style.fontScale,
                         height: 1.35,
-                        shadows: [
-                          Shadow(color: Colors.black, blurRadius: 4),
-                        ],
+                        shadows: style.outline
+                            ? const [
+                                Shadow(color: Colors.black, blurRadius: 4),
+                              ]
+                            : null,
                       ),
                     ),
                   ),

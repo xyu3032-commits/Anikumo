@@ -17,6 +17,7 @@ import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/pages/plugin_editor/rule_dialogs.dart';
 import 'package:anikumo/pages/plugin_editor/rule_management_widgets.dart';
+import 'package:anikumo/pages/plugin_editor/rule_update_prompt.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/logging/logger.dart';
@@ -37,6 +38,20 @@ class _PluginViewPageState extends State<PluginViewPage> {
   final Set<String> _selected = {};
   bool _selecting = false;
   bool _deleting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Batch 287 (#8): the rule-source update prompt,
+    // mirroring the manga sources page — it stays
+    // silent unless the configured repository offers
+    // a newer version of an installed rule.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(RuleUpdatePrompt.run(context, controller: _controller));
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -175,12 +190,24 @@ class _PluginViewPageState extends State<PluginViewPage> {
                     : () => _delete(Set.of(_selected)),
                 icon: const Icon(AnikumoIcons.delete_outline_rounded),
               )
-            else
+            else ...[
+              IconButton(
+                tooltip: S.t('检查更新'),
+                onPressed: () => unawaited(
+                  RuleUpdatePrompt.run(
+                    context,
+                    controller: _controller,
+                    force: true,
+                  ),
+                ),
+                icon: const Icon(AnikumoIcons.refresh_rounded),
+              ),
               IconButton(
                 tooltip: S.t('批量选择'),
                 onPressed: () => setState(() => _selecting = true),
                 icon: const Icon(AnikumoIcons.checklist_rounded),
               ),
+            ],
             const SizedBox(width: 8),
           ],
           body: SafeArea(

@@ -13,7 +13,10 @@ import 'package:anikumo/bean/dialog/adaptive_bottom_sheet.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/collect_button.dart';
 import 'package:anikumo/bean/widget/embedded_native_control_area.dart';
+import 'package:anikumo/modules/bangumi/bangumi_interest.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
+import 'package:anikumo/modules/collect/collect_type.dart';
+import 'package:anikumo/services/collect/local_ratings.dart';
 import 'package:anikumo/pages/info/info_actions_menu.dart';
 import 'package:anikumo/pages/info/info_controller.dart';
 import 'package:anikumo/pages/info/info_tabview.dart';
@@ -190,31 +193,66 @@ class _InfoPageState extends State<InfoPage>
   Future<void> _openReviewEditor() async {
     final token =
         GStorage.getSetting(SettingsKeys.bangumiAccessToken).toString().trim();
-    if (token.isEmpty) {
-      AnikumoDialog.showToast(message: S.t('请先在同步设置中绑定 Bangumi'));
-      return;
-    }
-    final localType = infoController.collectController
+    // Batch 288 (#19): the editor no longer hard-blocks
+    // without a token or a collection. No token → the
+    // review is kept locally and labelled as unsynced;
+    // not collected → rating collects the item first
+    // with the default type 看过 (a rating implies the
+    // work was watched), pushed to Bangumi in the
+    // connected flow and kept on-device in the local
+    // one.
+    final localOnly = token.isEmpty;
+    var localType = infoController.collectController
         .getCollectType(infoController.bangumiItem);
     if (localType == 0) {
-      AnikumoDialog.showToast(message: S.t('请先追番'));
-      return;
+      localType = CollectType.watched.value;
+      if (!localOnly) {
+        await infoController.collectController.addCollect(
+          infoController.bangumiItem,
+          type: localType,
+        );
+        if (!mounted) return;
+      }
     }
-    final editing =
-        infoController.bangumiItem.interest?.hasReviewContent ?? false;
+    final item = infoController.bangumiItem;
+    // A locally kept rating (interest is not persisted)
+    // re-seeds the editor so it opens on the user's
+    // existing score instead of a blank default.
+    if ((item.interest?.rate ?? 0) == 0) {
+      final localRate = LocalRatings.rateOf(item.id);
+      if (localRate > 0) {
+        item.interest = BangumiInterest.mergeLocalSubmission(
+          previous: item.interest,
+          rate: localRate,
+          comment: item.interest?.comment ?? '',
+          tags: item.interest?.tags ?? const [],
+        );
+      }
+    }
+    final editing = item.interest?.hasReviewContent ?? false;
+    final effectiveType = localType;
     final submitted = await AnikumoDialog.show<bool>(
       context: context,
       builder: (context) => RatingReviewDialog(
-        bangumiItem: infoController.bangumiItem,
-        onSubmit: (review) =>
-            infoController.rateBangumi(review, localType: localType),
+        bangumiItem: item,
+        localOnly: localOnly,
+        onSubmit: (review) => localOnly
+            ? infoController.rateBangumiLocalOnly(
+                review,
+                localType: effectiveType,
+              )
+            : infoController.rateBangumi(review, localType: effectiveType),
       ),
     );
     if (submitted == true && mounted) {
       setState(() {});
       AnikumoDialog.showToast(
         context: context,
-        message: editing ? S.t('吐槽已更新') : S.t('吐槽已发表'),
+        message: localOnly
+            ? S.t('已保存到本地，未同步到 Bangumi')
+            : editing
+                ? S.t('吐槽已更新')
+                : S.t('吐槽已发表'),
       );
     }
   }

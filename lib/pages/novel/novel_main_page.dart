@@ -19,6 +19,7 @@ import '../../models/novel_item.dart';
 import 'novel_cabinets_page.dart';
 import '../../services/novel/novel_features.dart';
 import '../../services/novel/novel_auto_update.dart';
+import '../../services/novel/novel_reader_layout.dart';
 import '../../services/novel/novel_reader_themes.dart';
 import '../../services/novel/novel_library.dart';
 import '../../services/novel/moyuan_host.dart';
@@ -962,6 +963,95 @@ class _NovelSettingsTabState extends State<NovelSettingsTab> {
             onChanged: (value) async {
               await GStorage.putSetting(SettingsKeys.novelFontSize, value);
               if (mounted) setState(() {});
+            },
+          ),
+          // Batch 289 (#6): line height / paragraph
+          // spacing overrides. Unset follows the reader
+          // theme preset (or the built-in defaults);
+          // dragging a slider pins the override.
+          Builder(
+            builder: (context) {
+              final lineHeightOverride =
+                  GStorage.getSetting(SettingsKeys.novelLineHeight);
+              final spacingOverride =
+                  GStorage.getSetting(SettingsKeys.novelParagraphSpacing);
+              final presetLineHeight =
+                  (NovelFeatures.isInstalled(NovelFeatures.readerThemesId)
+                          ? NovelReaderTheme.byId(
+                              GStorage.getSetting(
+                                SettingsKeys.novelReaderTheme,
+                              ),
+                            )?.lineHeight
+                          : null) ??
+                      1.75;
+              final lineHeight = effectiveNovelLineHeight(
+                override: lineHeightOverride,
+                preset: presetLineHeight,
+              );
+              final spacing =
+                  effectiveNovelParagraphSpacing(spacingOverride);
+              final anyCustom =
+                  novelLineHeightIsCustom(lineHeightOverride) ||
+                      novelParagraphSpacingIsCustom(spacingOverride);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ListTile(
+                    title: Text(S.t('行距')),
+                    subtitle: Text(
+                      novelLineHeightIsCustom(lineHeightOverride)
+                          ? lineHeight.toStringAsFixed(2)
+                          : S.t('默认跟随阅读主题'),
+                    ),
+                  ),
+                  Slider(
+                    value: lineHeight,
+                    min: kNovelLineHeightMin,
+                    max: kNovelLineHeightMax,
+                    divisions: 16,
+                    onChanged: (value) async {
+                      await GStorage.putSetting(
+                        SettingsKeys.novelLineHeight,
+                        value,
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  ListTile(
+                    title: Text(S.t('段距')),
+                    subtitle: Text('${spacing.toStringAsFixed(0)} px'),
+                  ),
+                  Slider(
+                    value: spacing,
+                    min: kNovelParagraphSpacingMin,
+                    max: kNovelParagraphSpacingMax,
+                    divisions: 32,
+                    onChanged: (value) async {
+                      await GStorage.putSetting(
+                        SettingsKeys.novelParagraphSpacing,
+                        value,
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                  if (anyCustom)
+                    ListTile(
+                      title: Text(S.t('恢复默认')),
+                      subtitle: Text(S.t('行距与段距重新跟随预设')),
+                      onTap: () async {
+                        await GStorage.putSetting(
+                          SettingsKeys.novelLineHeight,
+                          kNovelLineHeightUnset,
+                        );
+                        await GStorage.putSetting(
+                          SettingsKeys.novelParagraphSpacing,
+                          kNovelParagraphSpacingUnset,
+                        );
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                ],
+              );
             },
           ),
           // Batch 252: reader chrome auto-hide delay,

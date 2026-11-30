@@ -100,6 +100,10 @@ class YearlyReport {
     required this.titles,
     required this.topTags,
     required this.busiestMonth,
+    required this.topTitleName,
+    required this.topTitleEpisodes,
+    required this.monthlyMinutes,
+    required this.monthlyEpisodes,
   });
 
   final int episodes;
@@ -113,6 +117,17 @@ class YearlyReport {
   /// Month (1–12) with the most activity, or 0.
   final int busiestMonth;
 
+  /// Batch 286 (#2): the most-watched title that year
+  /// (display name, '' when there is no data) and how many
+  /// of its episodes were touched.
+  final String topTitleName;
+  final int topTitleEpisodes;
+
+  /// Batch 286 (#2): per-month curve data, index 0 =
+  /// January … 11 = December, zero-filled.
+  final List<int> monthlyMinutes;
+  final List<int> monthlyEpisodes;
+
   static const YearlyReport empty = YearlyReport(
     episodes: 0,
     minutes: 0,
@@ -120,6 +135,10 @@ class YearlyReport {
     titles: 0,
     topTags: [],
     busiestMonth: 0,
+    topTitleName: '',
+    topTitleEpisodes: 0,
+    monthlyMinutes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    monthlyEpisodes: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   );
 }
 
@@ -134,21 +153,42 @@ YearlyReport computeYearlyReport(
   final days = <int>{};
   final tagCounts = <String, int>{};
   final monthCounts = List<int>.filled(13, 0);
+  final monthlyMinutes = List<int>.filled(12, 0);
+  final monthlyEpisodes = List<int>.filled(12, 0);
   final titleIds = <int>{};
+  // Batch 286 (#2): per-title activity for the top title.
+  final titleEpisodes = <int, int>{};
+  final titleMinutes = <int, int>{};
+  final titleNames = <int, String>{};
   for (final history in histories) {
     var touchedThisYear = false;
+    var episodesThisYear = 0;
+    var minutesThisYear = 0;
     for (final progress in history.progresses.values) {
       final updatedMs = progress.effectiveUpdatedAtMs(history.lastWatchTime);
       final updated = DateTime.fromMillisecondsSinceEpoch(updatedMs);
       if (updated.year != year) continue;
       touchedThisYear = true;
       episodes += 1;
+      episodesThisYear += 1;
       minutes += progress.progress.inMinutes;
+      minutesThisYear += progress.progress.inMinutes;
       days.add(updated.month * 100 + updated.day);
       monthCounts[updated.month] += 1;
+      monthlyEpisodes[updated.month - 1] += 1;
+      monthlyMinutes[updated.month - 1] += progress.progress.inMinutes;
     }
     if (touchedThisYear) {
-      titleIds.add(history.bangumiItem.id);
+      final item = history.bangumiItem;
+      titleIds.add(item.id);
+      // One title can have several history rows (one per
+      // source); its yearly activity is the sum.
+      titleEpisodes[item.id] =
+          (titleEpisodes[item.id] ?? 0) + episodesThisYear;
+      titleMinutes[item.id] =
+          (titleMinutes[item.id] ?? 0) + minutesThisYear;
+      titleNames[item.id] =
+          item.nameCn.isNotEmpty ? item.nameCn : item.name;
       for (final tag in history.bangumiItem.tags) {
         if (tag.name.isEmpty) continue;
         tagCounts[tag.name] = (tagCounts[tag.name] ?? 0) + 1;
@@ -168,6 +208,21 @@ YearlyReport computeYearlyReport(
       busiestMonth = month;
     }
   }
+  // Most episodes wins; minutes break ties so a long
+  // movie does not beat a series on a single entry.
+  var topTitleName = '';
+  var topTitleEpisodes = 0;
+  var topTitleMinutes = -1;
+  for (final id in titleEpisodes.keys) {
+    final eps = titleEpisodes[id]!;
+    final mins = titleMinutes[id] ?? 0;
+    if (eps > topTitleEpisodes ||
+        (eps == topTitleEpisodes && mins > topTitleMinutes)) {
+      topTitleEpisodes = eps;
+      topTitleMinutes = mins;
+      topTitleName = titleNames[id] ?? '';
+    }
+  }
   return YearlyReport(
     episodes: episodes,
     minutes: minutes,
@@ -175,7 +230,25 @@ YearlyReport computeYearlyReport(
     titles: titleIds.length,
     topTags: topTags.take(3).toList(),
     busiestMonth: busiestMonth,
+    topTitleName: topTitleName,
+    topTitleEpisodes: topTitleEpisodes,
+    monthlyMinutes: monthlyMinutes,
+    monthlyEpisodes: monthlyEpisodes,
   );
+}
+
+/// Batch 286 (#2): the years that actually have viewing
+/// activity, ascending — the year report only offers
+/// these years.
+List<int> reportYearsWithData(List<History> histories) {
+  final years = <int>{};
+  for (final history in histories) {
+    for (final progress in history.progresses.values) {
+      final updatedMs = progress.effectiveUpdatedAtMs(history.lastWatchTime);
+      years.add(DateTime.fromMillisecondsSinceEpoch(updatedMs).year);
+    }
+  }
+  return years.toList()..sort();
 }
 
 /// Episodes touched per calendar day for the last [days] days,

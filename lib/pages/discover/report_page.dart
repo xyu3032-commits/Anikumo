@@ -81,9 +81,31 @@ class _ReportPageState extends State<ReportPage> {
     final histories = inject<IHistoryRepository>().getAllHistories();
     final report =
         computeMonthlyReport(histories, year: _year, month: _month);
+    // Batch 286 (#2): the year report only offers years
+    // that actually have viewing data — stepping moves
+    // within that set and an out-of-set selection clamps
+    // to the nearest data year.
+    final dataYears = reportYearsWithData(histories);
+    var displayYear = _year;
+    if (_yearMode && dataYears.isNotEmpty && !dataYears.contains(_year)) {
+      displayYear = dataYears.lastWhere(
+        (year) => year <= _year,
+        orElse: () => dataYears.first,
+      );
+    }
+    int? yearStep(int delta) {
+      final index = dataYears.indexOf(displayYear);
+      if (index < 0) return null;
+      final next = index + delta;
+      if (next < 0 || next >= dataYears.length) return null;
+      return dataYears[next];
+    }
+
     final yearReport = _yearMode
-        ? computeYearlyReport(histories, year: _year)
+        ? computeYearlyReport(histories, year: displayYear)
         : YearlyReport.empty;
+    final maxMonthlyMinutes =
+        yearReport.monthlyMinutes.fold<int>(0, (a, b) => a > b ? a : b);
     // Unified numbers for the shared tiles below.
     final periodEpisodes = _yearMode ? yearReport.episodes : report.episodes;
     final periodMinutes = _yearMode ? yearReport.minutes : report.minutes;
@@ -107,7 +129,7 @@ class _ReportPageState extends State<ReportPage> {
             onPressed: () => showReportShareCard(
               context,
               periodLabel: _yearMode
-                  ? S.f('{} 年观看报告', [_year])
+                  ? S.f('{} 年观看报告', [displayYear])
                   : S.f('{} 年 {} 月观看报告', [_year, _month]),
               episodes: periodEpisodes,
               minutes: periodMinutes,
@@ -141,20 +163,26 @@ class _ReportPageState extends State<ReportPage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               IconButton(
-                onPressed: () =>
-                    _yearMode ? setState(() => _year -= 1) : _shiftMonth(-1),
+                onPressed: _yearMode
+                    ? (yearStep(-1) == null
+                        ? null
+                        : () => setState(() => _year = yearStep(-1)!))
+                    : () => _shiftMonth(-1),
                 icon: const Icon(AnikumoIcons.chevron_left_rounded),
               ),
               Text(
                 _yearMode
-                    ? S.f('{} 年', [_year])
+                    ? S.f('{} 年', [displayYear])
                     : S.f('{} 年 {} 月', [_year, _month]),
                 style: theme.textTheme.titleMedium
                     ?.copyWith(fontWeight: FontWeight.w700),
               ),
               IconButton(
-                onPressed: () =>
-                    _yearMode ? setState(() => _year += 1) : _shiftMonth(1),
+                onPressed: _yearMode
+                    ? (yearStep(1) == null
+                        ? null
+                        : () => setState(() => _year = yearStep(1)!))
+                    : () => _shiftMonth(1),
                 icon: const Icon(AnikumoIcons.chevron_right_rounded),
               ),
             ],
@@ -271,6 +299,77 @@ class _ReportPageState extends State<ReportPage> {
                   ),
                 ),
               ],
+            ),
+            // Batch 286 (#2): favourite title of the year.
+            if (yearReport.topTitleName.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              GlassSurface(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 12,
+                ),
+                child: _StatTile(
+                  label: S.t('最爱作品'),
+                  value: yearReport.topTitleName,
+                ),
+              ),
+            ],
+            // Batch 286 (#2): the year's monthly curve.
+            const SizedBox(height: 12),
+            GlassSurface(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    S.t('月度趋势'),
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 10),
+                  for (var month = 1; month <= 12; month++) ...[
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 40,
+                          child: Text(
+                            S.f('{} 月', [month]),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.outline,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: LinearProgressIndicator(
+                            value: maxMonthlyMinutes == 0
+                                ? 0
+                                : yearReport.monthlyMinutes[month - 1] /
+                                    maxMonthlyMinutes,
+                            minHeight: 6,
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        SizedBox(
+                          width: 76,
+                          child: Text(
+                            yearReport.monthlyMinutes[month - 1] >= 60
+                                ? S.f('{} 小时', [
+                                    (yearReport.monthlyMinutes[month - 1] / 60)
+                                        .toStringAsFixed(1),
+                                  ])
+                                : S.f('{} 分钟',
+                                    [yearReport.monthlyMinutes[month - 1]]),
+                            textAlign: TextAlign.end,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (month < 12) const SizedBox(height: 6),
+                  ],
+                ],
+              ),
             ),
           ],
           if (periodTags.isNotEmpty) ...[

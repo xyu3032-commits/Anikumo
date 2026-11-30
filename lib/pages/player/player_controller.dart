@@ -20,7 +20,9 @@ import 'package:anikumo/services/ui/app_extras.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/shaders/shader_asset_service.dart';
 import 'package:anikumo/pages/download/download_controller.dart';
+import 'package:anikumo/services/platform/home_widget_publisher.dart';
 import 'package:anikumo/services/player/audio_controller.dart';
+import 'package:anikumo/services/player/eye_care.dart';
 import 'package:anikumo/utils/async_session.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -217,6 +219,9 @@ class PlayerController implements Disposable {
     playback.buttonSkipTime = GStorage.getSetting(SettingsKeys.buttonSkipTime);
     playback.arrowKeySkipTime =
         GStorage.getSetting(SettingsKeys.arrowKeySkipTime);
+    // Batch 285 (#13): the eye-care level is a persisted
+    // preference; the panel mirrors it for the surface.
+    panel.eyeCareLevel = GStorage.getSetting(SettingsKeys.eyeCareLevel);
     try {
       await _releasePlaybackResources();
     } catch (_) {}
@@ -297,6 +302,18 @@ class PlayerController implements Disposable {
     if (!_ownsInitialization(initialization, player)) {
       return false;
     }
+    // Batch 285 (#5): every init builds a fresh player,
+    // so a live audio-mode session must re-disable the
+    // video track on the new instance (episode/road
+    // switches keep the mode).
+    if (panel.audioMode) {
+      try {
+        await player.setVideoTrack(VideoTrack.no());
+      } catch (_) {}
+      if (!_ownsInitialization(initialization, player)) {
+        return false;
+      }
+    }
     AnikumoLogger().i('PlayerController: video initialized');
     playback.loading = false;
 
@@ -321,6 +338,35 @@ class PlayerController implements Disposable {
       mode,
       player: player,
     );
+  }
+
+  /// Batch 285 (#5): audio-only mode — disables the
+  /// video track so only audio decodes, and the surface
+  /// swaps the picture for the cover/title/progress
+  /// layout. Independent of the background-playback
+  /// setting; the mode lives on the panel so it
+  /// survives episode switches within this page.
+  Future<void> setAudioMode(bool enabled) async {
+    panel.audioMode = enabled;
+    final player = playback.mediaPlayer;
+    if (player == null) {
+      return;
+    }
+    try {
+      await player.setVideoTrack(
+        enabled ? VideoTrack.no() : VideoTrack.auto(),
+      );
+    } catch (e) {
+      AnikumoLogger().w('PlayerController: setVideoTrack failed', error: e);
+    }
+  }
+
+  /// Batch 285 (#13): sets the eye-care filter level
+  /// and persists it as the default for future plays.
+  void setEyeCareLevel(int level) {
+    final clamped = level.clamp(0, EyeCare.maxLevel);
+    panel.eyeCareLevel = clamped;
+    unawaited(GStorage.putSetting(SettingsKeys.eyeCareLevel, clamped));
   }
 
   Future<void> setPlaybackSpeed(double playerSpeed) async {
@@ -460,6 +506,9 @@ class PlayerController implements Disposable {
       audioController.deactivate(),
       playback.stop(),
       _restoreSystemVolumeUi(),
+      // Batch 289 (#14): the player widget falls back
+      // to its idle face once no session is loaded.
+      HomeWidgetPublisher.publishPlayerCleared(),
     ]);
   }
 

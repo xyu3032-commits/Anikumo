@@ -9,10 +9,12 @@ import 'package:anikumo/modules/comments/comment_response.dart';
 import 'package:anikumo/modules/characters/characters_response.dart';
 import 'package:anikumo/modules/bangumi/episode_item.dart';
 import 'package:anikumo/modules/character/character_full_item.dart';
+import 'package:anikumo/modules/person/person_full_item.dart';
 import 'package:anikumo/modules/staff/staff_response.dart';
 import 'package:anikumo/modules/bangumi/bangumi_collection.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/modules/collect/collect_type_mapper.dart';
+import 'package:anikumo/services/sync/bangumi_collection_payload.dart';
 import 'package:anikumo/modules/bangumi/bangumi_collection_type.dart';
 import 'package:anikumo/modules/comments/comment_item.dart';
 import 'package:anikumo/utils/search_parser.dart';
@@ -609,6 +611,19 @@ class BangumiApi {
     return CommentResponse.fromJson(jsonData);
   }
 
+  /// Batch 288 (#4): episode comments are READ-ONLY in
+  /// every public Bangumi API. Verified 2026-11-30
+  /// against the official OpenAPI spec (bangumi/api
+  /// repository, open-api/v0.yaml): the v0 path list
+  /// contains no comments path at all — there is no
+  /// POST /v0/episodes/{episode_id}/comments or any
+  /// equivalent — and the next/p1 API this reader uses
+  /// serves comments GET-only. Posting from a
+  /// third-party client is therefore impossible without
+  /// the website's captcha-gated internal endpoints,
+  /// which are not a public API. Do NOT fake a
+  /// local-only "posted" comment anywhere: the episode
+  /// comments sheet stays read-only by design.
   static Future<EpisodeCommentResponse> getBangumiCommentsByEpisodeID(
     int id,
   ) async {
@@ -670,6 +685,61 @@ class BangumiApi {
       AnikumoLogger().e('Network: resolve character info failed', error: e);
     }
     return characterFullItem;
+  }
+
+  /// Batch 288 (#10): person detail from the official
+  /// v0 endpoint (GET /v0/persons/{person_id}). Fails to
+  /// the template (id 0) like getCharacterByCharacterID,
+  /// so the person page can show its error state.
+  static Future<PersonFullItem> getPersonByID(int id) async {
+    var person = PersonFullItem.fromTemplate();
+    try {
+      final jsonData = await _client.get(
+        ApiEndpoints.formatUrl(
+          ApiEndpoints.bangumiAPIDomain + ApiEndpoints.bangumiPersonByID,
+          [id],
+        ),
+      );
+      person = PersonFullItem.fromJson(jsonData);
+    } catch (e) {
+      AnikumoLogger().e('Network: resolve person info failed', error: e);
+    }
+    return person;
+  }
+
+  /// Batch 288 (#10): the characters this person
+  /// performs (GET /v0/persons/{person_id}/characters).
+  static Future<List<PersonCharacterEntry>> getPersonCharactersByID(
+    int id,
+  ) async {
+    final jsonData = await _client.get(
+      ApiEndpoints.formatUrl(
+        ApiEndpoints.bangumiAPIDomain +
+            ApiEndpoints.bangumiPersonCharactersByID,
+        [id],
+      ),
+    );
+    if (jsonData is! List) {
+      throw const FormatException('Bangumi person characters must be a list');
+    }
+    return PersonCharacterEntry.listFromJson(jsonData);
+  }
+
+  /// Batch 288 (#10): the subjects this person worked
+  /// on (GET /v0/persons/{person_id}/subjects).
+  static Future<List<PersonSubjectEntry>> getPersonSubjectsByID(
+    int id,
+  ) async {
+    final jsonData = await _client.get(
+      ApiEndpoints.formatUrl(
+        ApiEndpoints.bangumiAPIDomain + ApiEndpoints.bangumiPersonSubjectsByID,
+        [id],
+      ),
+    );
+    if (jsonData is! List) {
+      throw const FormatException('Bangumi person subjects must be a list');
+    }
+    return PersonSubjectEntry.listFromJson(jsonData);
   }
 
   static Future<User?> getCurrentUser({String? accessToken}) async {
@@ -944,16 +1014,18 @@ class BangumiApi {
     int? rate,
     List<String>? tags,
   }) async {
-    final bangumiType = CollectType.fromValue(
+    // Batch 288 (#19): the payload assembly lives in a
+    // pure, unit-tested builder; behavior is unchanged
+    // (type always, optional fields only when given).
+    final data = buildBangumiCollectionPayload(
       localType,
-    ).toBangumiCollectionType();
-    if (bangumiType == null) {
+      comment: comment,
+      rate: rate,
+      tags: tags,
+    );
+    if (data == null) {
       return false;
     }
-    final data = <String, dynamic>{'type': bangumiType.value};
-    if (comment != null) data['comment'] = comment;
-    if (rate != null) data['rate'] = rate;
-    if (tags != null) data['tags'] = tags;
     return updateBangumiById(subjectID, data);
   }
 }

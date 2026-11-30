@@ -349,6 +349,27 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 if (mounted) setState(() {});
               },
             ),
+            // Batch 287 (#9): download-finished pings,
+            // on by default (see the setting's default).
+            SettingsTile.switchTile(
+              leading: AnikumoIcons.download_rounded,
+              title: Text(S.t('下载完成通知')),
+              description: Text(S.t('动漫与漫画下载完成或失败时发系统通知')),
+              initialValue:
+                  GStorage.getSetting(SettingsKeys.notifyDownloadFinished),
+              onToggle: (value) async {
+                final enabled = value ??
+                    !GStorage.getSetting(SettingsKeys.notifyDownloadFinished);
+                await GStorage.putSetting(
+                  SettingsKeys.notifyDownloadFinished,
+                  enabled,
+                );
+                if (enabled) {
+                  await UpdateNotificationService.requestPermission();
+                }
+                if (mounted) setState(() {});
+              },
+            ),
             SettingsTile.switchTile(
               leading: AnikumoIcons.inventory_2_rounded,
               title: Text(S.t('完结自动归档')),

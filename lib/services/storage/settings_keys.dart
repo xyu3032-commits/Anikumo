@@ -815,6 +815,18 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// Batch 288 (#11): the film zone's manual source order
+  /// (JSON array of source entry ids), set by dragging in
+  /// the sources tab's sort mode. The effective order is
+  /// this list merged over the installed registry: ids
+  /// whose source was removed drop out, sources installed
+  /// after the order was saved append at the end.
+  static const filmSourceOrderJson = SettingKey<String>(
+    'filmSourceOrderJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
   /// Batch 232 （追剧自动更新）: auto-check bookkeeping
   /// (JSON {lastAtMs, pending: [message, ...]}).
   static const filmUpdateCheckJson = SettingKey<String>(
@@ -1088,6 +1100,36 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// Batch 289 (#6): novel reader line-height override.
+  /// 0 = unset (follow the reader theme preset); a
+  /// positive value is clamped to 1.4–2.2 when applied
+  /// (see services/novel/novel_reader_layout.dart).
+  static const novelLineHeight = SettingKey<double>(
+    'novelLineHeight',
+    0,
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 289 (#6): novel reader paragraph-spacing
+  /// override in logical px. -1 = unset (the historical
+  /// 14 px default); a non-negative value is clamped
+  /// to 0–32 when applied.
+  static const novelParagraphSpacing = SettingKey<double>(
+    'novelParagraphSpacing',
+    -1,
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 289 (#23): home （推荐） section layout —
+  /// JSON list of {id, visible} in display order,
+  /// resolved against the registry in
+  /// services/ui/home_sections.dart. '' = default.
+  static const homeSectionsJson = SettingKey<String>(
+    'homeSectionsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
   /// Manga reader mode (Venera-style): 'galleryLTR', 'galleryRTL'
   /// or 'continuous'. Legacy values 'paged'/'scroll' are migrated
   /// by normalizeMangaReaderMode.
@@ -1341,6 +1383,14 @@ class SettingsKeys {
   /// Batch 15: reading statistics (totals + per-day seconds).
   static const mangaReadingStatsJson = SettingKey<String>(
     'mangaReadingStatsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 286: novel reading-time statistics, the
+  /// novel counterpart of [mangaReadingStatsJson].
+  static const novelReadingStatsJson = SettingKey<String>(
+    'novelReadingStatsJson',
     '',
     group: SettingGroup.misc,
   );
@@ -1849,6 +1899,80 @@ class SettingsKeys {
     group: SettingGroup.player,
   );
 
+  /// Batch 285 (#13): player eye-care warm filter
+  /// strength — 0 off, 1 weak, 2 medium, 3 strong.
+  /// The panel's quick submenu mirrors this value.
+  static const eyeCareLevel = SettingKey<int>(
+    'eyeCareLevel',
+    0,
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#12): cold-start resume prompt master
+  /// switch (on by default).
+  static const resumePromptEnabled = SettingKey<bool>(
+    'resumePromptEnabled',
+    true,
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#12): identity ("bangumiId:episode")
+  /// of the resume candidate the user last dismissed;
+  /// that exact candidate never prompts again.
+  static const resumePromptDismissedKey = SettingKey<String>(
+    'resumePromptDismissedKey',
+    '',
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#12): epoch millis of the last resume
+  /// prompt dismissal.
+  static const resumePromptDismissedMs = SettingKey<int>(
+    'resumePromptDismissedMs',
+    0,
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#18): subtitle font scale factor,
+  /// one of 0.8 / 1.0 / 1.25 / 1.5.
+  static const subtitleFontScale = SettingKey<double>(
+    'subtitleFontScale',
+    1.0,
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#18): subtitle text color preset —
+  /// 'pink' (the long-standing default look), 'white',
+  /// 'yellow' or 'black'.
+  static const subtitleColorPreset = SettingKey<String>(
+    'subtitleColorPreset',
+    'pink',
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#18): subtitle outline (contrast
+  /// shadow) on/off.
+  static const subtitleOutline = SettingKey<bool>(
+    'subtitleOutline',
+    true,
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#18): subtitle background —
+  /// 'none' or 'translucent'.
+  static const subtitleBackground = SettingKey<String>(
+    'subtitleBackground',
+    'none',
+    group: SettingGroup.player,
+  );
+
+  /// Batch 285 (#18): subtitle bottom padding in dp.
+  static const subtitleBottomPadding = SettingKey<double>(
+    'subtitleBottomPadding',
+    24,
+    group: SettingGroup.player,
+  );
+
   /// Batch 282 (#20): in-app notification inbox,
   /// [{t, b, at, c, r}] newest first, capped at 100.
   static const notificationInboxJson = SettingKey<String>(
@@ -2000,6 +2124,38 @@ class SettingsKeys {
     0,
     group: SettingGroup.sync,
   );
+
+  /// Batch 287 (#3): scheduled ENCRYPTED cloud backup —
+  /// on the auto-backup rhythm, the full bundle is
+  /// encrypted with [cloudBackupPassword] and uploaded
+  /// to the user's WebDAV (newest 3 kept remotely). The
+  /// password is stored on-device by design: a scheduled
+  /// upload cannot ask for it each time, and the
+  /// settings copy says so plainly.
+  static const cloudBackupEnabled = SettingKey<bool>(
+    'cloudBackupEnabled',
+    false,
+    group: SettingGroup.sync,
+  );
+  static const cloudBackupPassword = SettingKey<String>(
+    'cloudBackupPassword',
+    '',
+    group: SettingGroup.sync,
+  );
+  static const lastCloudBackupMs = SettingKey<int>(
+    'lastCloudBackupMs',
+    0,
+    group: SettingGroup.sync,
+  );
+
+  /// Batch 287 (#9): system notification when an anime
+  /// episode or manga chapter download finishes or
+  /// fails. Default on (also recorded in the inbox).
+  static const notifyDownloadFinished = SettingKey<bool>(
+    'notifyDownloadFinished',
+    true,
+    group: SettingGroup.misc,
+  );
   static const proxyEnable = SettingKey<bool>(
     _SettingBoxKey.proxyEnable,
     false,
@@ -2086,6 +2242,40 @@ class SettingsKeys {
     _SettingBoxKey.bangumiImmediateSyncToastEnable,
     true,
     group: SettingGroup.bangumi,
+  );
+
+  /// Batch 288 (#15): AniList list sync — the user's own
+  /// access token, pasted in the sync settings (AniList
+  /// has no shared/public client id an app can ship, so
+  /// the connection follows the same bring-your-own-token
+  /// pattern as the Bangumi token above).
+  static const anilistAccessToken = SettingKey<String>(
+    'anilistAccessToken',
+    '',
+    group: SettingGroup.sync,
+  );
+
+  /// Batch 288 (#15): AniList link table (JSON object:
+  /// bangumiId → {mediaId, entryId, status}), written by
+  /// AniList import; export only ever pushes entries
+  /// recorded here, so nothing the user never imported
+  /// is touched on the AniList side.
+  static const anilistLinksJson = SettingKey<String>(
+    'anilistLinksJson',
+    '',
+    group: SettingGroup.sync,
+  );
+
+  /// Batch 288 (#19): the user's own ratings kept locally
+  /// (JSON object: bangumiId → rate 1..10). BangumiItem's
+  /// interest is not a Hive field, so a rating submitted
+  /// while not connected to Bangumi would otherwise be
+  /// lost on restart; this store is the local copy the
+  /// info page displays and re-seeds the editor from.
+  static const userLocalRatingsJson = SettingKey<String>(
+    'userLocalRatingsJson',
+    '',
+    group: SettingGroup.collect,
   );
   static const brightnessVolumeGesture = SettingKey<bool>(
     _SettingBoxKey.brightnessVolumeGesture,
@@ -2250,6 +2440,10 @@ class SettingsKeys {
     autoSyncEnabled,
     autoSyncIntervalHours,
     autoSyncLastMs,
+    cloudBackupEnabled,
+    cloudBackupPassword,
+    lastCloudBackupMs,
+    notifyDownloadFinished,
     wifiOnlyDownloads,
     downloadRateLimitKbps,
     favoriteTagsJson,
@@ -2257,6 +2451,23 @@ class SettingsKeys {
     autoArchiveLastMs,
     cacheCapMb,
     historyRetentionDays,
+    novelReadingStatsJson,
+    eyeCareLevel,
+    resumePromptEnabled,
+    resumePromptDismissedKey,
+    resumePromptDismissedMs,
+    subtitleFontScale,
+    subtitleColorPreset,
+    subtitleOutline,
+    subtitleBackground,
+    subtitleBottomPadding,
+    filmSourceOrderJson,
+    anilistAccessToken,
+    anilistLinksJson,
+    userLocalRatingsJson,
+    novelLineHeight,
+    novelParagraphSpacing,
+    homeSectionsJson,
   ];
 
   static List<SettingKey<Object?>> byGroup(SettingGroup group) {

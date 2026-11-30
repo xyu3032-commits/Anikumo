@@ -76,3 +76,62 @@ WatchStats computeWatchStats(List<History> histories, {DateTime? now}) {
     mostWatchedWeekday: bestWeekday,
   );
 }
+
+/// One calendar month of anime viewing (Batch 286, #1).
+class MonthlyWatchStat {
+  const MonthlyWatchStat({
+    required this.year,
+    required this.month,
+    required this.episodes,
+    required this.minutes,
+  });
+
+  final int year;
+  final int month;
+
+  /// Episode-progress entries touched during the month.
+  final int episodes;
+
+  /// Sum of recorded progress for those entries, in minutes
+  /// (same approximation as [WatchStats.totalMinutes]).
+  final int minutes;
+}
+
+/// Pure monthly aggregation over [histories] for the last
+/// [months] calendar months ending at [now]'s month, oldest
+/// first; always exactly [months] entries, zero-filled.
+List<MonthlyWatchStat> computeMonthlyWatchStats(
+  List<History> histories, {
+  DateTime? now,
+  int months = 12,
+}) {
+  final reference = now ?? DateTime.now();
+  // Month buckets keyed by year * 12 + (month - 1).
+  final buckets = <int, ({int episodes, int minutes})>{};
+  for (final history in histories) {
+    for (final progress in history.progresses.values) {
+      final updatedMs = progress.effectiveUpdatedAtMs(history.lastWatchTime);
+      final updated = DateTime.fromMillisecondsSinceEpoch(updatedMs);
+      final key = updated.year * 12 + (updated.month - 1);
+      final current = buckets[key] ?? (episodes: 0, minutes: 0);
+      buckets[key] = (
+        episodes: current.episodes + 1,
+        minutes: current.minutes + progress.progress.inMinutes,
+      );
+    }
+  }
+  final endKey = reference.year * 12 + (reference.month - 1);
+  return [
+    for (var i = months - 1; i >= 0; i--)
+      () {
+        final key = endKey - i;
+        final bucket = buckets[key] ?? (episodes: 0, minutes: 0);
+        return MonthlyWatchStat(
+          year: key ~/ 12,
+          month: key % 12 + 1,
+          episodes: bucket.episodes,
+          minutes: bucket.minutes,
+        );
+      }(),
+  ];
+}

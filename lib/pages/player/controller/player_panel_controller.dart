@@ -27,6 +27,21 @@ abstract class _PlayerPanelController with Store {
   /// user long-presses the unlock chip.
   @observable
   bool touchLocked = false;
+
+  /// Batch 285 (#5): audio-only mode. Session state —
+  /// deliberately NOT cleared by [reset] or by episode
+  /// inits, so the mode survives episode/road switches
+  /// within this player page; a fresh page starts in
+  /// video mode.
+  @observable
+  bool audioMode = false;
+
+  /// Batch 285 (#13): eye-care warm filter strength
+  /// (0 off – 3 strong), mirrored from the persisted
+  /// eyeCareLevel setting at controller init and
+  /// written back by the panel's quick submenu.
+  @observable
+  int eyeCareLevel = 0;
   @observable
   bool showVideoController = true;
   @observable

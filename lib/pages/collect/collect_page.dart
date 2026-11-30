@@ -18,6 +18,7 @@ import 'package:anikumo/pages/collect/collect_sync_dialog.dart';
 import 'package:anikumo/services/anime/anime_auto_update.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
 import 'package:anikumo/services/collect/batch_selection.dart';
+import 'package:anikumo/services/collect/watch_progress.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -357,6 +358,11 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
               child: Observer(
                 builder: (context) => CollectLibraryView(
                   entries: collectController.collectibles.toList(),
+                  // Batch 286 (#22): per-title watched
+                  // episode counts for the progress line.
+                  watchedById: watchedEpisodesById(
+                    GStorage.histories.values.toList(),
+                  ),
                   showRating:
                       GStorage.getSetting(SettingsKeys.showRating),
                   layout: _layout,

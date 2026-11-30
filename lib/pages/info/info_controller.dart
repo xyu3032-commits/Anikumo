@@ -4,6 +4,7 @@ import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/modules/bangumi/bangumi_relation.dart';
 import 'package:anikumo/modules/bangumi/bangumi_review.dart';
 import 'package:anikumo/pages/collect/collect_controller.dart';
+import 'package:anikumo/services/collect/local_ratings.dart';
 import 'package:anikumo/modules/search/plugin_search_module.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:mobx/mobx.dart';
@@ -361,11 +362,41 @@ abstract class _InfoController with Store {
       comment: review.comment,
       tags: review.tags,
     );
+    // Batch 288 (#19): mirror the score into the local
+    // ratings store — interest is not persisted by Hive,
+    // so this is what makes the rating reappear (and
+    // re-seed the editor) after a restart.
+    await LocalRatings.setRate(bangumiItem.id, review.score);
     await collectController.updateLocalCollect(bangumiItem);
     await fillInterestUserProfileIfNeeded();
     _removeCurrentUserFromPublicComments();
     await refreshBangumiCommentsSilently(bangumiItem.id);
     await refreshBangumiInfoByID(bangumiItem.id);
+    return true;
+  }
+
+  /// Batch 288 (#19): rating submission when no Bangumi
+  /// token is connected. Nothing is sent anywhere: the
+  /// review merges into the item's interest, the score
+  /// is mirrored to the local ratings store, and an
+  /// uncollected item is first collected locally with
+  /// [localType] (the caller passes the same default
+  /// the connected flow uses) so the rating has a
+  /// collectible to live on. The caller is responsible
+  /// for labelling the result as not synced.
+  Future<bool> rateBangumiLocalOnly(BangumiReview review,
+      {required int localType}) async {
+    bangumiItem.interest = BangumiInterest.mergeLocalSubmission(
+      previous: bangumiItem.interest,
+      rate: review.score,
+      comment: review.comment,
+      tags: review.tags,
+    );
+    await LocalRatings.setRate(bangumiItem.id, review.score);
+    if (collectController.getCollectType(bangumiItem) == 0) {
+      await collectController.addCollectLocalOnly(bangumiItem, localType);
+    }
+    await collectController.updateLocalCollect(bangumiItem);
     return true;
   }
 }

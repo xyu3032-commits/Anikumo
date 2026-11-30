@@ -29,12 +29,22 @@ abstract final class BackupCrypto {
     return Uint8List.fromList(digest.sublist(0, 16));
   }
 
-  static String encrypt(String plainText, String password) {
+  static String encrypt(String plainText, String password) =>
+      encryptBytes(utf8.encode(plainText), password);
+
+  /// Batch 287 (#3): the byte form — same envelope
+  /// (header + base64 of IV || ciphertext), for payloads
+  /// that are not text (the full bundle zip uploaded by
+  /// the cloud backup). A text backup encrypted with
+  /// [encrypt] decrypts identically through either form.
+  static String encryptBytes(List<int> plainBytes, String password) {
     final iv = Uint8List.fromList(
       List<int>.generate(16, (_) => Random.secure().nextInt(256)),
     );
-    final cipher = Aes128(_key(password))
-        .encryptCbc(utf8.encode(plainText), iv);
+    final cipher = Aes128(_key(password)).encryptCbc(
+      plainBytes is Uint8List ? plainBytes : Uint8List.fromList(plainBytes),
+      iv,
+    );
     final packed = Uint8List(iv.length + cipher.length)
       ..setRange(0, iv.length, iv)
       ..setRange(iv.length, iv.length + cipher.length, cipher);
@@ -43,7 +53,13 @@ abstract final class BackupCrypto {
 
   /// Throws [FormatException] on a wrong password or
   /// a malformed file.
-  static String decrypt(String text, String password) {
+  static String decrypt(String text, String password) =>
+      utf8.decode(decryptToBytes(text, password));
+
+  /// The byte form of [decrypt]: returns the raw plain
+  /// bytes (a zip bundle for cloud backups, the JSON
+  /// text bytes for classic encrypted exports).
+  static Uint8List decryptToBytes(String text, String password) {
     final trimmed = text.trim();
     if (!trimmed.startsWith(header)) {
       throw const FormatException('not an encrypted backup');
@@ -53,10 +69,11 @@ abstract final class BackupCrypto {
     if (packed.length <= 16 || (packed.length - 16) % 16 != 0) {
       throw const FormatException('encrypted backup is truncated');
     }
-    final plain = Aes128(_key(password)).decryptCbc(
-      packed.sublist(16),
-      packed.sublist(0, 16),
+    return Uint8List.fromList(
+      Aes128(_key(password)).decryptCbc(
+        packed.sublist(16),
+        packed.sublist(0, 16),
+      ),
     );
-    return utf8.decode(plain);
   }
 }

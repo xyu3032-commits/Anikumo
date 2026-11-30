@@ -18,6 +18,8 @@ import 'package:anikumo/bean/appbar/drag_to_move_bar.dart' as dtb;
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/discover/cross_zone_widgets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/ui/home_sections.dart';
 
 /// Batch 147: the back-to-top affordance appears only after
 /// the feed has actually scrolled about a screenful — at the
@@ -91,22 +93,19 @@ class _PopularPageState extends State<PopularPage> {
 
   @override
   Widget build(BuildContext context) {
+    // Batch 289 (#23): the home sections render in the
+    // user's configured order/visibility; the default
+    // config reproduces the historical layout exactly
+    // (continue rail, hero, ranking, feed).
+    final sectionIds = visibleHomeSectionIds(
+      GStorage.getSetting(SettingsKeys.homeSectionsJson),
+    );
     return Scaffold(
       body: CustomScrollView(
         scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         controller: scrollController,
         slivers: [
           buildEditorialTitleBar(),
-          // Batch 275 (#45): mixed continue rail across
-          // all four zones (renders nothing when empty).
-          const SliverToBoxAdapter(
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: StyleString.cardSpace,
-              ),
-              child: CrossZoneContinueRail(),
-            ),
-          ),
           SliverToBoxAdapter(
             child: Observer(
               builder: (_) => AnimatedOpacity(
@@ -123,33 +122,47 @@ class _PopularPageState extends State<PopularPage> {
                   StyleString.cardSpace, 0, StyleString.cardSpace, 0),
               sliver: Observer(builder: (_) {
                 if (popularController.isTimeOut) {
-                  return SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: 400,
-                      child: BangumiMirrorErrorWidget(
-                        onRetry: () {
-                          if (popularController.trendList.isEmpty) {
-                            popularController.queryBangumiByTrend();
-                          } else {
-                            popularController.queryBangumiByTag();
-                          }
-                        },
-                        onSettingsReturned: () {
-                          if (mounted) {
-                            setState(() {});
-                          }
-                        },
+                  return SliverMainAxisGroup(
+                    slivers: [
+                      // The continue rail is local data;
+                      // it survives a feed timeout.
+                      if (sectionIds.contains(kHomeSectionContinue))
+                        _continueRailSliver(),
+                      SliverToBoxAdapter(
+                        child: SizedBox(
+                          height: 400,
+                          child: BangumiMirrorErrorWidget(
+                            onRetry: () {
+                              if (popularController.trendList.isEmpty) {
+                                popularController.queryBangumiByTrend();
+                              } else {
+                                popularController.queryBangumiByTag();
+                              }
+                            },
+                            onSettingsReturned: () {
+                              if (mounted) {
+                                setState(() {});
+                              }
+                            },
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   );
                 }
                 final raw = (popularController.currentTag == '')
                     ? popularController.trendList
                     : popularController.bangumiList;
+                final list = _filtered(raw);
                 return SliverMainAxisGroup(
                   slivers: [
-                    _spotlightSliver(raw),
-                    contentGrid(raw),
+                    for (final id in sectionIds)
+                      switch (id) {
+                        kHomeSectionContinue => _continueRailSliver(),
+                        kHomeSectionHero => _heroSliver(list),
+                        kHomeSectionRanking => _rankingSliver(list),
+                        _ => _feedSliver(raw, list),
+                      },
                   ],
                 );
               })),
@@ -190,12 +203,41 @@ class _PopularPageState extends State<PopularPage> {
     ];
   }
 
-  /// Batch 44: the editorial top of the home feed — a
-  /// full-bleed spotlight of the current list's first entry
-  /// plus a Top-5 rank strip. Same controller data, no extra
-  /// requests; the full grid follows below unchanged.
-  Widget _spotlightSliver(List<BangumiItem> rawList) {
-    final list = _filtered(rawList);
+  /// Batch 275 (#45): mixed continue rail across all
+  /// four zones (renders nothing when empty). Batch
+  /// 289 (#23): a home section like the others — the
+  /// surrounding SliverPadding now supplies the
+  /// horizontal inset it used to carry itself.
+  Widget _continueRailSliver() {
+    return const SliverToBoxAdapter(child: CrossZoneContinueRail());
+  }
+
+  /// Batch 44/70: the main visual — the whole Top 5,
+  /// freely swipeable with wrap-around in both
+  /// directions. Batch 289 (#23): its own home section.
+  Widget _heroSliver(List<BangumiItem> list) {
+    if (list.isEmpty) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    final isTrend = popularController.currentTag == '';
+    final top = list.take(5).toList();
+    return SliverToBoxAdapter(
+      child: EditorialHeroCarousel(
+        items: top,
+        kickerFor: (rank) => isTrend
+            ? S.f('今日主视觉 · TOP {}', [rank + 1])
+            : S.f('标签精选 · TOP {}', [rank + 1]),
+        onTap: (item) => context.pushNamed(
+          '/info/',
+          arguments: item,
+        ),
+      ),
+    );
+  }
+
+  /// Batch 44: the Top-5 rank strip under the hero.
+  /// Batch 289 (#23): its own home section.
+  Widget _rankingSliver(List<BangumiItem> list) {
     if (list.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
@@ -205,19 +247,6 @@ class _PopularPageState extends State<PopularPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Batch 70: the main visual is the whole Top 5,
-          // freely swipeable with wrap-around in both
-          // directions (was: Top 1 only, static).
-          EditorialHeroCarousel(
-            items: top,
-            kickerFor: (rank) => isTrend
-                ? S.f('今日主视觉 · TOP {}', [rank + 1])
-                : S.f('标签精选 · TOP {}', [rank + 1]),
-            onTap: (item) => context.pushNamed(
-              '/info/',
-              arguments: item,
-            ),
-          ),
           EditorialSectionHeader(
             index: '01',
             label: 'RANKING',
@@ -245,14 +274,30 @@ class _PopularPageState extends State<PopularPage> {
                 ),
               ),
             ),
-          EditorialSectionHeader(
-            index: '02',
-            label: isTrend ? 'TRENDING' : 'TAG FEED',
-            title: isTrend ? S.t('热门番组') : popularController.currentTag,
-            subtitle: S.t('继续向下，慢慢挑'),
-          ),
         ],
       ),
+    );
+  }
+
+  /// The full feed grid with its section header. Batch
+  /// 289 (#23): its own home section. The header stays
+  /// suppressed while the list is empty, exactly as
+  /// when it rode inside the old spotlight sliver.
+  Widget _feedSliver(List<BangumiItem> rawList, List<BangumiItem> list) {
+    final isTrend = popularController.currentTag == '';
+    return SliverMainAxisGroup(
+      slivers: [
+        if (list.isNotEmpty)
+          SliverToBoxAdapter(
+            child: EditorialSectionHeader(
+              index: '02',
+              label: isTrend ? 'TRENDING' : 'TAG FEED',
+              title: isTrend ? S.t('热门番组') : popularController.currentTag,
+              subtitle: S.t('继续向下，慢慢挑'),
+            ),
+          ),
+        contentGrid(rawList),
+      ],
     );
   }
 

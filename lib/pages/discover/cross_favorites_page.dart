@@ -1,12 +1,19 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:liuguang_models/liuguang_models.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:anikumo/bean/appbar/sys_app_bar.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
+import 'package:anikumo/services/collect/watch_progress.dart';
 import 'package:anikumo/services/cross_zone/favorite_tags.dart';
+import 'package:anikumo/services/cross_zone/favorites_export.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/pages/discover/work_qr_dialog.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
@@ -59,6 +66,128 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
 
   bool _visible(Set<String>? filterKeys, String itemKey) =>
       filterKeys == null || filterKeys.contains(itemKey);
+
+  /// Batch 286 (#16): assemble one export row per
+  /// favorite from each zone's own store. Fields a zone
+  /// does not record locally stay empty.
+  List<FavoriteExportRow> _exportRows() {
+    final rows = <FavoriteExportRow>[];
+    final watchedById =
+        watchedEpisodesById(GStorage.histories.values.toList());
+    for (final collected in GStorage.collectibles.values) {
+      final item = collected.bangumiItem;
+      final watched = watchedById[item.id] ?? 0;
+      rows.add(FavoriteExportRow(
+        zone: 'anime',
+        title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+        status: CollectType.fromValue(collected.type).label,
+        tags: FavoriteTags.tagsFor(_tags, FavoriteTags.animeKey(item.id)),
+        rating:
+            item.ratingScore > 0 ? item.ratingScore.toStringAsFixed(1) : '',
+        progress: watched > 0 ? '第 $watched 集' : '',
+        addedAt: collected.time.toIso8601String(),
+      ));
+    }
+    final mangaProgress = {
+      for (final p in MangaLibraryStore.loadProgressList()) p.key: p,
+    };
+    for (final favorite in MangaLibraryStore.loadFavorites()) {
+      final key = '${favorite.source}:${favorite.id}';
+      rows.add(FavoriteExportRow(
+        zone: 'manga',
+        title: favorite.title,
+        // MangaFavorite records no status of its own.
+        tags: FavoriteTags.tagsFor(_tags, FavoriteTags.mangaKey(key)),
+        progress: mangaProgress[key]?.chapterLabel ?? '',
+      ));
+    }
+    final novelProgress = {
+      for (final p in NovelLibraryStore.loadProgressList())
+        p.item.storageKey: p,
+    };
+    for (final item in NovelLibraryStore.loadFavorites()) {
+      rows.add(FavoriteExportRow(
+        zone: 'novel',
+        title: item.title,
+        tags:
+            FavoriteTags.tagsFor(_tags, FavoriteTags.novelKey(item.storageKey)),
+        progress: novelProgress[item.storageKey]?.chapterTitle ?? '',
+      ));
+    }
+    for (final favorite in _filmFavorites) {
+      if (favorite.mediaSnapshot.isEmpty) continue;
+      final media = TVSeries.mediaFromJson(favorite.mediaSnapshot);
+      rows.add(FavoriteExportRow(
+        zone: 'film',
+        title: media.title,
+        status: media is TVSeries ? media.status : '',
+        tags: FavoriteTags.tagsFor(
+            _tags, FavoriteTags.filmKey(favorite.mediaId)),
+        rating:
+            media.rating.score > 0 ? media.rating.score.toStringAsFixed(1) : '',
+        addedAt: favorite.createdAt.toIso8601String(),
+      ));
+    }
+    return rows;
+  }
+
+  /// Batch 286 (#16): export the whole library as JSON
+  /// or CSV — same landing as the history CSV export
+  /// (documents folder + path copied + toast).
+  Future<void> _exportFavorites() async {
+    final format = await AnikumoDialog.show<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(S.t('导出收藏')),
+        children: [
+          SimpleDialogOption(
+            onPressed: () =>
+                AnikumoDialog.dismiss(context: dialogContext, popWith: 'json'),
+            child: Text(S.t('导出为 JSON')),
+          ),
+          SimpleDialogOption(
+            onPressed: () =>
+                AnikumoDialog.dismiss(context: dialogContext, popWith: 'csv'),
+            child: Text(S.t('导出为 CSV')),
+          ),
+        ],
+      ),
+    );
+    if (format == null || !mounted) return;
+    final rows = _exportRows();
+    if (rows.isEmpty) {
+      AnikumoDialog.showToast(
+        context: context,
+        message: S.t('还没有收藏可导出'),
+      );
+      return;
+    }
+    try {
+      final docs = await getApplicationDocumentsDirectory();
+      final file = File(
+        '${docs.path}/anikumo_favorites.$format',
+      );
+      await file.writeAsString(
+        format == 'json'
+            ? buildFavoritesJson(rows, exportedAt: DateTime.now())
+            : buildFavoritesCsv(rows),
+      );
+      await Clipboard.setData(ClipboardData(text: file.path));
+      if (mounted) {
+        AnikumoDialog.showToast(
+          context: context,
+          message: S.f('已导出 {} 条收藏，文件路径已复制', [rows.length]),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        AnikumoDialog.showToast(
+          context: context,
+          message: S.t('导出失败，请稍后重试'),
+        );
+      }
+    }
+  }
 
   Future<void> _editTags(String itemKey, String title) async {
     final original = {...FavoriteTags.tagsFor(_tags, itemKey)};
@@ -236,7 +365,16 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     final filterKeys =
         _tagFilter == null ? null : FavoriteTags.keysWithTag(_tags, _tagFilter!);
     return Scaffold(
-      appBar: SysAppBar(title: Text(S.t('全部收藏'))),
+      appBar: SysAppBar(
+        title: Text(S.t('全部收藏')),
+        actions: [
+          IconButton(
+            tooltip: S.t('导出收藏'),
+            icon: const Icon(AnikumoIcons.ios_share_rounded),
+            onPressed: _exportFavorites,
+          ),
+        ],
+      ),
       body: ListView(
         padding: const EdgeInsets.all(StyleString.pagePadding),
         children: [

@@ -751,6 +751,51 @@ class WebDav {
     }
   }
 
+  static const String _backupsPath = '$_syncRootPath/backups';
+
+  /// Batch 287 (#3): uploads one encrypted cloud-backup
+  /// file into `anikumoSync/backups/` (created on
+  /// demand), through the same serialized queue and
+  /// temp-then-rename publish as every other lane.
+  Future<void> uploadCloudBackup({
+    required String localPath,
+    required String fileName,
+  }) {
+    return _runWebDavExclusive(() async {
+      if (!initialized) await _init();
+      await _ensureRemoteDirectory(_backupsPath);
+      await _publishRemoteFile(
+        sourceFilePath: localPath,
+        destinationPath: '$_backupsPath/$fileName',
+        temporaryPath: '$_backupsPath/$fileName.cache',
+      );
+    });
+  }
+
+  /// Batch 287 (#3): the file names currently in the
+  /// cloud-backup directory (empty when it does not
+  /// exist yet).
+  Future<List<String>> listCloudBackups() {
+    return _runWebDavExclusive(() async {
+      if (!initialized) await _init();
+      await _ensureRemoteDirectory(_backupsPath);
+      final entries = await client.readDir(_backupsPath);
+      return [
+        for (final entry in entries)
+          if (entry.name != null && entry.isDir != true) entry.name!,
+      ];
+    });
+  }
+
+  /// Batch 287 (#3): deletes one cloud-backup file
+  /// (the keep-newest-3 pruning).
+  Future<void> deleteCloudBackup(String fileName) {
+    return _runWebDavExclusive(() async {
+      if (!initialized) await _init();
+      await client.remove('$_backupsPath/$fileName');
+    });
+  }
+
   Future<void> ping() async {
     try {
       await client.ping();

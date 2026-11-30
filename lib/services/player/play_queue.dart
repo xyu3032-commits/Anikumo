@@ -153,6 +153,11 @@ abstract final class PlayQueue {
 
   static Future<void> clear() => _saveAll(const []);
 
+  /// Batch 285 (#21): persists an already-merged list
+  /// (see PlayQueueTransfer.mergeImport) as the queue.
+  static Future<void> applyImport(List<PlayQueueEntry> entries) =>
+      _saveAll(entries);
+
   /// Rebuilds the [History] record the shared
   /// [HistoryPlaybackService] resolver consumes for a
   /// cross-work queue advance. The [BangumiItem] is a stub

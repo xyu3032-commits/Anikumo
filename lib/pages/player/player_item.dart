@@ -20,6 +20,7 @@ import 'package:anikumo/pages/player/syncplay_sheet.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
+import 'package:anikumo/services/platform/home_widget_publisher.dart';
 import 'package:anikumo/services/player/skip_settings.dart';
 import 'package:anikumo/services/sync/webdav.dart';
 import 'package:flutter/gestures.dart';
@@ -704,6 +705,21 @@ class _PlayerItemState extends State<PlayerItem>
       final bangumiTitle = videoPageController.bangumiItem.nameCn.isNotEmpty
           ? videoPageController.bangumiItem.nameCn
           : videoPageController.bangumiItem.name;
+
+      // Batch 289 (#14): mirror the same state to the
+      // player-control home-screen widget (deduplicated
+      // inside the publisher — this runs about once a
+      // second while playing).
+      unawaited(
+        HomeWidgetPublisher.publishPlayer(
+          active: true,
+          title: bangumiTitle,
+          subtitle: episodeRef.displayTitle,
+          playing: playerController.playback.playing,
+          canPrevious: canSkipToPrevious,
+          canNext: canSkipToNext,
+        ),
+      );
 
       unawaited(
         _audioController.updateSession(

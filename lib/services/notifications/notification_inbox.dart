@@ -19,7 +19,8 @@ class NotificationInboxEntry {
   /// Epoch millis when the notification was posted.
   final int atMs;
 
-  /// Origin lane: 'anime', 'novel', 'film' or 'sync'.
+  /// Origin lane: 'anime', 'novel', 'film', 'sync',
+  /// 'download' (batch 287 #9) or 'backup' (#3).
   final String category;
 
   final bool read;

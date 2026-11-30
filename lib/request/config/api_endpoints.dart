@@ -41,6 +41,14 @@ class ApiEndpoints {
   /// 从条目ID获取工作人员信息
   static const String bangumiStaffByID = '/v0/subjects/{0}/persons';
 
+  /// Batch 288 (#10): person detail / the characters a
+  /// person performs / the subjects a person worked on
+  /// (official v0 person endpoints).
+  static const String bangumiPersonByID = '/v0/persons/{0}';
+  static const String bangumiPersonCharactersByID =
+      '/v0/persons/{0}/characters';
+  static const String bangumiPersonSubjectsByID = '/v0/persons/{0}/subjects';
+
   /// 从条目ID获取剧集ID
   static const String bangumiEpisodeByID = '/v0/episodes';
 

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -6,6 +7,7 @@ import 'package:anikumo/pages/video/video_playback_args.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/player/history_playback_service.dart';
 import 'package:anikumo/services/player/play_queue.dart';
+import 'package:anikumo/services/player/play_queue_transfer.dart';
 
 /// Batch 277 (#1): plays one queued [entry] now.
 ///
@@ -111,6 +113,65 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
     if (mounted) setState(() => _entries = const []);
   }
 
+  /// Batch 285 (#21): export = the queue JSON on the
+  /// clipboard (the app's standing share mechanism —
+  /// the same copy-to-share flow as the list pages).
+  Future<void> _export() async {
+    await Clipboard.setData(
+      ClipboardData(text: PlayQueueTransfer.encodeExport(_entries)),
+    );
+    AnikumoDialog.showToast(message: S.t('队列已复制到剪贴板'));
+  }
+
+  /// Batch 285 (#21): import — paste the exported JSON
+  /// (the field pre-fills from the clipboard when it
+  /// holds text), validate, then let the user choose
+  /// append-with-dedupe (default) or replace.
+  Future<void> _import() async {
+    final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
+    if (!mounted) return;
+    final imported = await showDialog<List<PlayQueueEntry>>(
+      context: context,
+      builder: (dialogContext) => _QueueImportDialog(
+        initialText: clipboard?.text ?? '',
+      ),
+    );
+    if (imported == null || !mounted) return;
+
+    final replace = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('导入队列')),
+        content: Text(
+          S.f('共 {} 条，选择导入方式：', [imported.length]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(S.t('追加并去重')),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(S.t('替换队列')),
+          ),
+        ],
+      ),
+    );
+    if (replace == null || !mounted) return;
+
+    final merged = PlayQueueTransfer.mergeImport(
+      existing: _entries,
+      imported: imported,
+      replace: replace,
+    );
+    await PlayQueue.applyImport(merged);
+    if (!mounted) return;
+    setState(() => _entries = merged);
+    AnikumoDialog.showToast(
+      message: S.f('已导入 {} 条', [imported.length]),
+    );
+  }
+
   Future<void> _playNow(PlayQueueEntry entry) async {
     // Captured up front: this sheet's own context is dead
     // once it pops, playback navigates from the anchor.
@@ -152,6 +213,16 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
                     S.t('播放队列'),
                     style: theme.textTheme.titleMedium,
                   ),
+                ),
+                IconButton(
+                  tooltip: S.t('导出队列'),
+                  icon: const Icon(AnikumoIcons.upload_rounded),
+                  onPressed: _entries.isEmpty ? null : _export,
+                ),
+                IconButton(
+                  tooltip: S.t('导入队列'),
+                  icon: const Icon(AnikumoIcons.download_rounded),
+                  onPressed: _import,
                 ),
                 TextButton(
                   onPressed: _entries.isEmpty ? null : _clear,
@@ -207,6 +278,82 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Batch 285 (#21): paste-and-validate dialog for queue
+/// import. Parse errors stay inside the dialog as an
+/// inline message — bad data never crashes or closes
+/// the flow silently.
+class _QueueImportDialog extends StatefulWidget {
+  const _QueueImportDialog({required this.initialText});
+
+  final String initialText;
+
+  @override
+  State<_QueueImportDialog> createState() => _QueueImportDialogState();
+}
+
+class _QueueImportDialogState extends State<_QueueImportDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initialText);
+  String? _errorText;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String _errorMessage(QueueImportError error) {
+    switch (error) {
+      case QueueImportError.empty:
+        return S.t('内容为空');
+      case QueueImportError.notJson:
+      case QueueImportError.badFormat:
+        return S.t('数据格式不正确');
+      case QueueImportError.noValidEntries:
+        return S.t('没有可导入的有效条目');
+    }
+  }
+
+  void _submit() {
+    final result = PlayQueueTransfer.decodeImport(_controller.text);
+    if (!result.isSuccess) {
+      setState(() => _errorText = _errorMessage(result.error!));
+      return;
+    }
+    Navigator.pop(context, result.entries);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(S.t('导入队列')),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        minLines: 3,
+        maxLines: 8,
+        decoration: InputDecoration(
+          hintText: S.t('粘贴导出的队列数据'),
+          errorText: _errorText,
+        ),
+        onChanged: (_) {
+          if (_errorText != null) setState(() => _errorText = null);
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(S.t('取消')),
+        ),
+        FilledButton(
+          onPressed: _submit,
+          child: Text(S.t('导入')),
+        ),
+      ],
     );
   }
 }

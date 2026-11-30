@@ -16,6 +16,8 @@ String _categoryLabel(String category) => switch (category) {
       'novel' => S.t('小说更新'),
       'film' => S.t('追剧更新'),
       'sync' => S.t('自动同步'),
+      'download' => S.t('下载通知'),
+      'backup' => S.t('云备份'),
       _ => S.t('通知'),
     };
 

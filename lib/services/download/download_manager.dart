@@ -15,6 +15,7 @@ import 'package:anikumo/services/download/download_directory_service.dart';
 import 'package:anikumo/services/download/download_gate.dart';
 import 'package:anikumo/services/download/rate_limiter.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
+import 'package:anikumo/services/notifications/download_notification_service.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:path/path.dart' as path;
 
@@ -154,6 +155,11 @@ class DownloadManager implements IDownloadManager {
   final Map<String, DownloadTask> _activeTasks = {};
   final List<DownloadRequest> _queue = [];
   final Map<String, _SpeedTracker> _speedTrackers = {};
+
+  /// Batch 287 (#9): last episode status seen per task
+  /// key, so the terminal transition (completed /
+  /// failed) notifies exactly once per download run.
+  final Map<String, int> _noticeStatus = {};
   int maxParallelEpisodes = 2;
   int maxParallelSegments = 3;
   int _runningCount = 0;
@@ -835,6 +841,7 @@ class DownloadManager implements IDownloadManager {
     if (_activeTasks[key] == null || identical(_activeTasks[key], task)) {
       _activeTasks.remove(key);
       _speedTrackers.remove(key);
+      _noticeStatus.remove(key);
     }
     _runningCount--;
     _processQueue();
@@ -844,6 +851,25 @@ class DownloadManager implements IDownloadManager {
     final key = _taskKey(task.recordKey, task.episodeNumber);
     // Cancelled or superseded tasks no longer own the episode.
     if (!identical(_activeTasks[key], task)) return;
+    // Batch 287 (#9): this is the single choke point
+    // every status change flows through (HLS and direct
+    // downloads alike) — a terminal transition posts
+    // the download-finished notification exactly once.
+    final noticeKind = DownloadNotificationService.noticeForTransition(
+      _noticeStatus[key],
+      episode.status,
+    );
+    _noticeStatus[key] = episode.status;
+    if (noticeKind != null) {
+      unawaited(
+        DownloadNotificationService.notifyAnimeEpisode(
+          bangumiName:
+              GStorage.downloads.get(task.recordKey)?.bangumiName ?? '',
+          episodeNumber: task.episodeNumber,
+          kind: noticeKind,
+        ),
+      );
+    }
     final speed = _speedTrackers[key]?.currentSpeed ?? 0.0;
     onProgress?.call(task.recordKey, task.episodeNumber, episode, speed);
   }

@@ -12,6 +12,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
+import 'package:anikumo/services/subtitle/subtitle_style.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -52,6 +53,13 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
   late int defaultEdSkipSeconds;
   late bool autoSwitchRoad;
   late String onlineSubtitleApiKey;
+  late bool resumePromptEnabled;
+  late int eyeCareLevel;
+  late double subtitleFontScale;
+  late String subtitleColorPreset;
+  late bool subtitleOutline;
+  late String subtitleBackground;
+  late double subtitleBottomPadding;
 
   @override
   void initState() {
@@ -103,6 +111,18 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
     autoSwitchRoad = GStorage.getSetting<bool>(SettingsKeys.autoSwitchRoad);
     onlineSubtitleApiKey =
         GStorage.getSetting<String>(SettingsKeys.onlineSubtitleApiKey);
+    resumePromptEnabled =
+        GStorage.getSetting<bool>(SettingsKeys.resumePromptEnabled);
+    eyeCareLevel = GStorage.getSetting<int>(SettingsKeys.eyeCareLevel);
+    subtitleFontScale =
+        GStorage.getSetting<double>(SettingsKeys.subtitleFontScale);
+    subtitleColorPreset =
+        GStorage.getSetting<String>(SettingsKeys.subtitleColorPreset);
+    subtitleOutline = GStorage.getSetting<bool>(SettingsKeys.subtitleOutline);
+    subtitleBackground =
+        GStorage.getSetting<String>(SettingsKeys.subtitleBackground);
+    subtitleBottomPadding =
+        GStorage.getSetting<double>(SettingsKeys.subtitleBottomPadding);
   }
 
   /// Batch 278: the online-subtitle service key dialog,
@@ -380,6 +400,42 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                 title: Text(S.t('自动跳转')),
                 description: Text(S.t('跳转到上次播放位置')),
                 initialValue: playResume,
+              ),
+              // Batch 285 (#12): cold-start resume prompt.
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.history_rounded,
+                onToggle: (value) async {
+                  resumePromptEnabled = value ?? !resumePromptEnabled;
+                  await GStorage.putSetting<bool>(
+                      SettingsKeys.resumePromptEnabled, resumePromptEnabled);
+                  setState(() {});
+                },
+                title: Text(S.t('续播提醒')),
+                description: Text(S.t('打开应用时提醒继续上次未看完的内容')),
+                initialValue: resumePromptEnabled,
+              ),
+              // Batch 285 (#13): eye-care warm filter
+              // default strength (the player panel has
+              // the same choice as a quick switch).
+              SettingsDropdownTile<int>(
+                leading: AnikumoIcons.visibility_rounded,
+                title: Text(S.t('护眼滤镜')),
+                description: Text(S.t('给视频画面叠加暖色滤镜')),
+                value: eyeCareLevel,
+                options: {
+                  0: S.t('关闭'),
+                  1: S.t('弱'),
+                  2: S.t('中'),
+                  3: S.t('强'),
+                },
+                fallbackLabel: S.t('关闭'),
+                onChanged: (value) async {
+                  await GStorage.putSetting<int>(
+                    SettingsKeys.eyeCareLevel,
+                    value,
+                  );
+                  setState(() => eyeCareLevel = value);
+                },
               ),
               SettingsTile.switchTile(
                 leading: AnikumoIcons.playlist_play_rounded,
@@ -712,6 +768,90 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                 leading: AnikumoIcons.info_outline_rounded,
                 title: Text(S.t('这个密钥做什么')),
                 description: Text(S.t('填入后，播放器的字幕面板可以按作品名在线搜索并下载字幕；密钥只保存在本机，不填则该入口保持关闭。')),
+              ),
+              // Batch 285 (#18): subtitle style.
+              SettingsDropdownTile<double>(
+                leading: AnikumoIcons.format_size_rounded,
+                title: Text(S.t('字幕字号')),
+                value: subtitleFontScale,
+                options: {
+                  for (final scale in SubtitleStyleSettings.fontScaleOptions)
+                    scale: '${scale}x',
+                },
+                fallbackLabel: '1.0x',
+                onChanged: (value) async {
+                  await GStorage.putSetting<double>(
+                    SettingsKeys.subtitleFontScale,
+                    value,
+                  );
+                  setState(() => subtitleFontScale = value);
+                },
+              ),
+              SettingsDropdownTile<String>(
+                leading: AnikumoIcons.color_lens_rounded,
+                title: Text(S.t('字幕颜色')),
+                value: subtitleColorPreset,
+                options: {
+                  'pink': S.t('粉'),
+                  'white': S.t('白'),
+                  'yellow': S.t('黄'),
+                  'black': S.t('黑'),
+                },
+                fallbackLabel: S.t('粉'),
+                onChanged: (value) async {
+                  await GStorage.putSetting<String>(
+                    SettingsKeys.subtitleColorPreset,
+                    value,
+                  );
+                  setState(() => subtitleColorPreset = value);
+                },
+              ),
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.subtitles_rounded,
+                onToggle: (value) async {
+                  subtitleOutline = value ?? !subtitleOutline;
+                  await GStorage.putSetting<bool>(
+                      SettingsKeys.subtitleOutline, subtitleOutline);
+                  setState(() {});
+                },
+                title: Text(S.t('字幕描边')),
+                description: Text(S.t('给字幕文字加对比色描边')),
+                initialValue: subtitleOutline,
+              ),
+              SettingsDropdownTile<String>(
+                leading: AnikumoIcons.subtitles_rounded,
+                title: Text(S.t('字幕背景')),
+                value: subtitleBackground,
+                options: {
+                  'none': S.t('无'),
+                  'translucent': S.t('半透明黑'),
+                },
+                fallbackLabel: S.t('无'),
+                onChanged: (value) async {
+                  await GStorage.putSetting<String>(
+                    SettingsKeys.subtitleBackground,
+                    value,
+                  );
+                  setState(() => subtitleBackground = value);
+                },
+              ),
+              SettingsDropdownTile<double>(
+                leading: AnikumoIcons.subtitles_rounded,
+                title: Text(S.t('字幕底部边距')),
+                value: subtitleBottomPadding,
+                options: {
+                  for (final padding
+                      in SubtitleStyleSettings.bottomPaddingOptions)
+                    padding: '${padding.toInt()}',
+                },
+                fallbackLabel: '24',
+                onChanged: (value) async {
+                  await GStorage.putSetting<double>(
+                    SettingsKeys.subtitleBottomPadding,
+                    value,
+                  );
+                  setState(() => subtitleBottomPadding = value);
+                },
               ),
             ],
           ),

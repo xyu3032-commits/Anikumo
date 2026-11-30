@@ -37,7 +37,10 @@ import 'package:anikumo/pages/player/player_transport_bar.dart';
 import 'package:anikumo/pages/player/player_screenshot_controls.dart';
 import 'package:anikumo/pages/player/player_progress_bar.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/modules/history/history_module.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/sync/lan_handoff.dart';
+import 'package:anikumo/services/sync/lan_handoff_ui.dart';
 
 class PlayerItemPanel extends StatefulWidget {
   const PlayerItemPanel({
@@ -968,6 +971,20 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                     changeEpisode: widget.changeEpisode,
                   ),
                 ),
+              // Batch 285 (#5): audio-only mode toggle.
+              // Highlighted while the video track is off.
+              Observer(builder: (context) {
+                final audioMode = playerController.panel.audioMode;
+                return IconButton(
+                  color: audioMode
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.white,
+                  icon: const Icon(AnikumoIcons.headphones_rounded),
+                  tooltip: S.t('音频模式'),
+                  onPressed: () =>
+                      playerController.setAudioMode(!audioMode),
+                );
+              }),
               PlayerPanelHoldCollectButton(
                 acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
                 bangumiItem: videoPageController.bangumiItem,
@@ -1128,6 +1145,78 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       playerController.panel.touchLocked = true;
                     },
                     label: S.t('锁定触控'),
+                  ),
+                  // Batch 289 (#7): hand the current
+                  // stopping point to another device on
+                  // the LAN. Online anime sessions only —
+                  // offline records send from the history
+                  // list, where the record is authoritative.
+                  if (!videoPageController.isExternalPlayback &&
+                      !videoPageController.isOfflineMode &&
+                      videoPageController.bangumiItem.id > 0)
+                    AnikumoMenuItem(
+                      onPressed: () {
+                        final selection =
+                            videoPageController.playbackEpisode;
+                        final episodeRef =
+                            videoPageController.resolveEpisode(selection);
+                        showLanHandoffSendDialog(
+                          context,
+                          LanHandoffPayload(
+                            bangumiId: videoPageController.bangumiItem.id,
+                            name: videoPageController.bangumiItem.name,
+                            nameCn: videoPageController.bangumiItem.nameCn,
+                            image: videoPageController
+                                    .bangumiItem.images['large'] ??
+                                '',
+                            adapterName:
+                                videoPageController.currentPlugin.name,
+                            lastSrc: videoPageController.src,
+                            entryKind: HistoryEntryKind.online,
+                            episodePageUrl: videoPageController
+                                    .currentHistoryIdentity?.episodePageUrl ??
+                                '',
+                            episode: selection.episode,
+                            episodeName: episodeRef?.displayTitle ?? '',
+                            positionSeconds: playerController
+                                .playback.playerPosition.inSeconds,
+                          ),
+                        );
+                      },
+                      label: S.t('发送到设备'),
+                    ),
+                  // Batch 285 (#13): eye-care warm filter
+                  // quick switch; the choice persists as
+                  // the default level in settings.
+                  SubmenuButton(
+                    menuChildren: [
+                      for (final level in [0, 1, 2, 3])
+                        AnikumoMenuItem(
+                          onPressed: () =>
+                              playerController.setEyeCareLevel(level),
+                          label: switch (level) {
+                            1 => S.t('弱'),
+                            2 => S.t('中'),
+                            3 => S.t('强'),
+                            _ => S.t('关闭'),
+                          },
+                          selected:
+                              playerController.panel.eyeCareLevel == level,
+                        ),
+                    ],
+                    child: Observer(
+                      builder: (_) => Text(
+                        playerController.panel.eyeCareLevel == 0
+                            ? S.t('护眼滤镜')
+                            : S.f('护眼滤镜 · {}', [
+                                switch (playerController.panel.eyeCareLevel) {
+                                  1 => S.t('弱'),
+                                  2 => S.t('中'),
+                                  _ => S.t('强'),
+                                },
+                              ]),
+                      ),
+                    ),
                   ),
                   SubmenuButton(
                     menuChildren: [

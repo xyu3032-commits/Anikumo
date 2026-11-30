@@ -23,7 +23,76 @@ String _zoneLabel(String zone) => switch (zone) {
       _ => '动漫区',
     };
 
+/// Batch 289 (#14): change signature for the player
+/// widget's published state — the player syncs its
+/// session state about once a second, and the widget
+/// is only rewritten when something it shows actually
+/// changed. Pure — unit-tested.
+String playerWidgetSignature({
+  required bool active,
+  required String title,
+  required String subtitle,
+  required bool playing,
+  required bool canPrevious,
+  required bool canNext,
+}) =>
+    [active, title, subtitle, playing, canPrevious, canNext].join('|');
+
 abstract final class HomeWidgetPublisher {
+  static String? _lastPlayerWidgetSignature;
+
+  /// Batch 289 (#14): publishes the live player state
+  /// to the player-control widget (PlayerWidget
+  /// Provider). The widget's buttons never talk back
+  /// through this channel — they broadcast media key
+  /// events to the audio session instead (see the
+  /// Kotlin provider) — so this is display state only,
+  /// deduplicated by [playerWidgetSignature].
+  static Future<void> publishPlayer({
+    required bool active,
+    required String title,
+    required String subtitle,
+    required bool playing,
+    required bool canPrevious,
+    required bool canNext,
+  }) async {
+    if (!Platform.isAndroid) return;
+    final signature = playerWidgetSignature(
+      active: active,
+      title: title,
+      subtitle: subtitle,
+      playing: playing,
+      canPrevious: canPrevious,
+      canNext: canNext,
+    );
+    if (signature == _lastPlayerWidgetSignature) return;
+    _lastPlayerWidgetSignature = signature;
+    try {
+      await HomeWidget.saveWidgetData<bool>('pw_active', active);
+      await HomeWidget.saveWidgetData<String>('pw_title', title);
+      await HomeWidget.saveWidgetData<String>('pw_subtitle', subtitle);
+      await HomeWidget.saveWidgetData<bool>('pw_playing', playing);
+      await HomeWidget.saveWidgetData<bool>('pw_can_prev', canPrevious);
+      await HomeWidget.saveWidgetData<bool>('pw_can_next', canNext);
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'com.anikumo.app.PlayerWidgetProvider',
+      );
+    } catch (e) {
+      AnikumoLogger().w('HomeWidget: player publish failed', error: e);
+    }
+  }
+
+  /// The widget's idle face: nothing is loaded in the
+  /// player right now.
+  static Future<void> publishPlayerCleared() => publishPlayer(
+        active: false,
+        title: S.t('未在播放'),
+        subtitle: S.t('打开 App 开始播放'),
+        playing: false,
+        canPrevious: false,
+        canNext: false,
+      );
+
   static Future<void> publishContinue() async {
     if (!Platform.isAndroid) return;
     try {

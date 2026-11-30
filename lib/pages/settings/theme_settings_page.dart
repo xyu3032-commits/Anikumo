@@ -16,6 +16,7 @@ import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/utils/theme.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/zone_switcher.dart';
+import 'package:anikumo/services/ui/home_sections.dart';
 
 class ThemeSettingsPage extends StatefulWidget {
   const ThemeSettingsPage({super.key});
@@ -180,6 +181,101 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
     );
   }
 
+  /// Batch 289 (#23): home section dialog — up/down
+  /// buttons plus a visibility switch per section,
+  /// persisted immediately as the sections JSON (the
+  /// zone-order dialog's interaction pattern).
+  Future<void> _showHomeSectionsDialog() async {
+    var sections = decodeHomeSections(
+      GStorage.getSetting(SettingsKeys.homeSectionsJson),
+    );
+    Future<void> persist() => GStorage.putSetting(
+          SettingsKeys.homeSectionsJson,
+          encodeHomeSections(sections),
+        );
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('首页板块')),
+        content: StatefulBuilder(
+          builder: (context, setDialogState) => SizedBox(
+            width: 340,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < sections.length; i++)
+                  ListTile(
+                    title: Text(
+                      S.t(homeSectionDef(sections[i].id)?.label ?? ''),
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: const Icon(
+                            AnikumoIcons.arrow_upward_rounded,
+                          ),
+                          tooltip: S.t('上移'),
+                          onPressed: i == 0
+                              ? null
+                              : () async {
+                                  sections = moveHomeSection(sections, i, -1);
+                                  await persist();
+                                  setDialogState(() {});
+                                },
+                        ),
+                        IconButton(
+                          icon: const Icon(
+                            AnikumoIcons.arrow_downward_rounded,
+                          ),
+                          tooltip: S.t('下移'),
+                          onPressed: i == sections.length - 1
+                              ? null
+                              : () async {
+                                  sections = moveHomeSection(sections, i, 1);
+                                  await persist();
+                                  setDialogState(() {});
+                                },
+                        ),
+                        Switch(
+                          value: sections[i].visible,
+                          onChanged: (value) async {
+                            sections = setHomeSectionVisible(
+                              sections,
+                              sections[i].id,
+                              value,
+                            );
+                            await persist();
+                            setDialogState(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await GStorage.putSetting(SettingsKeys.homeSectionsJson, '');
+              if (dialogContext.mounted) {
+                Navigator.of(dialogContext).pop();
+              }
+            },
+            child: Text(S.t('恢复默认')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(S.t('完成')),
+          ),
+        ],
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   void updateTheme(String theme) async {
     if (theme == 'dark') {
       themeProvider.setThemeMode(ThemeMode.dark);
@@ -254,6 +350,15 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                 description: Text(S.t('调整切换器里四个专区的排列顺序')),
                 trailing: const Icon(AnikumoIcons.chevron_right_rounded),
                 onPressed: (_) => _showZoneOrderDialog(),
+              ),
+              // Batch 289 (#23): home section order +
+              // visibility.
+              SettingsTile(
+                leading: AnikumoIcons.dashboard_rounded,
+                title: Text(S.t('首页板块')),
+                description: Text(S.t('调整首页板块的顺序与显示')),
+                trailing: const Icon(AnikumoIcons.chevron_right_rounded),
+                onPressed: (_) => _showHomeSectionsDialog(),
               ),
               SettingsTile(
                 leading: AnikumoIcons.palette_rounded,

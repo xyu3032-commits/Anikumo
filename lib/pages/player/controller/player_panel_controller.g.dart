@@ -81,6 +81,42 @@ mixin _$PlayerPanelController on _PlayerPanelController, Store {
     });
   }
 
+  late final _$audioModeAtom = Atom(
+    name: '_PlayerPanelController.audioMode',
+    context: context,
+  );
+
+  @override
+  bool get audioMode {
+    _$audioModeAtom.reportRead();
+    return super.audioMode;
+  }
+
+  @override
+  set audioMode(bool value) {
+    _$audioModeAtom.reportWrite(value, super.audioMode, () {
+      super.audioMode = value;
+    });
+  }
+
+  late final _$eyeCareLevelAtom = Atom(
+    name: '_PlayerPanelController.eyeCareLevel',
+    context: context,
+  );
+
+  @override
+  int get eyeCareLevel {
+    _$eyeCareLevelAtom.reportRead();
+    return super.eyeCareLevel;
+  }
+
+  @override
+  set eyeCareLevel(int value) {
+    _$eyeCareLevelAtom.reportWrite(value, super.eyeCareLevel, () {
+      super.eyeCareLevel = value;
+    });
+  }
+
   late final _$showVideoControllerAtom = Atom(
     name: '_PlayerPanelController.showVideoController',
     context: context,
@@ -267,6 +303,8 @@ aspectRatioMode: ${aspectRatioMode},
 brightness: ${brightness},
 lockPanel: ${lockPanel},
 touchLocked: ${touchLocked},
+audioMode: ${audioMode},
+eyeCareLevel: ${eyeCareLevel},
 showVideoController: ${showVideoController},
 showSeekTime: ${showSeekTime},
 seekCancelPending: ${seekCancelPending},

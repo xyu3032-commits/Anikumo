@@ -9,6 +9,7 @@ import 'package:anikumo/modules/collect/collect_layout.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/pages/collect/collect_library_query.dart';
+import 'package:anikumo/services/collect/watch_progress.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 
@@ -38,9 +39,15 @@ class CollectLibraryView extends StatefulWidget {
     this.selectedIds = const {},
     this.onToggleSelect,
     this.onLongPressItem,
+    this.watchedById = const {},
   });
 
   final List<CollectedBangumi> entries;
+
+  /// Batch 286 (#22): bangumi id → furthest episode
+  /// reached, for the cards' progress line. Empty when
+  /// the host has no history data to offer.
+  final Map<int, int> watchedById;
   final bool showRating;
   final ValueChanged<BangumiItem> onOpen;
   final void Function(BangumiItem, CollectType) onChangeType;
@@ -501,6 +508,10 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
       child: _CollectListTile(
         key: ValueKey('collect-${entries[index].bangumiItem.id}'),
         entry: entries[index],
+        progress: watchProgressFor(
+          watchedEpisodes:
+              widget.watchedById[entries[index].bangumiItem.id] ?? 0,
+        ),
         showRating: widget.showRating,
         onOpen: () => _activate(entries[index].bangumiItem),
         onLongPress: () => _longPress(entries[index].bangumiItem),
@@ -583,6 +594,10 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
       itemBuilder: (context, index) => _CollectPosterCard(
         key: ValueKey('collect-${entries[index].bangumiItem.id}'),
         entry: entries[index],
+        progress: watchProgressFor(
+          watchedEpisodes:
+              widget.watchedById[entries[index].bangumiItem.id] ?? 0,
+        ),
         showRating: widget.showRating,
         showStatus: type == null,
         onOpen: () => _activate(entries[index].bangumiItem),

@@ -16,10 +16,17 @@ class RatingReviewDialog extends StatefulWidget {
     super.key,
     required this.bangumiItem,
     required this.onSubmit,
+    this.localOnly = false,
   });
 
   final BangumiItem bangumiItem;
   final Future<bool> Function(BangumiReview review) onSubmit;
+
+  /// Batch 288 (#19): true when no Bangumi token is
+  /// connected — the submission is kept on this device
+  /// only, and the footer/error copy says so instead of
+  /// claiming a Bangumi publish.
+  final bool localOnly;
 
   @override
   State<RatingReviewDialog> createState() => _RatingReviewDialogState();
@@ -224,7 +231,9 @@ class _RatingReviewDialogState extends State<RatingReviewDialog> {
     if (!_active) return;
     setState(() {
       _submitting = false;
-      _submitError = S.t('发表失败，请检查网络或 Bangumi 授权');
+      _submitError = widget.localOnly
+          ? S.t('保存失败，请稍后重试')
+          : S.t('发表失败，请检查网络或 Bangumi 授权');
     });
     _revealFeedback();
   }
@@ -624,7 +633,8 @@ class _RatingReviewDialogState extends State<RatingReviewDialog> {
       padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
       child: Row(children: [
         Expanded(
-            child: Text(S.t('发布至 Bangumi'),
+            child: Text(
+                widget.localOnly ? S.t('仅保存到本地') : S.t('发布至 Bangumi'),
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
@@ -650,7 +660,9 @@ class _RatingReviewDialogState extends State<RatingReviewDialog> {
                 ? S.t('重试')
                 : _editing
                     ? S.t('保存修改')
-                    : S.t('发表'),
+                    : widget.localOnly
+                        ? S.t('保存')
+                        : S.t('发表'),
             icon: _submitError != null
                 ? AnikumoIcons.refresh_rounded
                 : AnikumoIcons.arrow_upward_rounded,

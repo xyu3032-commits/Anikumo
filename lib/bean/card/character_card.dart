@@ -35,10 +35,11 @@ class CharacterCard extends StatelessWidget {
               characterID: characterItem.id,
               characterName: characterItem.name,
               characterRelation: characterItem.relation,
-              actorNames: characterItem.actorList
-                  .map((actor) => actor.name.trim())
-                  .where((name) => name.isNotEmpty)
-                  .toSet()
+              // Batch 288 (#10): pass the actors themselves
+              // (id included) so the character page can open
+              // each voice actor's person page.
+              actors: characterItem.actorList
+                  .where((actor) => actor.name.trim().isNotEmpty)
                   .toList(),
             );
           },

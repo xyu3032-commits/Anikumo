@@ -8,7 +8,7 @@ publish_to: "none"
 # legacy Kazumi-line numbers (last: 20405), so overwrite
 # installs keep working. patch must stay <= 9 in this
 # scheme; if it would reach 10, bump minor instead.
-version: 1.2.0+102001
+version: 1.3.0+103001
 
 environment:
   sdk: ">=3.10.0 <4.0.0"

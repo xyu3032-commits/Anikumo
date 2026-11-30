@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/download/download_gate.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
+import 'package:anikumo/services/notifications/download_notification_service.dart';
 
 import 'manga_downloads.dart';
 
@@ -122,6 +123,18 @@ class MangaDownloadQueue extends ChangeNotifier {
     } catch (_) {
       job._status = MangaDownloadJobStatus.failed;
     }
+    // Batch 287 (#9): the chapter is the unit — exactly
+    // one notification per finished chapter, however
+    // many pages it had.
+    unawaited(
+      DownloadNotificationService.notifyMangaChapter(
+        mangaTitle: job.manga.title,
+        chapterLabel: job.chapter.displayLabel,
+        kind: job._status == MangaDownloadJobStatus.done
+            ? DownloadNoticeKind.completed
+            : DownloadNoticeKind.failed,
+      ),
+    );
     job._progress = job._status == MangaDownloadJobStatus.done ? 1 : job._progress;
     _running--;
     notifyListeners();

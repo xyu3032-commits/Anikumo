@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 
 import 'package:anikumo/bean/card/network_img_layer.dart';
 import 'package:anikumo/bean/dialog/material_bottom_sheet.dart';
+import 'package:anikumo/bean/widget/bangumi_avatar.dart';
 import 'package:anikumo/bean/widget/content_section.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/image_preview.dart';
 import 'package:anikumo/bean/widget/tonal_card.dart';
 import 'package:anikumo/modules/character/character_full_item.dart';
+import 'package:anikumo/modules/characters/actor_item.dart';
+import 'package:anikumo/pages/info/person_page.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 
@@ -16,13 +19,16 @@ class CharacterInfoView extends StatelessWidget {
     required this.character,
     required this.characterName,
     required this.characterRelation,
-    this.actorNames = const [],
+    this.actors = const [],
   });
 
   final CharacterFullItem character;
   final String characterName;
   final String characterRelation;
-  final List<String> actorNames;
+
+  /// Voice actors for this character; each chip opens
+  /// the actor's person page (Batch 288 #10).
+  final List<ActorItem> actors;
 
   static const _quickKeys = {'性别', '生日', '年龄', '身高', '体重', '血型'};
 
@@ -86,9 +92,32 @@ class CharacterInfoView extends StatelessWidget {
                       color: theme.colorScheme.onSurfaceVariant,
                     )),
               ],
-              if (actorNames.isNotEmpty) ...[
+              if (actors.isNotEmpty) ...[
                 const SizedBox(height: 20),
-                _buildInfoField(context, S.t('配音'), actorNames.join(' / ')),
+                Text(
+                  S.t('配音'),
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final actor in actors)
+                      ActionChip(
+                        avatar: BangumiAvatar(
+                          imageUrl: actor.avator.small,
+                          radius: 10,
+                        ),
+                        label: Text(actor.name),
+                        onPressed: actor.id == 0
+                            ? null
+                            : () => PersonPage.show(context, actor: actor),
+                      ),
+                  ],
+                ),
               ],
             ],
           ),

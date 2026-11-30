@@ -197,6 +197,28 @@ abstract class _CollectController with Store {
     loadCollectibles();
   }
 
+  /// Batch 288 (#19): local-only collect write for the
+  /// rating flow when no Bangumi token is connected —
+  /// the same repository write + change-log append as
+  /// [applyBatchType]'s per-item path, for a single
+  /// item, with no Bangumi round-trip (there is nothing
+  /// to sync to yet; the change-log entry lets the
+  /// status ride the normal sync once a token exists).
+  /// Returns true when the stored type actually changed.
+  Future<bool> addCollectLocalOnly(BangumiItem bangumiItem, int type) async {
+    if (type == 0) return false;
+    final current = getCollectType(bangumiItem);
+    if (current == type) return false;
+    await _collectCrudRepository.addCollectible(bangumiItem, type);
+    await GStorage.appendCollectChange(
+      bangumiId: bangumiItem.id,
+      action: current == 0 ? 1 : 2,
+      type: type,
+    );
+    loadCollectibles();
+    return true;
+  }
+
   /// Batch 283 (#22): batch status change from the
   /// collect page's multi-select mode. Deliberately a
   /// LOCAL write per item — the same repository write

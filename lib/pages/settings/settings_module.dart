@@ -21,6 +21,7 @@ import 'package:anikumo/pages/settings/anime_feature_repo_page.dart';
 import 'package:anikumo/pages/settings/anime_stats_page.dart';
 import 'package:anikumo/pages/settings/storage_settings.dart';
 import 'package:anikumo/pages/settings/super_resolution_settings.dart';
+import 'package:anikumo/pages/settings/sync/anilist_sync_page.dart';
 import 'package:anikumo/pages/settings/sync/bangumi_sync_page.dart';
 import 'package:anikumo/pages/settings/sync/sync_settings_page.dart';
 import 'package:anikumo/pages/settings/sync/webdav_server_page.dart';
@@ -57,6 +58,9 @@ final settingsModule = createModule(
               child: (context, state) => const WebDavServerPage())
           ..route('/webdav/conflicts',
               child: (context, state) => const SyncConflictsPage())
+          // Batch 288 (#15): AniList list sync.
+          ..route('/anilist/',
+              child: (context, state) => const AnilistSyncPage())
           ..route('/notifications',
               child: (context, state) => const NotificationCenterPage())
           ..route(

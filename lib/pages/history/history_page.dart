@@ -19,6 +19,8 @@ import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
 import 'package:anikumo/services/player/history_playback_service.dart';
+import 'package:anikumo/services/sync/lan_handoff.dart';
+import 'package:anikumo/services/sync/lan_handoff_ui.dart';
 import 'package:anikumo/services/plugin/rule_engine_models.dart'
     show RuleCancelToken;
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -364,6 +366,14 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
                 ),
               ),
               actions: [
+                // Batch 289 (#7): receive a playback
+                // handoff from another device on the LAN.
+                if (!_editing)
+                  IconButton(
+                    tooltip: S.t('接收接力'),
+                    onPressed: () => promptLanHandoffReceive(context),
+                    icon: const Icon(AnikumoIcons.cast_connected),
+                  ),
                 // Batch 80: edit / clear manage the ANIME
                 // history; the other modes are views onto
                 // their own zones' progress stores.
@@ -566,6 +576,12 @@ class _HistoryCardState extends State<_HistoryCard> with AnikumoDialogOwner {
           onToggleSelect: widget.onToggleSelect,
           onPlay: _play,
           onDelete: widget.onDelete,
+          onHandoff: widget.editing
+              ? null
+              : () => showLanHandoffSendDialog(
+                    context,
+                    lanHandoffFromHistory(widget.history),
+                  ),
           onDetails: () {
             if (TapDebouncer.accept('info:${widget.history.bangumiItem.id}')) {
               context.pushNamed(

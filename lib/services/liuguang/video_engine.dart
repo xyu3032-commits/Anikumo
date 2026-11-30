@@ -10,6 +10,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/liuguang/cms_api_source.dart';
 import 'package:anikumo/services/liuguang/film_prefs.dart';
+import 'package:anikumo/services/liuguang/film_source_order.dart';
 import 'package:anikumo/services/liuguang/liuguang_hive_storage.dart';
 import 'package:anikumo/services/liuguang/mediakit_player_engine.dart';
 
@@ -172,6 +173,14 @@ class VideoEngineService extends ChangeNotifier {
   List<VideoRepositoryEntry> _repositories = [];
   bool _loaded = false;
 
+  /// Batch 288 (#11): the user's manual source order
+  /// (ids), merged over [_sources] by the [sources]
+  /// getter. Kept apart from the registry list so
+  /// imports can keep appending to the registry while
+  /// the merge decides where new sources land (the
+  /// end) — see film_source_order.dart for the rules.
+  List<String> _savedOrder = [];
+
   /// Last health check per source id (Batch 204; Batch 209
   /// made it a timestamped record and persisted it, so the
   /// sources tab opens with 上次检测 state intact).
@@ -279,7 +288,15 @@ class VideoEngineService extends ChangeNotifier {
     }
   }
 
-  List<VideoSourceEntry> get sources => List.unmodifiable(_sources);
+  /// The installed sources in EFFECTIVE order: the
+  /// user's manual order (Batch 288 #11) merged over
+  /// the registry — this is the order search iteration,
+  /// the home page's racing/fallback and the speed
+  /// ordering's stable base all consume, so dragging in
+  /// the sources tab genuinely re-prioritises sources.
+  List<VideoSourceEntry> get sources => List.unmodifiable(
+        applyFilmSourceOrder(_sources, (s) => s.id, _savedOrder),
+      );
   List<VideoRepositoryEntry> get repositories =>
       List.unmodifiable(_repositories);
   bool get hasSources => _sources.any((s) => s.enabled);
@@ -371,9 +388,13 @@ class VideoEngineService extends ChangeNotifier {
         GStorage.getSetting(SettingsKeys.videoRepositoriesJson),
         VideoRepositoryEntry.fromJson,
       );
+      _savedOrder = decodeFilmSourceOrder(
+        GStorage.getSetting(SettingsKeys.filmSourceOrderJson),
+      );
     } catch (_) {
       _sources = [];
       _repositories = [];
+      _savedOrder = [];
     }
   }
 
@@ -409,6 +430,35 @@ class VideoEngineService extends ChangeNotifier {
     );
   }
 
+  Future<void> _persistSourceOrder() async {
+    await GStorage.putSetting(
+      SettingsKeys.filmSourceOrderJson,
+      encodeFilmSourceOrder(_savedOrder),
+    );
+  }
+
+  /// Batch 288 (#11): one drag in the sources tab's
+  /// sort mode. [oldIndex]/[newIndex] address the
+  /// EFFECTIVE order (what the tab displays); the
+  /// merged result becomes the new saved order. The
+  /// in-memory order updates synchronously so the list
+  /// settles under the user's finger; persistence
+  /// follows.
+  Future<void> reorderSources(int oldIndex, int newIndex) async {
+    loadRegistry();
+    final effective = mergeFilmSourceOrder(
+      currentIds: [for (final s in _sources) s.id],
+      savedOrder: _savedOrder,
+    );
+    final moved = filmSourceOrderAfterMove(effective, oldIndex, newIndex);
+    if (encodeFilmSourceOrder(moved) == encodeFilmSourceOrder(effective)) {
+      return;
+    }
+    _savedOrder = moved;
+    notifyListeners();
+    await _persistSourceOrder();
+  }
+
   /// Canonical provider instances by entry id. The engine's
   /// registrations and the zone UI (browse/categories) share
   /// these, so per-provider caches (category tree, detail
@@ -434,7 +484,10 @@ class VideoEngineService extends ChangeNotifier {
       registry.unregister(id);
       _providers.remove(id);
     }
-    for (final entry in _sources) {
+    // Batch 288 (#11): registration follows the same
+    // effective (manual) order the UI shows, so the
+    // engine's own source iteration is user-ordered too.
+    for (final entry in sources) {
       if (!registered.contains(entry.id)) {
         registry.register(providerFor(entry));
       }
@@ -514,6 +567,15 @@ class VideoEngineService extends ChangeNotifier {
     _providers.remove(newId);
     if (newId != id && healthById.remove(id) != null) {
       await _persistHealth();
+    }
+    // Batch 288 (#11): a re-addressed source keeps its
+    // slot in the manual order under its new id instead
+    // of dropping to the end.
+    if (newId != id && _savedOrder.contains(id)) {
+      _savedOrder = [
+        for (final saved in _savedOrder) saved == id ? newId : saved,
+      ];
+      await _persistSourceOrder();
     }
     await _persistSources();
     final engine = _engine;

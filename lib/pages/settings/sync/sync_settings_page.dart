@@ -6,6 +6,7 @@ import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/pages/settings/sync/sync_settings_widgets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/sync/anilist_sync_service.dart';
 import 'package:anikumo/services/sync/bangumi_sync_service.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
@@ -41,9 +42,11 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
   Widget build(BuildContext context) => SettingsDetailScaffold(
         title: Text(S.t('同步设置')),
         body: ListenableBuilder(
-          listenable: BangumiSyncService(),
+          listenable:
+              Listenable.merge([BangumiSyncService(), AnilistSyncService()]),
           builder: (context, _) {
             final bangumi = BangumiSyncService();
+            final anilist = AnilistSyncService();
             final hasToken =
                 GStorage.getSetting(SettingsKeys.bangumiAccessToken)
                     .trim()
@@ -58,6 +61,10 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                 GStorage.getSetting(SettingsKeys.webDavEnableHistory) ||
                     GStorage.getSetting(SettingsKeys.webDavEnableCollect) ||
                     GStorage.getSetting(SettingsKeys.webDavEnableDanmakuShield);
+            final hasAnilistToken =
+                GStorage.getSetting(SettingsKeys.anilistAccessToken)
+                    .trim()
+                    .isNotEmpty;
             final colors = Theme.of(context).colorScheme;
             final cards = [
               _SyncServiceCard(
@@ -98,6 +105,30 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                 action: hasServer ? S.t('管理多设备同步') : S.t('设置 WebDAV'),
                 onPressed: () => _open('/settings/webdav/'),
               ),
+              // Batch 288 (#15): AniList list sync, same
+              // card family; import/export is manual, so
+              // a verified token reads as 已开启.
+              _SyncServiceCard(
+                title: S.t('清单同步'),
+                service: 'AniList',
+                description:
+                    S.t('把 AniList 的动漫清单导入本地收藏，也可把状态变化导回 AniList。'),
+                content: S.t('在看 · 想看 · 看过 · 搁置 · 抛弃'),
+                icon: AnikumoIcons.bookmarks_rounded,
+                color: colors.primaryContainer,
+                onColor: colors.onPrimaryContainer,
+                status: anilist.isConnecting
+                    ? _SyncStatus.connecting
+                    : !hasAnilistToken
+                        ? _SyncStatus.unconnected
+                        : anilist.connected
+                            ? _SyncStatus.enabled
+                            : anilist.lastError != null
+                                ? _SyncStatus.connectionError
+                                : _SyncStatus.disabled,
+                action: hasAnilistToken ? S.t('管理清单同步') : S.t('连接 AniList'),
+                onPressed: () => _open('/settings/anilist/'),
+              ),
             ];
             return SyncPageBody(
               children: [
@@ -111,12 +142,25 @@ class _SyncSettingsPageState extends State<SyncSettingsPage> {
                     final largeText =
                         MediaQuery.textScalerOf(context).scale(16) > 22;
                     if (constraints.maxWidth >= 680 && !largeText) {
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      // Batch 288: two cards per row, so a
+                      // third service card wraps instead of
+                      // overflowing the row.
+                      return Column(
+                        spacing: 16,
                         children: [
-                          Expanded(child: cards[0]),
-                          const SizedBox(width: 16),
-                          Expanded(child: cards[1]),
+                          for (var i = 0; i < cards.length; i += 2)
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(child: cards[i]),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  child: i + 1 < cards.length
+                                      ? cards[i + 1]
+                                      : const SizedBox.shrink(),
+                                ),
+                              ],
+                            ),
                         ],
                       );
                     }

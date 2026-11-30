@@ -11,6 +11,7 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/glass/glass_surface.dart';
 import 'package:anikumo/services/backup/auto_backup.dart';
 import 'package:anikumo/services/backup/backup_crypto.dart';
+import 'package:anikumo/services/backup/cloud_backup.dart';
 import 'package:anikumo/services/backup/local_backup.dart';
 import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
@@ -220,6 +221,94 @@ class _BackupPageState extends State<BackupPage> {
     }
   }
 
+  /// Batch 287 (#3): sets the dedicated cloud-backup
+  /// password. Unlike the one-off export password above
+  /// (never stored, by design), this one IS stored on
+  /// this device — a scheduled upload cannot ask each
+  /// time — and the dialog copy says exactly that.
+  Future<void> _setCloudPassword() async {
+    final first = TextEditingController();
+    final second = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('设置云备份密码')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: first,
+              obscureText: true,
+              autofocus: true,
+              decoration: InputDecoration(labelText: S.t('密码')),
+            ),
+            TextField(
+              controller: second,
+              obscureText: true,
+              decoration: InputDecoration(labelText: S.t('再输入一次')),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              S.t('这个密码会保存在本机，用于自动加密要上传的备份；恢复云端备份时需要输入它，忘了就无法恢复。'),
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () {
+              final value = first.text;
+              if (value.length < 4) {
+                AnikumoDialog.showToast(
+                  context: dialogContext,
+                  message: S.t('密码至少 4 位'),
+                );
+                return;
+              }
+              if (second.text != value) {
+                AnikumoDialog.showToast(
+                  context: dialogContext,
+                  message: S.t('两次输入的密码不一致'),
+                );
+                return;
+              }
+              Navigator.of(dialogContext).pop(value);
+            },
+            child: Text(S.t('确定')),
+          ),
+        ],
+      ),
+    );
+    first.dispose();
+    second.dispose();
+    if (result == null || !mounted) return;
+    await GStorage.putSetting(SettingsKeys.cloudBackupPassword, result);
+    if (mounted) setState(() {});
+  }
+
+  /// Batch 287 (#3): the cloud card's manual upload —
+  /// the outcome enum drives an honest toast.
+  Future<void> _uploadCloudNow() async {
+    setState(() => _busy = true);
+    final outcome = await CloudBackupService.runNow();
+    if (!mounted) return;
+    setState(() => _busy = false);
+    AnikumoDialog.showToast(
+      context: context,
+      message: switch (outcome) {
+        CloudBackupOutcome.uploaded => S.t('云备份已上传'),
+        CloudBackupOutcome.webDavMissing =>
+          S.t('请先在「同步」里开启并配置 WebDAV'),
+        CloudBackupOutcome.passwordMissing => S.t('请先设置云备份密码'),
+        CloudBackupOutcome.failed => S.t('上传失败，请检查 WebDAV 与密码设置'),
+      },
+    );
+  }
+
   Future<void> _import() async {
     setState(() => _busy = true);
     try {
@@ -259,8 +348,11 @@ class _BackupPageState extends State<BackupPage> {
         final password = await _askPassword(confirm: false);
         if (password == null || !mounted) return;
         try {
-          effectiveBytes =
-              utf8.encode(BackupCrypto.decrypt(asText, password));
+          // Batch 287 (#3): byte-wise decrypt — a cloud
+          // backup's payload is the bundle zip, not text;
+          // classic encrypted JSON exports decrypt to
+          // their JSON bytes just the same.
+          effectiveBytes = BackupCrypto.decryptToBytes(asText, password);
         } catch (_) {
           AnikumoDialog.showToast(
             context: context,
@@ -737,6 +829,91 @@ class _BackupPageState extends State<BackupPage> {
                     S.f('上次自动备份：{}', [
                       DateTime.fromMillisecondsSinceEpoch(
                         GStorage.getSetting(SettingsKeys.lastAutoBackupMs),
+                      ).toString().substring(0, 16),
+                    ]),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: StyleString.sectionSpace),
+          // Batch 287 (#3): encrypted cloud backup to the
+          // user's own WebDAV, on the same schedule.
+          GlassSurface(
+            padding: const EdgeInsets.all(StyleString.pagePadding),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        S.t('云备份（WebDAV）'),
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    Switch(
+                      value: GStorage.getSetting(
+                          SettingsKeys.cloudBackupEnabled),
+                      onChanged: _busy
+                          ? null
+                          : (value) async {
+                              await GStorage.putSetting(
+                                SettingsKeys.cloudBackupEnabled,
+                                value,
+                              );
+                              if (mounted) setState(() {});
+                            },
+                    ),
+                  ],
+                ),
+                Text(
+                  S.t('按自动备份的间隔，把加密后的完整备份上传到你配置的 WebDAV，远端只保留最近 3 份。未配置 WebDAV 时不会上传。'),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color:
+                            Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Text(S.t('云备份密码')),
+                    const SizedBox(width: 12),
+                    Text(
+                      GStorage.getSetting(SettingsKeys.cloudBackupPassword)
+                              .isNotEmpty
+                          ? S.t('已设置')
+                          : S.t('未设置'),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                    ),
+                    const Spacer(),
+                    TextButton(
+                      onPressed: _busy ? null : _setCloudPassword,
+                      child: Text(S.t('设置密码')),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    const Spacer(),
+                    TextButton(
+                      onPressed: _busy ? null : _uploadCloudNow,
+                      child: Text(S.t('立即上传一次')),
+                    ),
+                  ],
+                ),
+                if (GStorage.getSetting(SettingsKeys.lastCloudBackupMs) > 0)
+                  Text(
+                    S.f('上次云备份：{}', [
+                      DateTime.fromMillisecondsSinceEpoch(
+                        GStorage.getSetting(SettingsKeys.lastCloudBackupMs),
                       ).toString().substring(0, 16),
                     ]),
                     style: Theme.of(context).textTheme.bodySmall,

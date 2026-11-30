@@ -20,10 +20,12 @@ import 'package:anikumo/services/platform/platform_environment_service.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
 import 'package:anikumo/services/announcement/announcement_service.dart';
 import 'package:anikumo/services/backup/auto_backup.dart';
+import 'package:anikumo/services/backup/cloud_backup.dart';
 import 'package:anikumo/services/sync/auto_sync.dart';
 import 'package:anikumo/services/platform/home_widget_publisher.dart';
 import 'package:anikumo/services/notifications/update_notification_service.dart';
 import 'package:anikumo/services/collect/auto_archive.dart';
+import 'package:anikumo/services/player/resume_prompt.dart';
 import 'package:anikumo/services/storage/library_housekeeping.dart';
 import 'package:anikumo/services/update/startup_update_check.dart';
 import 'package:anikumo/navigation.dart';
@@ -141,6 +143,17 @@ class _InitPageState extends State<InitPage> {
         HomeWidgetPublisher.publishContinue,
       ),
     );
+    // Batch 289 (#14): a cold start has no live player
+    // session — reset the player-control widget to its
+    // idle face so it cannot show a previous run's
+    // title. A live session re-publishes on its next
+    // state sync.
+    unawaited(
+      Future<void>.delayed(
+        const Duration(seconds: 21),
+        HomeWidgetPublisher.publishPlayerCleared,
+      ),
+    );
     // Batch 283 (#23): finished-show auto archive —
     // same deferred rhythm as the checks above, with
     // its own throttle inside the service.
@@ -164,6 +177,27 @@ class _InitPageState extends State<InitPage> {
       Future<void>.delayed(
         const Duration(seconds: 26),
         HomeWidgetPublisher.publishCalendar,
+      ),
+    );
+    // Batch 285 (#12): resume prompt — fires a few
+    // seconds after the shell navigation below, once
+    // the main UI is up; the service gates on the
+    // toggle, the 12 h idle rule and a per-session
+    // latch.
+    unawaited(
+      Future<void>.delayed(
+        const Duration(seconds: 8),
+        ResumePromptService.maybeShow,
+      ),
+    );
+    // Batch 287 (#3): scheduled encrypted cloud backup,
+    // last in the deferred chain; the service re-checks
+    // its own toggle, WebDAV configuration, password
+    // and interval before touching the network.
+    unawaited(
+      Future<void>.delayed(
+        const Duration(seconds: 28),
+        () => CloudBackupService.runIfDue(),
       ),
     );
     context.navigate(GStorage.getSetting(SettingsKeys.defaultStartupPage));

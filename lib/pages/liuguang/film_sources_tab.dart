@@ -39,6 +39,12 @@ class _FilmSourcesTabState extends State<FilmSourcesTab> {
   int _speedDone = 0;
   int _speedTotal = 0;
 
+  /// Batch 288 (#11): sort mode swaps the tab body for a
+  /// drag-to-reorder list over the effective source
+  /// order (VideoEngineService.reorderSources persists
+  /// it; see film_source_order.dart for the merge rules).
+  bool _sortMode = false;
+
   Future<void> _testSpeed(VideoSourceEntry source) async {
     if (!_speedTesting.add(source.id)) return;
     setState(() {});
@@ -95,6 +101,7 @@ class _FilmSourcesTabState extends State<FilmSourcesTab> {
         final service = VideoEngineService.instance;
         service.loadRegistry();
         final visible = filterFilmSources(service.sources, _query);
+        if (_sortMode) return _sortView(context, service);
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
           children: [
@@ -196,6 +203,11 @@ class _FilmSourcesTabState extends State<FilmSourcesTab> {
                           : S.t('全部测速'),
                     ),
                   ),
+                if (service.sources.length > 1)
+                  TextButton(
+                    onPressed: () => setState(() => _sortMode = true),
+                    child: Text(S.t('排序')),
+                  ),
                 // Batch 222: once checks mark sources unusable,
                 // offer their removal right here — the user's
                 // call, never automatic.
@@ -264,6 +276,63 @@ class _FilmSourcesTabState extends State<FilmSourcesTab> {
           ],
         );
       },
+    );
+  }
+
+  /// Batch 288 (#11): the sort-mode body — a drag list
+  /// over the effective source order. Dragging writes
+  /// through to the engine service immediately; 完成
+  /// returns to the normal management view.
+  Widget _sortView(BuildContext context, VideoEngineService service) {
+    final ordered = service.sources;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _sectionTitle(
+                  context,
+                  S.t('调整片源顺序'),
+                  S.t('拖动调整顺序，排在前面的源会优先参与搜索与选源。'),
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _sortMode = false),
+                child: Text(S.t('完成')),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: ReorderableListView.builder(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            itemCount: ordered.length,
+            onReorderItem: (oldIndex, newIndex) =>
+                service.reorderSources(oldIndex, newIndex),
+            itemBuilder: (context, index) {
+              final source = ordered[index];
+              return ListTile(
+                key: ValueKey(source.id),
+                leading: const Icon(AnikumoIcons.drag_indicator_rounded),
+                title: Text(
+                  source.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  source.api,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: Text(source.enabled ? S.t('已启用') : S.t('已停用')),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

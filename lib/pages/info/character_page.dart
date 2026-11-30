@@ -9,6 +9,7 @@ import 'package:anikumo/bean/dialog/material_bottom_sheet.dart';
 import 'package:anikumo/bean/widget/connected_tabs.dart';
 import 'package:anikumo/bean/widget/error_widget.dart';
 import 'package:anikumo/modules/character/character_full_item.dart';
+import 'package:anikumo/modules/characters/actor_item.dart';
 import 'package:anikumo/modules/comments/comment_item.dart';
 import 'package:anikumo/pages/info/character_info_view.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
@@ -21,13 +22,16 @@ class CharacterPage extends StatefulWidget {
     required this.characterID,
     required this.characterName,
     required this.characterRelation,
-    this.actorNames = const [],
+    this.actors = const [],
   });
 
   final int characterID;
   final String characterName;
   final String characterRelation;
-  final List<String> actorNames;
+
+  /// The character's voice actors (Batch 288 #10: full
+  /// items, so each name can open its person page).
+  final List<ActorItem> actors;
 
   @override
   State<CharacterPage> createState() => _CharacterPageState();
@@ -140,7 +144,7 @@ class _CharacterPageState extends State<CharacterPage> {
       character: character,
       characterName: widget.characterName,
       characterRelation: widget.characterRelation,
-      actorNames: widget.actorNames,
+      actors: widget.actors,
     );
   }
 

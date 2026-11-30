@@ -113,6 +113,18 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/calendar_widget_info" />
         </receiver>
+        <!-- Batch 289 (#14): player-control home-screen widget. -->
+        <receiver
+            android:name=".PlayerWidgetProvider"
+            android:exported="false"
+            android:label="Anikumo 播放控制">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/player_widget_info" />
+        </receiver>
     </application>
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Batch 284 (#18): voice search. speech_to_text's
