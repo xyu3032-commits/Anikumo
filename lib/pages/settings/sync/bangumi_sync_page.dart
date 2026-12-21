@@ -8,6 +8,7 @@ import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/bean/widget/tonal_card.dart';
 import 'package:anikumo/modules/bangumi/sync_priority.dart';
 import 'package:anikumo/pages/settings/sync/sync_settings_widgets.dart';
+import 'package:anikumo/pages/settings/sync/bangumi_accounts_section.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/sync/bangumi_sync_service.dart';
@@ -182,6 +183,7 @@ class _BangumiSyncPageState extends State<BangumiSyncPage> {
                 description: S.t('同步想看、在看、看过等追番状态。'),
               ),
               _accountCard(configured),
+              const BangumiAccountsSection(),
               _syncControls(configured, enabled),
               StateActionButton(
                 onPressed: enabled && configured && !_busy ? _sync : null,

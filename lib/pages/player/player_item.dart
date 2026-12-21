@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:image/image.dart' as img;
 import 'package:anikumo/pages/player/live_translate_overlay.dart';
+import 'package:anikumo/pages/player/lock_screen_subtitle_bridge.dart';
 import 'package:anikumo/pages/player/subtitle_overlay_bridge.dart';
+import 'package:anikumo/services/player/headset_keys.dart';
 import 'package:anikumo/pages/player/local_danmaku_mount.dart';
 import 'package:anikumo/pages/player/player_item_panel.dart';
 import 'package:anikumo/pages/player/player_keyboard_shortcuts.dart';
@@ -16,6 +18,7 @@ import 'package:anikumo/pages/player/touch_lock_overlay.dart';
 import 'package:anikumo/services/player/play_queue.dart';
 import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/player/screenshot_watermark.dart';
+import 'package:anikumo/services/player/smart_speed.dart';
 import 'package:anikumo/services/subtitle/subtitle_fonts.dart';
 import 'package:anikumo/pages/player/player_screenshot_feedback_overlay.dart';
 import 'package:anikumo/pages/player/player_screenshot_sheet.dart';
@@ -424,6 +427,7 @@ class _PlayerItemState extends State<PlayerItem>
       'speed3': () => setPlaybackSpeed(3.0),
       'speedup': () => handleSpeedChange('up'),
       'speeddown': () => handleSpeedChange('down'),
+      'search': () => context.pushNamed('/search/'),
     };
     keyboardLongPressActions = {
       'forward': PlayerLongPressShortcutActions(
@@ -571,6 +575,13 @@ class _PlayerItemState extends State<PlayerItem>
   }
 
   void _handleTapNow(PointerDeviceKind? pointerKind) {
+    // Batch 314 (#27): in VR the gaze dot is the cursor
+    // and a tap is play/pause — panel toggling makes no
+    // sense inside a headset.
+    if (playerController.vrEnabled.value) {
+      playerController.playOrPause();
+      return;
+    }
     if (shouldToggleControllerOnPrimaryTap(
       isDesktop: isDesktop(),
       pointerKind: pointerKind,
@@ -776,6 +787,19 @@ class _PlayerItemState extends State<PlayerItem>
         onSkipToPrevious: () => handlePreNextEpisode('prev'),
         onSeek: (position) => playerController.seek(position),
         artworkUrl: videoPageController.bangumiItem.images['large'],
+        // Batch 314 (#30): headset presses run through
+        // the same action executor as gestures; the
+        // triple-press default (seekBack in the shared
+        // action set) means previous episode here.
+        onHeadsetAction: (press, action) {
+          if (!mounted) return;
+          if (press == HeadsetPress.triple &&
+              action == PlayerGestureAction.seekBack) {
+            handlePreNextEpisode('prev');
+            return;
+          }
+          _runGestureAction(action);
+        },
       );
       _syncAudioServiceState();
     } catch (e) {
@@ -1311,8 +1335,55 @@ class _PlayerItemState extends State<PlayerItem>
     _startHideTimer();
   }
 
+  // B332 (#27): smart speed gate; manual speed pauses it.
+  final SmartSpeedGate _smartSpeedGate = SmartSpeedGate();
+  double? _smartBaseSpeed;
+  String? _smartEpisodeKey;
+  int _smartTick = 0;
+
   Future<void> setPlaybackSpeed(double speed, {bool remember = true}) async {
+    if (remember) {
+      _smartSpeedGate.noteManualSpeed();
+      _smartBaseSpeed = speed;
+    }
     await playerController.setPlaybackSpeed(speed, remember: remember);
+  }
+
+  /// B332 (#27): every ~5s, classify the stretch around
+  /// the playhead by danmaku density and nudge the rate.
+  /// No danmaku loaded -> decision keeps the base speed.
+  void _tickSmartSpeed() {
+    bool enabled;
+    try {
+      enabled = GStorage.getSetting(SettingsKeys.smartSpeedEnabled);
+    } catch (_) {
+      enabled = false;
+    }
+    if (!enabled || !playerController.playback.playerPlaying) return;
+    final episodeKey =
+        '${videoPageController.bangumiItem.id}:${videoPageController.playbackEpisode.episode}';
+    if (_smartEpisodeKey != episodeKey) {
+      _smartEpisodeKey = episodeKey;
+      _smartSpeedGate.resume();
+      _smartBaseSpeed = playerController.playback.playerSpeed;
+    }
+    if (++_smartTick % 5 != 0) return;
+    _smartBaseSpeed ??= playerController.playback.playerSpeed;
+    final density = danmakuDensityPerMinute(
+      playerController.danmaku.danDanmakus,
+      playerController.playback.currentPosition.inMilliseconds / 1000,
+    );
+    final decision = decideSmartSpeed(
+      baseSpeed: _smartBaseSpeed!,
+      intensity: smartSpeedIntensityFromName(
+        GStorage.getSetting(SettingsKeys.smartSpeedIntensity),
+      ),
+      danmakuPerMinute: density,
+    );
+    final apply = _smartSpeedGate.apply(decision);
+    if (apply != null) {
+      unawaited(playerController.setPlaybackSpeed(apply, remember: false));
+    }
   }
 
   Future<void> handleSpeedChange(String type) async {
@@ -1488,6 +1559,7 @@ class _PlayerItemState extends State<PlayerItem>
   Timer getPlayerTimer() {
     return Timer.periodic(const Duration(seconds: 1), (timer) {
       playerController.syncPlaybackState();
+      _tickSmartSpeed();
       unawaited(_updateAndroidPIPActions());
       _syncAudioServiceState();
       _emitDanmakusForCurrentPosition();
@@ -2352,6 +2424,19 @@ class _PlayerItemState extends State<PlayerItem>
                       // window bridge (paints nothing).
                       SubtitleOverlayBridge(
                           playerController: playerController),
+                      // Batch 314 (#29): lock-screen subtitle
+                      // line bridge (paints nothing).
+                      LockScreenSubtitleBridge(
+                        playerController: playerController,
+                        episodeLabel: () {
+                          final selection =
+                              videoPageController.playbackEpisode;
+                          return videoPageController
+                                  .resolveEpisode(selection)
+                                  ?.displayTitle ??
+                              S.f('第 {} 集', [selection.episode]);
+                        },
+                      ),
                       // Batch 277 (#4): touch lock shield —
                       // topmost in the stack so no gesture
                       // layer or panel control stays reachable

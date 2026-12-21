@@ -6,6 +6,7 @@ import 'package:anikumo/modules/history/history_sync.dart';
 import 'package:anikumo/modules/danmaku/danmaku_shield_sync.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/profile/app_profiles.dart';
+import 'package:anikumo/services/profile/family_sync.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/modules/collect/collect_change_module.dart';
@@ -17,12 +18,18 @@ import 'package:anikumo/utils/async_serial_queue.dart';
 import 'package:anikumo/utils/async_single_flight.dart';
 
 class WebDav {
-  static const String _syncRootPath = '/anikumoSync';
+  // Batch 312 (#15): per-profile remote root — the
+  // default profile keeps the legacy path, other
+  // profiles sync under their own root so family
+  // members sharing one account never overwrite
+  // each other.
+  static String get _syncRootPath => ProfileSyncTarget.activeRoot;
 
-  static const String _historyRootPath = '$_syncRootPath/history';
-  static const String _historyChangesPath = '$_historyRootPath/changes';
-  static const String _historySnapshotPath = '$_historyRootPath/snapshot.json';
-  static const String _danmakuShieldPath = '$_syncRootPath/danmakuShield';
+  static String get _historyRootPath => '$_syncRootPath/history';
+  static String get _historyChangesPath => '$_historyRootPath/changes';
+  static String get _historySnapshotPath =>
+      '$_historyRootPath/snapshot.json';
+  static String get _danmakuShieldPath => '$_syncRootPath/danmakuShield';
 
   late String webDavURL;
   late String webDavUsername;
@@ -92,7 +99,7 @@ class WebDav {
     return _webDavOperationQueue.run(action);
   }
 
-  static const String _zonesRootPath = '$_syncRootPath/zones';
+  static String get _zonesRootPath => '$_syncRootPath/zones';
 
   /// Batch 274 (#36–#39): syncs one zone bundle
   /// (manga / novel / film) with the server copy.
@@ -772,7 +779,7 @@ class WebDav {
     }
   }
 
-  static const String _backupsPath = '$_syncRootPath/backups';
+  static String get _backupsPath => '$_syncRootPath/backups';
 
   /// Batch 287 (#3): uploads one encrypted cloud-backup
   /// file into `anikumoSync/backups/` (created on

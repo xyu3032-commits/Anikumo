@@ -103,3 +103,116 @@ int _activeDays(List<History> histories) {
   }
   return days.length;
 }
+
+/// Batch 313 (#23): badge inputs beyond watch history.
+class BadgeInputs {
+  final int collectCount;
+  final int downloadCount;
+  final int danmakuSentCount;
+
+  const BadgeInputs({
+    this.collectCount = 0,
+    this.downloadCount = 0,
+    this.danmakuSentCount = 0,
+  });
+}
+
+/// Consecutive active days ending today (or yesterday,
+/// so a streak is not shown broken before today's first
+/// watch). Pure over the day set for tests.
+int streakDays(Set<int> activeDayKeys, DateTime now) {
+  int keyOf(DateTime d) => d.year * 10000 + d.month * 100 + d.day;
+  var cursor = DateTime(now.year, now.month, now.day);
+  if (!activeDayKeys.contains(keyOf(cursor))) {
+    cursor = cursor.subtract(const Duration(days: 1));
+    if (!activeDayKeys.contains(keyOf(cursor))) return 0;
+  }
+  var streak = 0;
+  while (activeDayKeys.contains(keyOf(cursor))) {
+    streak++;
+    cursor = cursor.subtract(const Duration(days: 1));
+  }
+  return streak;
+}
+
+Set<int> activeDayKeysOf(List<History> histories) {
+  final days = <int>{};
+  for (final history in histories) {
+    for (final progress in history.progresses.values) {
+      final updatedMs = progress.effectiveUpdatedAtMs(history.lastWatchTime);
+      final updated = DateTime.fromMillisecondsSinceEpoch(updatedMs);
+      days.add(updated.year * 10000 + updated.month * 100 + updated.day);
+    }
+  }
+  return days;
+}
+
+/// Full badge wall: the original history milestones plus
+/// collect / download / danmaku-sent / streak series.
+List<Achievement> evaluateBadges(
+  List<History> histories, {
+  BadgeInputs inputs = const BadgeInputs(),
+  DateTime? now,
+}) {
+  final base = evaluateAchievements(histories);
+  Achievement build(String series, _Milestone m, int current) => Achievement(
+        id: '$series-${m.threshold}',
+        title: m.title,
+        description: m.description,
+        current: current,
+        threshold: m.threshold,
+      );
+  final streak = streakDays(activeDayKeysOf(histories), now ?? DateTime.now());
+  final extra = <Achievement>[
+    for (final m in const [
+      _Milestone(3, '连续三日', '连续打卡观看 3 天'),
+      _Milestone(7, '一周全勤', '连续打卡观看 7 天'),
+      _Milestone(30, '月度全勤', '连续打卡观看 30 天'),
+    ])
+      build('streak', m, streak),
+    for (final m in const [
+      _Milestone(10, '收藏入门', '收藏 10 部作品'),
+      _Milestone(50, '收藏家', '收藏 50 部作品'),
+      _Milestone(100, '私人片库', '收藏 100 部作品'),
+    ])
+      build('collect', m, inputs.collectCount),
+    for (final m in const [
+      _Milestone(5, '离线先锋', '下载 5 集离线内容'),
+      _Milestone(30, '离线大户', '下载 30 集离线内容'),
+      _Milestone(100, '移动硬盘', '下载 100 集离线内容'),
+    ])
+      build('download', m, inputs.downloadCount),
+    for (final m in const [
+      _Milestone(1, '弹幕首发', '发送第 1 条弹幕'),
+      _Milestone(50, '弹幕常客', '累计发送 50 条弹幕'),
+      _Milestone(200, '弹幕达人', '累计发送 200 条弹幕'),
+    ])
+      build('danmaku', m, inputs.danmakuSentCount),
+  ];
+  final all = [...base, ...extra];
+  final unlocked = all.where((a) => a.unlocked).toList();
+  final locked = all.where((a) => !a.unlocked).toList()
+    ..sort((a, b) => b.progressRatio.compareTo(a.progressRatio));
+  return [...unlocked, ...locked];
+}
+
+/// Badges unlocked now that were not in [notifiedIds] —
+/// the ones that should post an inbox notification.
+List<Achievement> newlyUnlocked(
+  List<Achievement> badges,
+  Set<String> notifiedIds,
+) =>
+    [
+      for (final b in badges)
+        if (b.unlocked && !notifiedIds.contains(b.id)) b,
+    ];
+
+/// Next locked tier per series prefix, for progress UI.
+Achievement? nextTierOf(List<Achievement> badges, String series) {
+  Achievement? best;
+  for (final b in badges) {
+    if (!b.id.startsWith('$series-') || b.unlocked) continue;
+    if (best == null || b.threshold < best.threshold) best = b;
+  }
+  return best;
+}

@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:anikumo/services/platform/desktop_global_hotkeys.dart';
+import 'package:anikumo/services/player/gamepad_map.dart';
+import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
 
@@ -46,6 +49,7 @@ class PlayerKeyboardShortcuts extends StatefulWidget {
 
 class _PlayerKeyboardShortcutsState extends State<PlayerKeyboardShortcuts> {
   late Map<String, List<String>> _shortcuts;
+  VoidCallback? _unregisterHotkeys;
   final Map<LogicalKeyboardKey, PlayerLongPressShortcutActions>
       _activeLongPressKeys =
       <LogicalKeyboardKey, PlayerLongPressShortcutActions>{};
@@ -55,6 +59,9 @@ class _PlayerKeyboardShortcutsState extends State<PlayerKeyboardShortcuts> {
     super.initState();
     _shortcuts = widget.shortcuts ?? _loadShortcuts();
     FocusManager.instance.addEarlyKeyEventHandler(_handleKeyEvent);
+    // B325 #13: expose playback actions to desktop hotkeys.
+    _unregisterHotkeys = DesktopGlobalHotkeys.instance
+        .registerPlayerActions(widget.actions);
   }
 
   @override
@@ -67,6 +74,7 @@ class _PlayerKeyboardShortcutsState extends State<PlayerKeyboardShortcuts> {
 
   @override
   void dispose() {
+    _unregisterHotkeys?.call();
     FocusManager.instance.removeEarlyKeyEventHandler(_handleKeyEvent);
     _releaseAllLongPressShortcuts();
     super.dispose();
@@ -98,7 +106,27 @@ class _PlayerKeyboardShortcutsState extends State<PlayerKeyboardShortcuts> {
     final keyLabel = event.logicalKey.keyLabel.isNotEmpty
         ? event.logicalKey.keyLabel
         : event.logicalKey.debugName ?? '';
-    final actionName = _findActionName(keyLabel);
+    var actionName = _findActionName(keyLabel);
+    // B310 #8: gamepad / TV remote buttons.
+    if (actionName == null && event is KeyDownEvent) {
+      try {
+        if (GStorage.getSetting(SettingsKeys.gamepadEnabled)) {
+          actionName = switch (gamepadActionFor(event.logicalKey)) {
+            GamepadAction.confirm ||
+            GamepadAction.playPause =>
+              'playorpause',
+            GamepadAction.back => 'exitfullscreen',
+            GamepadAction.seekForward => 'forward',
+            GamepadAction.seekBack => 'rewind',
+            GamepadAction.nextEpisode => 'next',
+            GamepadAction.prevEpisode => 'prev',
+            GamepadAction.fullscreen => 'fullscreen',
+            GamepadAction.danmakuToggle => 'toggledanmaku',
+            null => null,
+          };
+        }
+      } catch (_) {}
+    }
     if (actionName == null) {
       return KeyEventResult.ignored;
     }

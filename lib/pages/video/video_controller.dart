@@ -24,6 +24,7 @@ import 'package:anikumo/pages/player/controller/player_danmaku_controller.dart';
 import 'package:anikumo/services/player/danmaku_thinning.dart';
 import 'package:anikumo/services/player/episode_resolve_index.dart';
 import 'package:anikumo/services/player/road_preference.dart';
+import 'package:anikumo/services/player/next_episode_preload.dart';
 import 'package:anikumo/services/video_source/resolved_source_cache.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/episode_url.dart';
@@ -779,6 +780,13 @@ abstract class _VideoPageController with Store implements Disposable {
   /// this gives the resolved-source cache a second chance before the
   /// episode actually ends.
   void ensureNextEpisodePrefetch() {
+    // Batch 313 (#24): user-controlled preload policy.
+    if (!NextEpisodePreload.shouldPreloadNow(
+      offlineMode: isOfflineMode,
+      hasNext: true,
+    )) {
+      return;
+    }
     final current = playingEpisode;
     if (current == null) return;
     final ref = _resolveOnlineEpisode(current.episode, road: current.road);
@@ -839,6 +847,9 @@ abstract class _VideoPageController with Store implements Disposable {
         ),
         EpisodeResolveEntry(url: hit.url, format: hit.format),
       );
+      // Batch 313 (#24): warm the stream head so the
+      // switch opens on a live connection.
+      unawaited(NextEpisodePreload.warmHead(hit.url));
     }
   }
 

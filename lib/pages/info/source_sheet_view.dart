@@ -621,8 +621,9 @@ Widget _episodeImageFallback(ThemeData theme) {
 /// Bangumi title, the TMDB still when matched, and the
 /// newest record's watched fill. Tapping an episode moves
 /// on to choosing its source and line.
-class _EpisodePickerView extends StatelessWidget {
+class _EpisodePickerView extends StatefulWidget {
   const _EpisodePickerView({
+    required this.workKey,
     required this.title,
     required this.episodeCount,
     required this.coverUrl,
@@ -633,6 +634,7 @@ class _EpisodePickerView extends StatelessWidget {
     required this.onClose,
   });
 
+  final String workKey;
   final String title;
   final int episodeCount;
   final String coverUrl;
@@ -650,6 +652,11 @@ class _EpisodePickerView extends StatelessWidget {
   final VoidCallback? onClose;
 
   @override
+  State<_EpisodePickerView> createState() => _EpisodePickerViewState();
+}
+
+class _EpisodePickerViewState extends State<_EpisodePickerView> {
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SafeArea(
@@ -665,14 +672,14 @@ class _EpisodePickerView extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        title,
+                        widget.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.titleMedium
                             ?.copyWith(fontWeight: FontWeight.w600),
                       ),
                       Text(
-                        S.f('共 {} 集 · 先选集，再选线路', [episodeCount]),
+                        S.f('共 {} 集 · 先选集，再选线路', [widget.episodeCount]),
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
@@ -680,11 +687,27 @@ class _EpisodePickerView extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (onClose != null)
+                // Batch 313 (#22): per-work spoiler exemption.
+                if (SpoilerGuard.enabled)
+                  TextButton(
+                    onPressed: () async {
+                      await SpoilerGuard.setExempt(
+                        widget.workKey,
+                        !SpoilerGuard.isExempt(widget.workKey),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                    child: Text(
+                      SpoilerGuard.isExempt(widget.workKey)
+                          ? S.t('取消豁免')
+                          : S.t('本作豁免'),
+                    ),
+                  ),
+                if (widget.onClose != null)
                   IconButton(
                     icon: const Icon(AnikumoIcons.close_rounded),
                     tooltip: S.t('关闭'),
-                    onPressed: onClose,
+                    onPressed: widget.onClose,
                   ),
               ],
             ),
@@ -698,32 +721,42 @@ class _EpisodePickerView extends StatelessWidget {
                 mainAxisSpacing: 10,
                 childAspectRatio: 2.35,
               ),
-              itemCount: episodeCount,
+              itemCount: widget.episodeCount,
               itemBuilder: (context, index) {
                 final episode = index + 1;
                 // Batch 129: a TMDB still beats the series
-                // cover; the Bangumi title still beats TMDB's
+                // cover; the Bangumi widget.title still beats TMDB's
                 // episode name; air date rides along as a meta
                 // line when TMDB has it.
-                final still = stills[episode];
+                final still = widget.stills[episode];
                 final cardImage = (still != null && still.imageUrl.isNotEmpty)
                     ? still.imageUrl
-                    : coverUrl;
-                final subtitle = episodeTitles[episode] ??
-                    (still != null && still.name.isNotEmpty
-                        ? still.name
-                        : '');
+                    : widget.coverUrl;
+                // Batch 313 (#22): spoiler guard masks
+                // unwatched episodes beyond the furthest
+                // widget.watched one (widget.title + still).
+                final masked = SpoilerGuard.maskEpisode(
+                  widget.workKey: widget.workKey,
+                  episode: episode,
+                  watchedEpisodes: widget.watched.keys.toSet(),
+                );
+                final subtitle = masked
+                    ? S.t('防剧透已隐藏')
+                    : widget.episodeTitles[episode] ??
+                        (still != null && still.name.isNotEmpty
+                            ? still.name
+                            : '');
                 // Batch 134: the runtime sits beside the
-                // episode number (with the watched position);
+                // episode number (with the widget.watched position);
                 // the meta line keeps only the air date.
                 final meta = still == null ? '' : still.airDate;
-                final watchedDuration = watched[episode];
+                final watchedDuration = widget.watched[episode];
                 final totalMinutes = still?.runtimeMinutes ?? 0;
                 final fraction = watchedDuration == null
                     ? 0.0
                     : watchFraction(watchedDuration, totalMinutes);
                 final durationLabel = episodeDurationLabel(
-                  watched: watchedDuration,
+                  widget.watched: watchedDuration,
                   totalMinutes: totalMinutes,
                 );
                 final isWatched = watchedDuration != null;
@@ -733,7 +766,7 @@ class _EpisodePickerView extends StatelessWidget {
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
-                    onTap: () => onEpisode(episode),
+                    onTap: () => widget.onEpisode(episode),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(12),
                       child: Stack(
@@ -742,7 +775,22 @@ class _EpisodePickerView extends StatelessWidget {
                           // Batch 134 (user revision): the
                           // episode image fills the whole card
                           // as its background.
-                          if (cardImage.isNotEmpty)
+                          if (cardImage.isNotEmpty && masked)
+                            ImageFiltered(
+                              imageFilter: ui.ImageFilter.blur(
+                                sigmaX: 18,
+                                sigmaY: 18,
+                              ),
+                              child: CachedNetworkImage(
+                                imageUrl: cardImage,
+                                fit: BoxFit.cover,
+                                fadeInDuration: Duration.zero,
+                                fadeOutDuration: Duration.zero,
+                                errorWidget: (context, _, _) =>
+                                    _episodeImageFallback(theme),
+                              ),
+                            )
+                          else if (cardImage.isNotEmpty)
                             CachedNetworkImage(
                               imageUrl: cardImage,
                               fit: BoxFit.cover,
@@ -769,9 +817,9 @@ class _EpisodePickerView extends StatelessWidget {
                               ),
                             ),
                           ),
-                          // Batch 134: watched episodes carry a
+                          // Batch 134: widget.watched episodes carry a
                           // grey sweep over the image, in from
-                          // the left as far as the watched share
+                          // the left as far as the widget.watched share
                           // of the runtime reaches.
                           if (fraction > 0)
                             Align(

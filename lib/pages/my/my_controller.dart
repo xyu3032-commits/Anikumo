@@ -7,6 +7,7 @@ import 'package:anikumo/modules/danmaku/danmaku_shield_rule.dart';
 import 'package:anikumo/repositories/danmaku_shield_repository.dart';
 import 'package:anikumo/repositories/download_repository.dart';
 import 'package:anikumo/repositories/history_repository.dart';
+import 'package:anikumo/services/danmaku/shield_word_subscription.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/update/auto_updater.dart';
 import 'package:mobx/mobx.dart';
@@ -82,7 +83,8 @@ abstract class _MyController with Store {
 
   bool isDanmakuBlocked(String? danmaku) {
     if (danmaku == null || danmaku.isEmpty) return false;
-    for (String item in shieldList) {
+    for (String item in ShieldWordListCodec.mergeWords(
+        shieldList, ShieldWordSubscriptions.instance.subscriptions)) {
       if (item.isEmpty) continue;
       if (item.startsWith('/') && item.endsWith('/')) {
         if (item.length <= 2) continue;

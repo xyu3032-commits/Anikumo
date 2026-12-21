@@ -168,7 +168,7 @@ class ImmersiveHero extends StatelessWidget {
                 ),
                 const ColoredBox(color: Color(0x590B0B10)),
                 Align(
-                  alignment: const Alignment(0, -0.72),
+                  alignment: Alignment.center,
                   child: Builder(
                     builder: (context) {
                       final poster = immersiveHeroPosterSize(width, height);
@@ -471,9 +471,7 @@ class _ZoneTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final selected = zone == current;
     return InkWell(
-      onTap: selected
-          ? null
-          : () => switchAppZone(context, current, zone),
+      onTap: selected ? null : () => switchAppZone(context, current, zone),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Column(

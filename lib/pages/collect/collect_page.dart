@@ -17,7 +17,10 @@ import 'package:anikumo/pages/collect/collect_library_view.dart';
 import 'package:anikumo/pages/collect/collect_sync_dialog.dart';
 import 'package:anikumo/services/anime/anime_auto_update.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
+import 'package:anikumo/pages/collect/collect_groups_page.dart';
+import 'package:anikumo/pages/collect/poster_wall_page.dart';
 import 'package:anikumo/services/collect/batch_selection.dart';
+import 'package:anikumo/services/collect/collect_groups.dart';
 import 'package:anikumo/services/collect/watch_progress.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -44,6 +47,8 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
   bool _selectionMode = false;
   Set<int> _selectedIds = {};
   bool _batchBusy = false;
+  String? _groupFilter;
+  String? _tagFilter;
 
   void _enterSelection(BangumiItem item) {
     if (_syncDialogOpen) return;
@@ -336,6 +341,26 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                       ),
                       const Spacer(),
                       IconButton(
+                        tooltip: S.t('收藏分组'),
+                        icon: const Icon(Icons.folder_outlined),
+                        onPressed: () async {
+                          await Navigator.of(context).push(
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const CollectGroupsPage()));
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                      IconButton(
+                        tooltip: S.t('收藏海报墙'),
+                        icon: const Icon(Icons.grid_view_rounded),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const PosterWallPage(),
+                          ),
+                        ),
+                      ),
+                      IconButton(
                         tooltip: S.t('刷新收藏进度'),
                         icon: const Icon(Icons.refresh_rounded),
                         onPressed: _batchBusy
@@ -369,10 +394,58 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                 ],
               ),
             ),
+            Builder(builder: (context) {
+              final gs = CollectGroupsState.load();
+              if (gs.groups.isEmpty && gs.allTags.isEmpty) {
+                return const SizedBox.shrink();
+              }
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                child: Row(children: [
+                  ChoiceChip(
+                    label: Text(S.t('全部')),
+                    selected: _groupFilter == null && _tagFilter == null,
+                    onSelected: (_) => setState(() {
+                      _groupFilter = null;
+                      _tagFilter = null;
+                    }),
+                  ),
+                  for (final g in gs.groups) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text(g.name),
+                      selected: _groupFilter == g.id,
+                      onSelected: (on) => setState(() {
+                        _groupFilter = on ? g.id : null;
+                        _tagFilter = null;
+                      }),
+                    ),
+                  ],
+                  for (final t in gs.allTags) ...[
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: Text('#$t'),
+                      selected: _tagFilter == t,
+                      onSelected: (on) => setState(() {
+                        _tagFilter = on ? t : null;
+                        _groupFilter = null;
+                      }),
+                    ),
+                  ],
+                ]),
+              );
+            }),
             Expanded(
               child: Observer(
                 builder: (context) => CollectLibraryView(
-                  entries: collectController.collectibles.toList(),
+                  entries: collectController.collectibles
+                      .where((c) => CollectGroupsState.load().matches(
+                          CollectGroupsState.itemKey(
+                              'anime', c.bangumiItem.id),
+                          groupId: _groupFilter,
+                          tag: _tagFilter))
+                      .toList(),
                   // Batch 286 (#22): per-title watched
                   // episode counts for the progress line.
                   watchedById: watchedEpisodesById(

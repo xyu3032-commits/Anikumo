@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/ui/glass_style.dart';
 
 /// The floating capsule navigation bar — anikumo's signature
@@ -68,9 +69,17 @@ class FloatingCapsuleNavBar extends StatelessWidget {
             child: bar,
           ),
         );
+        // B338 (#40): screen-reader landmark for the main
+        // navigation; destinations keep their own labels
+        // and focus follows visual order.
         return SafeArea(
           top: false,
-          child: RepaintBoundary(child: bar),
+          child: Semantics(
+            container: true,
+            explicitChildNodes: true,
+            label: S.t('主导航'),
+            child: RepaintBoundary(child: bar),
+          ),
         );
       },
     );

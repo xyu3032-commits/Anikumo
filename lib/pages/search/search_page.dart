@@ -47,6 +47,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/search/scan_dispatch.dart';
 import 'package:anikumo/services/search/voice_search.dart';
+import 'package:anikumo/pages/search/image_search_sheet.dart';
 
 part 'search_filter_sheet.dart';
 part 'search_widgets.dart';
@@ -1201,6 +1202,20 @@ class _SearchPageState extends State<SearchPage> {
           icon: const Icon(AnikumoIcons.search_rounded),
         ),
         trailing: [
+          // Batch 309 (#2): identify an anime from a
+          // screenshot; the sheet carries the upload
+          // privacy note.
+          IconButton(
+            tooltip: S.t('以图搜番'),
+            onPressed: () => showImageSearchSheet(
+              context,
+              onSearchTitle: (title) {
+                _input.text = title;
+                _submit(title);
+              },
+            ),
+            icon: const Icon(AnikumoIcons.photo_library_outlined),
+          ),
           // Batch 284 (#19): in-app scanner (mobile only).
           if (_scanAvailable)
             IconButton(

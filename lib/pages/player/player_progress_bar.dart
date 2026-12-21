@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:anikumo/utils/format.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/player/danmaku_heatmap.dart';
 
 // Metrics follow the defaults of the former audio_video_progress_bar.
 const double _thumbRadius = 8;
@@ -110,7 +111,19 @@ class _PlayerProgressBarState extends State<PlayerProgressBar> {
 
   void _handleDragStart(DragStartDetails details, _Track track) {
     if (!_seekable || track.isEmpty) return;
-    final fraction = track.fractionAt(details.localPosition.dx);
+    var fraction = track.fractionAt(details.localPosition.dx);
+    // Batch 312 (#20): tapping the density strip near a
+    // high-energy peak snaps to the peak center.
+    if (details.localPosition.dy < 12 && widget.heatmap.isNotEmpty) {
+      for (final peak in danmakuHeatmapPeaks(widget.heatmap)) {
+        final peakFraction =
+            danmakuBucketFraction(peak, widget.heatmap.length);
+        if ((fraction - peakFraction).abs() < 0.02) {
+          fraction = peakFraction;
+          break;
+        }
+      }
+    }
     setState(() {
       _dragFraction = fraction;
       _mouseDrag = details.kind == PointerDeviceKind.mouse;
@@ -353,6 +366,19 @@ class _ProgressPainter extends CustomPainter {
           ),
           paint,
         );
+      }
+      // Batch 312 (#20): peak markers — small diamonds
+      // above the strongest buckets.
+      final peakPaint = Paint()..color = const Color(0xFFDCBFA0);
+      for (final peak in danmakuHeatmapPeaks(heatmap)) {
+        final cx = track.start + slot * (peak + 0.5);
+        final path = Path()
+          ..moveTo(cx, 0)
+          ..lineTo(cx + 3.5, 4)
+          ..lineTo(cx, 8)
+          ..lineTo(cx - 3.5, 4)
+          ..close();
+        canvas.drawPath(path, peakPaint);
       }
     }
     if (!track.isEmpty) {

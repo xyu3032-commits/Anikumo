@@ -33,6 +33,7 @@ import 'package:anikumo/pages/discover/backup_page.dart';
 import 'package:anikumo/services/sync/lan_transfer.dart';
 import 'package:anikumo/pages/discover/card_style_page.dart';
 import 'package:anikumo/pages/discover/glass_settings_page.dart';
+import 'package:anikumo/pages/settings/source_speed_page.dart';
 import 'package:anikumo/pages/settings/toolbox_page.dart';
 import 'package:anikumo/pages/settings/update_settings.dart';
 import 'package:anikumo/request/config/api_endpoints.dart';
@@ -118,6 +119,10 @@ final settingsModule = createModule(
           ..route(
             '/toolbox',
             child: (context, state) => const ToolboxPage(),
+          )
+          ..route(
+            '/toolbox/source-speed',
+            child: (context, state) => const SourceSpeedPage(),
           )
           ..route(
             '/toolbox/card-style',

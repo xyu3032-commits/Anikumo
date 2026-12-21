@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
@@ -12,11 +14,15 @@ import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/audio_eq.dart';
+import 'package:anikumo/services/player/eq_presets.dart';
 import 'package:anikumo/services/player/video_quality.dart';
 import 'package:anikumo/services/player/subtitle_overlay.dart';
 import 'package:anikumo/services/player/video_bookmarks.dart';
 import 'package:anikumo/services/subtitle/online_subtitle_service.dart';
 import 'package:anikumo/services/subtitle/subtitle_document.dart';
+import 'package:anikumo/services/subtitle/dual_subtitle.dart';
+import 'package:anikumo/services/subtitle/subtitle_offset_store.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/subtitle/subtitle_translation_service.dart';
 import 'package:anikumo/services/subtitle/subtitle_translator.dart';
 import 'package:anikumo/utils/format.dart';
@@ -61,6 +67,94 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
   String? _secondaryId;
   bool _busy = false;
 
+  // Batch 309 (#4): dual-subtitle placement + scale,
+  // persisted and applied through mpv properties.
+  late DualSubtitlePosition _dualPosition = dualSubtitlePositionFromStorage(
+    _readDualPosition(),
+  );
+  late double _dualScale = _readDualScale();
+
+  static String? _readDualPosition() {
+    try {
+      return GStorage.getSetting(SettingsKeys.dualSubtitlePosition);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Batch 329 (#22): subtitle offset remembered per work.
+  String get _offsetWorkKey {
+    try {
+      return 'bangumi:${widget.playerController.bangumiId}';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  late double _subOffset = _offsetWorkKey.isEmpty
+      ? 0
+      : SubtitleOffsetStore.load(_offsetWorkKey);
+
+  Future<void> _applySubOffset() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'sub-delay',
+        _subOffset.toStringAsFixed(2),
+      );
+    } catch (e) {
+      AnikumoLogger().w('Subtitle: sub-delay unsupported', error: e);
+    }
+  }
+
+  Future<void> _changeSubOffset(double delta) async {
+    setState(() {
+      _subOffset = SubtitleOffsetStore.normalize(_subOffset + delta);
+    });
+    await _applySubOffset();
+    if (_offsetWorkKey.isNotEmpty) {
+      await SubtitleOffsetStore.save(_offsetWorkKey, _subOffset);
+    }
+  }
+
+  Future<void> _clearSubOffset() async {
+    setState(() => _subOffset = 0);
+    await _applySubOffset();
+    if (_offsetWorkKey.isNotEmpty) {
+      await SubtitleOffsetStore.clear(_offsetWorkKey);
+    }
+  }
+
+  static double _readDualScale() {
+    try {
+      return clampDualSubtitleScale(
+        GStorage.getSetting(SettingsKeys.dualSubtitleScale),
+      );
+    } catch (_) {
+      return 1.0;
+    }
+  }
+
+  Future<void> _applyDualStyle() async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    try {
+      await platform.setProperty(
+        'secondary-sub-pos',
+        '${_dualPosition.mpvPos}',
+      );
+      await platform.setProperty(
+        'secondary-sub-scale',
+        _dualScale.toStringAsFixed(2),
+      );
+    } catch (e) {
+      // Older mpv without secondary-sub-pos: placement
+      // stays at the top default; selection still works.
+      AnikumoLogger().w('Subtitle: dual style unsupported', error: e);
+    }
+  }
+
   /// Batch 278: external subtitle files mounted during
   /// this sheet session, with the source language the
   /// detector called for each (null = unjudged). The
@@ -76,6 +170,14 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
   SubtitleTranslator? _ownedTranslator;
 
   Player get _player => widget.player;
+
+  @override
+  void initState() {
+    super.initState();
+    // Batch 329 (#22): re-apply this work's remembered
+    // subtitle offset whenever the sheet opens.
+    if (_subOffset != 0) unawaited(_applySubOffset());
+  }
 
   @override
   void dispose() {
@@ -114,6 +216,12 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
   }
 
   Future<void> _setSecondary(String? mpvId) async {
+    // Batch 309 (#4): the same track twice is never
+    // bilingual; refuse with a reason.
+    if (mpvId != null && mpvId == _player.state.track.subtitle.id) {
+      AnikumoDialog.showToast(message: S.t('副字幕不能与主字幕是同一轨'));
+      return;
+    }
     setState(() => _busy = true);
     try {
       final platform = _player.platform;
@@ -121,6 +229,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
         await platform.setProperty('secondary-sid', mpvId ?? 'no');
       }
       _secondaryId = mpvId;
+      if (mpvId != null) await _applyDualStyle();
     } catch (e) {
       AnikumoLogger().w('Subtitle: set secondary failed', error: e);
     }
@@ -187,6 +296,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
     final pickedFile = await _pickExternalSubtitle();
     if (pickedFile == null) return;
     await _setPrimary(SubtitleTrack.uri(pickedFile.path));
+    widget.playerController.subtitleFilePath = pickedFile.path;
     _registerMountedExternal(pickedFile.path, pickedFile.name);
     if (mounted) {
       AnikumoDialog.showToast(message: S.t('已加载外挂字幕'));
@@ -197,6 +307,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
     final pickedFile = await _pickExternalSubtitle();
     if (pickedFile == null) return;
     await _mountFileAsSecondary(pickedFile.path);
+    widget.playerController.subtitleFilePath ??= pickedFile.path;
     _registerMountedExternal(pickedFile.path, pickedFile.name);
   }
 
@@ -296,6 +407,24 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
     );
     if (path == null || !mounted) return;
     await _setPrimary(SubtitleTrack.uri(path));
+    widget.playerController.subtitleFilePath = path;
+    AnikumoDialog.showToast(message: S.t('已加载在线字幕'));
+  }
+
+  /// Batch 309 (#4): online subtitle mounted as the
+  /// secondary track, so a local primary + online
+  /// secondary (or the reverse) pair up bilingually.
+  Future<void> _openOnlineSubtitlesSecondary() async {
+    final controller = widget.playerController;
+    final path = await showOnlineSubtitleSheet(
+      context,
+      initialQuery: controller.bangumiName,
+      episode: controller.currentEpisode,
+    );
+    if (path == null || !mounted) return;
+    await _mountFileAsSecondary(path);
+    widget.playerController.subtitleFilePath ??= path;
+    _registerMountedExternal(path, p.basename(path));
     AnikumoDialog.showToast(message: S.t('已加载在线字幕'));
   }
 
@@ -380,6 +509,82 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
             title: Text(S.t('外挂字幕文件…')),
             onTap: _busy ? null : _externalSecondary,
           ),
+          // Batch 309 (#4): placement + scale for the
+          // secondary line, and the honest one-track note.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            child: Wrap(
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  S.t('副字幕位置'),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                for (final position in DualSubtitlePosition.values)
+                  ChoiceChip(
+                    label: Text(switch (position) {
+                      DualSubtitlePosition.top => S.t('顶部'),
+                      DualSubtitlePosition.abovePrimary => S.t('主字幕上方'),
+                      DualSubtitlePosition.bottom => S.t('底部'),
+                    }),
+                    selected: _dualPosition == position,
+                    onSelected: (_) async {
+                      setState(() => _dualPosition = position);
+                      try {
+                        await GStorage.putSetting(
+                          SettingsKeys.dualSubtitlePosition,
+                          position.storageValue,
+                        );
+                      } catch (_) {}
+                      await _applyDualStyle();
+                    },
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Row(
+              children: [
+                Text(
+                  S.t('副字幕字号'),
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                Expanded(
+                  child: Slider(
+                    value: _dualScale,
+                    min: 0.6,
+                    max: 1.6,
+                    divisions: 10,
+                    label: _dualScale.toStringAsFixed(1),
+                    onChanged: (value) => setState(() => _dualScale = value),
+                    onChangeEnd: (value) async {
+                      try {
+                        await GStorage.putSetting(
+                          SettingsKeys.dualSubtitleScale,
+                          clampDualSubtitleScale(value),
+                        );
+                      } catch (_) {}
+                      await _applyDualStyle();
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (dualSubtitlePairing(
+                primaryId: current.id,
+                secondaryId: _secondaryId,
+                trackCount: tracks.length,
+                hasExternalFile: _mountedExternal.isNotEmpty,
+              ) ==
+              DualSubtitlePairing.onlyOneTrack)
+            ListTile(
+              leading: const Icon(Icons.info_outline_rounded),
+              title: Text(S.t('当前只有一轨字幕，无法双语对照')),
+              subtitle: Text(S.t('加载外挂或在线字幕文件后，可与主字幕双行同显')),
+            ),
           if (subtitleTranslationSupported) ...[
             const Divider(),
             Padding(
@@ -480,6 +685,38 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
               ),
             ),
           ],
+          // Batch 329 (#22): per-work subtitle offset.
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.timer_outlined),
+            title: Text(S.t('字幕偏移（按番记忆）')),
+            subtitle: Text(
+              _subOffset == 0
+                  ? S.t('当前无偏移，调整后下次播放本番自动套用')
+                  : S.f('当前偏移 {} 秒，下次播放本番自动套用', [
+                      _subOffset.toStringAsFixed(2),
+                    ]),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Wrap(
+              spacing: 8,
+              children: [
+                for (final delta in const [-0.5, -0.1, 0.1, 0.5])
+                  OutlinedButton(
+                    onPressed: () => _changeSubOffset(delta),
+                    child: Text(
+                      '${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)}s',
+                    ),
+                  ),
+                TextButton(
+                  onPressed: _subOffset == 0 ? null : _clearSubOffset,
+                  child: Text(S.t('清除本番偏移')),
+                ),
+              ],
+            ),
+          ),
           const Divider(),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
@@ -493,6 +730,12 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
               leading: const Icon(Icons.cloud_download_outlined),
               title: Text(S.t('在线搜索字幕…')),
               onTap: _busy ? null : _openOnlineSubtitles,
+            ),
+          if (OnlineSubtitleService.hasKey)
+            ListTile(
+              leading: const Icon(Icons.cloud_download_outlined),
+              title: Text(S.t('在线搜索字幕（作副字幕）…')),
+              onTap: _busy ? null : _openOnlineSubtitlesSecondary,
             )
           else
             ListTile(
@@ -570,6 +813,81 @@ class _AudioEqSheetState extends State<_AudioEqSheet> {
     await _applyChain();
   }
 
+  Future<String?> _promptText(String title, {String hint = ''}) async {
+    final controller = TextEditingController();
+    return showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: InputDecoration(hintText: hint),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            child: Text(S.t('确定')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _savePreset() async {
+    final name = await _promptText(S.t('保存为预设'), hint: S.t('预设名称'));
+    if (name == null || name.isEmpty) return;
+    await EqPresetLibrary.upsert(
+      EqPreset(name: name, gains: _settings.gains),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _sharePreset() async {
+    final code = EqPreset(name: S.t('我的预设'), gains: _settings.gains)
+        .encodeShareCode();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('分享预设')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            QrImageView(data: code, size: 200),
+            const SizedBox(height: 12),
+            SelectableText(code, style: const TextStyle(fontSize: 11)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: code));
+              if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+            },
+            child: Text(S.t('复制')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _importPreset() async {
+    final code = await _promptText(S.t('导入预设'), hint: 'anikumo-eq:...');
+    if (code == null || code.isEmpty) return;
+    final preset = EqPreset.decodeShareCode(code);
+    if (preset == null) {
+      AnikumoDialog.showToast(message: S.t('预设代码无效'));
+      return;
+    }
+    await EqPresetLibrary.upsert(preset);
+    await _apply(AudioEqSettings(enabled: true, gains: preset.gains));
+  }
+
   @override
   Widget build(BuildContext context) {
     return SafeArea(
@@ -601,6 +919,44 @@ class _AudioEqSheetState extends State<_AudioEqSheet> {
               subtitle: Text(S.t('提升对白清晰度，均衡音量大小')),
               value: _voiceEnhance,
               onChanged: _applyVoiceEnhance,
+            ),
+            // Batch 312 (#16): preset library + sharing.
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final preset in [
+                    ...EqPresetLibrary.builtins,
+                    ...EqPresetLibrary.loadCustom(),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        label: Text(S.t(preset.name)),
+                        onPressed: () => _apply(AudioEqSettings(
+                          enabled: true,
+                          gains: preset.gains,
+                        )),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: _savePreset,
+                  child: Text(S.t('保存为预设')),
+                ),
+                TextButton(
+                  onPressed: _sharePreset,
+                  child: Text(S.t('分享预设')),
+                ),
+                TextButton(
+                  onPressed: _importPreset,
+                  child: Text(S.t('导入预设')),
+                ),
+              ],
             ),
             for (var i = 0; i < AudioEqSettings.bandFrequencies.length; i++)
               Row(

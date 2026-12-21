@@ -11,9 +11,13 @@ class NovelSelectionSheet extends StatefulWidget {
     super.key,
     required this.text,
     required this.onHighlight,
+    this.onAddVocabulary,
   });
   final String text;
   final Future<void> Function(int start, int end) onHighlight;
+
+  /// B323 (#9): returns true when the word was newly added.
+  final Future<bool> Function(int start, int end)? onAddVocabulary;
 
   @override
   State<NovelSelectionSheet> createState() => _NovelSelectionSheetState();
@@ -65,6 +69,32 @@ class _NovelSelectionSheetState extends State<NovelSelectionSheet> {
                   ),
                   child: Text(S.t('查词')),
                 ),
+                if (widget.onAddVocabulary != null)
+                  TextButton(
+                    onPressed: !valid || _saving
+                        ? null
+                        : () async {
+                            setState(() => _saving = true);
+                            try {
+                              final added = await widget.onAddVocabulary!(
+                                selection.start,
+                                selection.end,
+                              );
+                              if (context.mounted) {
+                                AnikumoDialog.showToast(
+                                  message: S.t(added ? '已加入生词本' : '生词本里已有这个词'),
+                                );
+                                Navigator.pop(context);
+                              }
+                            } catch (_) {
+                              if (mounted) {
+                                setState(() => _saving = false);
+                                AnikumoDialog.showToast(message: S.t('操作失败'));
+                              }
+                            }
+                          },
+                    child: Text(S.t('加入生词本')),
+                  ),
                 FilledButton(
                   onPressed: !valid || _saving
                       ? null

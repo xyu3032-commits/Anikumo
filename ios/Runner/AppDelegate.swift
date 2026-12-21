@@ -2,6 +2,7 @@ import Security
 import UIKit
 import Flutter
 import AVKit
+import CoreMotion
 import app_links
 
 @main
@@ -40,6 +41,14 @@ import app_links
                 result(FlutterMethodNotImplemented)
             }
         }
+
+        // Batch 314 (#27/#31): gyroscope rotation rates
+        // for VR look-around / gyro parallax.
+        let gyroChannel = FlutterEventChannel(
+            name: "com.anikumo.app/gyro",
+            binaryMessenger: engineBridge.applicationRegistrar.messenger()
+        )
+        gyroChannel.setStreamHandler(GyroStreamHandler())
 
         let storageChannel = FlutterMethodChannel(
             name: "com.anikumo.app/storage",
@@ -142,5 +151,33 @@ private func registerNasVault(_ messenger: FlutterBinaryMessenger) {
         default:
             result(FlutterMethodNotImplemented)
         }
+    }
+}
+
+
+/// Batch 314: CoreMotion gyro stream handler. Landscape
+/// playback: rotationRate.y is yaw, .x is pitch.
+class GyroStreamHandler: NSObject, FlutterStreamHandler {
+    private let motion = CMMotionManager()
+
+    func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+        guard motion.isGyroAvailable else {
+            return FlutterError(code: "NO_GYRO", message: "No gyroscope on this device", details: nil)
+        }
+        motion.gyroUpdateInterval = 1.0 / 60.0
+        motion.startGyroUpdates(to: .main) { data, _ in
+            guard let data = data else { return }
+            events([
+                "yaw": data.rotationRate.y,
+                "pitch": data.rotationRate.x,
+                "t": Int(data.timestamp * 1000),
+            ])
+        }
+        return nil
+    }
+
+    func onCancel(withArguments arguments: Any?) -> FlutterError? {
+        motion.stopGyroUpdates()
+        return nil
     }
 }

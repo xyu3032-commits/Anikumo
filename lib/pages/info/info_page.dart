@@ -17,7 +17,9 @@ import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/services/collect/local_ratings.dart';
 import 'package:anikumo/pages/compare/compare_entries.dart';
+import 'package:anikumo/pages/info/episode_director_sheet.dart';
 import 'package:anikumo/pages/info/episode_recap_sheet.dart';
+import 'package:anikumo/pages/info/theme_songs_sheet.dart';
 import 'package:anikumo/pages/info/info_actions_menu.dart';
 import 'package:anikumo/pages/info/info_controller.dart';
 import 'package:anikumo/pages/info/info_tabview.dart';
@@ -479,6 +481,34 @@ class _InfoPageState extends State<InfoPage>
                               0,
                         ),
                         icon: const Icon(AnikumoIcons.history_rounded),
+                      ),
+                    ),
+                    // B328 (#19): AI 选集导演.
+                    EmbeddedNativeControlArea(
+                      child: IconButton(
+                        tooltip: S.t('AI 选集导演'),
+                        onPressed: () => EpisodeDirectorSheet.show(
+                          context,
+                          bangumiItem: infoController.bangumiItem,
+                          watchedEpisodes:
+                              latestOnlineHistory(
+                                GStorage.histories.values,
+                                infoController.bangumiItem.id,
+                              )?.lastWatchEpisode ??
+                              0,
+                        ),
+                        icon: const Icon(AnikumoIcons.movie_filter_rounded),
+                      ),
+                    ),
+                    // Batch 311 (#10): OP/ED theme songs + 识曲.
+                    EmbeddedNativeControlArea(
+                      child: IconButton(
+                        tooltip: S.t('主题曲'),
+                        onPressed: () => ThemeSongsSheet.show(
+                          context,
+                          bangumiItem: infoController.bangumiItem,
+                        ),
+                        icon: const Icon(AnikumoIcons.music_note_rounded),
                       ),
                     ),
                     // Batch 305 (#23): add to comparison.

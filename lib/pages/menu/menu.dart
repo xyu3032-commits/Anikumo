@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -21,6 +19,7 @@ import 'package:anikumo/bean/appbar/drag_to_move_bar.dart' as dtb;
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/ui/wide_layout.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
+import 'package:anikumo/services/ui/capsule_dock.dart';
 
 class ScaffoldMenu extends StatefulWidget {
   const ScaffoldMenu({super.key, required this.location});
@@ -205,10 +204,7 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
               if (shellUsesSideRail(
                 width: media.size.width,
                 portrait: orientation == Orientation.portrait,
-                hinge: verticalHingeBounds(
-                  media.displayFeatures,
-                  media.size,
-                ),
+                hinge: verticalHingeBounds(media.displayFeatures, media.size),
               )) {
                 return _sideMenu(
                   context,
@@ -259,70 +255,36 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
   // MediaQuery bottom padding is inflated by the
   // capsule inset so scrollable pages can clear it.
   Widget _portraitMenu(BuildContext context, int selectedIndex) {
-    final media = MediaQuery.of(context);
-    // Batch 308: the capsule's bottom space is RESERVED
-    // (the outlet ends above it) instead of inflating
-    // MediaQuery padding and hoping every subpage
-    // spends it — cards were sliced by the capsule
-    // with their ratings below it (device screenshot).
-    final capsuleReserve =
-        kCapsuleBottomMargin + media.viewPadding.bottom + kCapsuleHeight;
-    return Scaffold(
-      backgroundColor: ImmersivePalette.background,
-      body: Column(
-        children: [
-          _masthead(context, selectedIndex),
-          Expanded(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  bottom: capsuleReserve,
-                  child: _outlet(context),
-                ),
-                Positioned(
-                  left: kCapsuleSideMargin,
-                  right: kCapsuleSideMargin,
-                  bottom: kCapsuleBottomMargin + media.viewPadding.bottom,
-                  child: _capsuleNav(context, selectedIndex),
-                ),
-              ],
+    // Batch 309: the capsule is long-press draggable to
+    // any edge (vertical on the sides); the host reserves
+    // content space on the docked side, replacing the
+    // B308 bottom-only reserve. The wide side-rail shell
+    // above does not use the host, so no drag there.
+    return CapsuleDockHost(
+      items: [
+        for (final (label, icon, selectedIcon) in _channels)
+          CapsuleDockItem(
+            label: label,
+            icon: (selected) => ChannelGlyph(
+              svg: selected ? selectedIcon : icon,
+              size: 20,
+              color: selected
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
             ),
           ),
-        ],
-      ),
-    );
-  }
-
-  /// The floating capsule channel nav: backdrop-blurred
-  /// dark glass, accent-selected entry. Dark in both
-  /// app themes — the immersive treatment covers the
-  /// home page and this nav layer only.
-  Widget _capsuleNav(BuildContext context, int selectedIndex) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(kCapsuleHeight / 2),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-        child: Container(
-          height: kCapsuleHeight,
-          decoration: BoxDecoration(
-            color: ImmersivePalette.capsule.withValues(alpha: 0.86),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
-            borderRadius: BorderRadius.circular(kCapsuleHeight / 2),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x59000000),
-                blurRadius: 24,
-                offset: Offset(0, 6),
-              ),
-            ],
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 6),
-          child: Row(
-            children: [
-              for (var index = 0; index < _channels.length; index++)
-                Expanded(child: _capsuleItem(context, index, selectedIndex)),
-            ],
-          ),
+      ],
+      selectedIndex: selectedIndex,
+      onSelected: _selectDestination,
+      itemBuilder: (context, index, selected, vertical) =>
+          _capsuleItem(context, index, selectedIndex),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        body: Column(
+          children: [
+            _masthead(context, selectedIndex),
+            Expanded(child: _outlet(context)),
+          ],
         ),
       ),
     );
@@ -343,47 +305,47 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
       selected: selected,
       label: S.t(label),
       child: InkWell(
-      borderRadius: BorderRadius.circular(24),
-      onTap: () => _selectDestination(index),
-      onFocusChange: (hasFocus) {
-        if (hasFocus && _focusedChannel != index) {
-          setState(() => _focusedChannel = index);
-        }
-      },
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 7, horizontal: 1),
-        decoration: BoxDecoration(
-          color: selected
-              ? ImmersivePalette.accent.withValues(alpha: 0.16)
-              : Colors.transparent,
-          border: Border.all(
-            color: focused ? ImmersivePalette.accent : Colors.transparent,
-            width: 1.5,
+        borderRadius: BorderRadius.circular(24),
+        onTap: () => _selectDestination(index),
+        onFocusChange: (hasFocus) {
+          if (hasFocus && _focusedChannel != index) {
+            setState(() => _focusedChannel = index);
+          }
+        },
+        child: Container(
+          margin: const EdgeInsets.symmetric(vertical: 7, horizontal: 1),
+          decoration: BoxDecoration(
+            color: selected
+                ? ImmersivePalette.accent.withValues(alpha: 0.16)
+                : Colors.transparent,
+            border: Border.all(
+              color: focused ? ImmersivePalette.accent : Colors.transparent,
+              width: 1.5,
+            ),
+            borderRadius: BorderRadius.circular(24),
           ),
-          borderRadius: BorderRadius.circular(24),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            ChannelGlyph(
-              svg: selected ? selectedIcon : icon,
-              size: 20,
-              color: color,
-            ),
-            const SizedBox(height: 2),
-            Text(
-              S.t(label),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              ChannelGlyph(
+                svg: selected ? selectedIcon : icon,
+                size: 20,
                 color: color,
-                fontSize: 10,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
               ),
-            ),
-          ],
+              const SizedBox(height: 2),
+              Text(
+                S.t(label),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: color,
+                  fontSize: 10,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
       ),
     );
   }
@@ -400,82 +362,82 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
         Widget header = Theme(
           data: theme,
           child: Container(
-          decoration: BoxDecoration(
-            // Batch 308: opaque immersive fill — the
-            // translucent glass fill over the light
-            // scaffold read as a grey bar (device shot).
-            color: ImmersivePalette.background,
-            border: Border(
-              bottom: BorderSide(
-                color: scheme.outlineVariant.withValues(alpha: 0.7),
+            decoration: BoxDecoration(
+              // Batch 308: opaque immersive fill — the
+              // translucent glass fill over the light
+              // scaffold read as a grey bar (device shot).
+              color: ImmersivePalette.background,
+              border: Border(
+                bottom: BorderSide(
+                  color: scheme.outlineVariant.withValues(alpha: 0.7),
+                ),
               ),
             ),
-          ),
-          child: SafeArea(
-            bottom: false,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 10, 8, 2),
-                  child: dtb.DragToMoveArea(
-                    child: Row(
-                      children: [
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(7),
-                          child: Image.asset(
-                            'assets/images/logo/logo_rounded.png',
-                            width: 27,
-                            height: 27,
-                            fit: BoxFit.cover,
+            child: SafeArea(
+              bottom: false,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 8, 2),
+                    child: dtb.DragToMoveArea(
+                      child: Row(
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(7),
+                            child: Image.asset(
+                              'assets/images/logo/logo_rounded.png',
+                              width: 27,
+                              height: 27,
+                              fit: BoxFit.cover,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 9),
-                        Text(
-                          'Anikumo',
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 2.5,
+                          const SizedBox(width: 9),
+                          Text(
+                            'Anikumo',
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: 2.5,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        // Batch 131 (user correction): the zone
-                        // switcher entry is the ANIME mark itself,
-                        // not the Anikumo wordmark — tapping it
-                        // spins the zone wheel.
-                        const ZoneWheelChip(
-                          current: AppZone.anime,
-                          english: true,
-                        ),
-                        const Spacer(),
-                        IconButton(
-                          tooltip: S.t('搜索'),
-                          onPressed: () => context.pushNamed('/search/'),
-                          icon: const Icon(AnikumoIcons.search),
-                        ),
-                        IconButton(
-                          tooltip: S.t('历史记录'),
-                          onPressed: () =>
-                              context.pushNamed('/settings/history/'),
-                          icon: const Icon(AnikumoIcons.history),
-                        ),
-                        // Batch 257: the user-center entry
-                        // lives in every zone's top-right.
-                        const UserCenterAvatarButton(),
-                        if (isDesktop() &&
-                            !DesktopWindowConfig.showWindowButton)
+                          const SizedBox(width: 8),
+                          // Batch 131 (user correction): the zone
+                          // switcher entry is the ANIME mark itself,
+                          // not the Anikumo wordmark — tapping it
+                          // spins the zone wheel.
+                          const ZoneWheelChip(
+                            current: AppZone.anime,
+                            english: true,
+                          ),
+                          const Spacer(),
                           IconButton(
-                            tooltip: S.t('退出'),
-                            onPressed: () => windowManager.close(),
-                            icon: const Icon(AnikumoIcons.close),
+                            tooltip: S.t('搜索'),
+                            onPressed: () => context.pushNamed('/search/'),
+                            icon: const Icon(AnikumoIcons.search),
                           ),
-                      ],
+                          IconButton(
+                            tooltip: S.t('历史记录'),
+                            onPressed: () =>
+                                context.pushNamed('/settings/history/'),
+                            icon: const Icon(AnikumoIcons.history),
+                          ),
+                          // Batch 257: the user-center entry
+                          // lives in every zone's top-right.
+                          const UserCenterAvatarButton(),
+                          if (isDesktop() &&
+                              !DesktopWindowConfig.showWindowButton)
+                            IconButton(
+                              tooltip: S.t('退出'),
+                              onPressed: () => windowManager.close(),
+                              icon: const Icon(AnikumoIcons.close),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
           ),
         );
         // Batch 47: the masthead no longer wraps a live
@@ -506,119 +468,126 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
     return Theme(
       data: theme,
       child: Scaffold(
-      backgroundColor: ImmersivePalette.background,
-      body: Row(
-        children: [
-          EmbeddedNativeControlArea(
-            child: Container(
-              width: 92,
-              color: ImmersivePalette.background,
-              child: SafeArea(
-                right: false,
-                child: Column(
-                  children: [
-                    const SizedBox(height: 14),
-                    // Batch 131: zone wheel entry on the rail too.
-                    const ZoneWheelChip(current: AppZone.anime, english: true),
-                    const SizedBox(height: 12),
-                    FloatingActionButton.small(
-                      elevation: 0,
-                      heroTag: null,
-                      onPressed: () => context.pushNamed('/search/'),
-                      child: const Icon(AnikumoIcons.search),
-                    ),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: _channels.length,
-                        itemBuilder: (context, index) {
-                          final (label, icon, selectedIcon) = _channels[index];
-                          final selected = index == selectedIndex;
-                          final focused = _focusedChannel == index;
-                          return InkWell(
-                            onTap: () => _selectDestination(index),
-                            onFocusChange: (hasFocus) {
-                              if (hasFocus && _focusedChannel != index) {
-                                setState(() => _focusedChannel = index);
-                              }
-                            },
-                            child: Container(
-                              decoration: BoxDecoration(
-                                border: focused
-                                    ? Border.all(
-                                        color: scheme.primary,
-                                        width: 2,
-                                      )
-                                    : Border(
-                                        left: BorderSide(
-                                          color: selected
-                                              ? scheme.primary
-                                              : Colors.transparent,
-                                          width: 3,
-                                        ),
-                                      ),
-                              ),
-                              padding: const EdgeInsets.symmetric(vertical: 9),
-                              child: Column(
-                                children: [
-                                  Text(
-                                    (index + 1).toString().padLeft(2, '0'),
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                      color: selected
-                                          ? scheme.primary
-                                          : scheme.outline,
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 9,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  ChannelGlyph(
-                                    svg: selected ? selectedIcon : icon,
-                                    size: 21,
-                                    color: selected
-                                        ? scheme.onSurface
-                                        : scheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    S.t(label),
-                                    style: theme.textTheme.labelMedium
-                                        ?.copyWith(
-                                          fontWeight: selected
-                                              ? FontWeight.w800
-                                              : FontWeight.w500,
-                                          color: selected
-                                              ? scheme.onSurface
-                                              : scheme.onSurfaceVariant,
-                                        ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
+        backgroundColor: ImmersivePalette.background,
+        body: Row(
+          children: [
+            EmbeddedNativeControlArea(
+              child: Container(
+                width: 92,
+                color: ImmersivePalette.background,
+                child: SafeArea(
+                  right: false,
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 14),
+                      // Batch 131: zone wheel entry on the rail too.
+                      const ZoneWheelChip(
+                        current: AppZone.anime,
+                        english: true,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: 12),
+                      FloatingActionButton.small(
+                        elevation: 0,
+                        heroTag: null,
+                        onPressed: () => context.pushNamed('/search/'),
+                        child: const Icon(AnikumoIcons.search),
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: ListView.builder(
+                          itemCount: _channels.length,
+                          itemBuilder: (context, index) {
+                            final (label, icon, selectedIcon) =
+                                _channels[index];
+                            final selected = index == selectedIndex;
+                            final focused = _focusedChannel == index;
+                            return InkWell(
+                              onTap: () => _selectDestination(index),
+                              onFocusChange: (hasFocus) {
+                                if (hasFocus && _focusedChannel != index) {
+                                  setState(() => _focusedChannel = index);
+                                }
+                              },
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  border: focused
+                                      ? Border.all(
+                                          color: scheme.primary,
+                                          width: 2,
+                                        )
+                                      : Border(
+                                          left: BorderSide(
+                                            color: selected
+                                                ? scheme.primary
+                                                : Colors.transparent,
+                                            width: 3,
+                                          ),
+                                        ),
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 9,
+                                ),
+                                child: Column(
+                                  children: [
+                                    Text(
+                                      (index + 1).toString().padLeft(2, '0'),
+                                      style: theme.textTheme.labelSmall
+                                          ?.copyWith(
+                                            color: selected
+                                                ? scheme.primary
+                                                : scheme.outline,
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 9,
+                                          ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    ChannelGlyph(
+                                      svg: selected ? selectedIcon : icon,
+                                      size: 21,
+                                      color: selected
+                                          ? scheme.onSurface
+                                          : scheme.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      S.t(label),
+                                      style: theme.textTheme.labelMedium
+                                          ?.copyWith(
+                                            fontWeight: selected
+                                                ? FontWeight.w800
+                                                : FontWeight.w500,
+                                            color: selected
+                                                ? scheme.onSurface
+                                                : scheme.onSurfaceVariant,
+                                          ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          // Batch 284 (#30): on wide screens the content
-          // stops at kWideContentMaxWidth and centers —
-          // side margin instead of a stretched phone page.
-          Expanded(
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: wide
-                    ? wideContentSideMargin(MediaQuery.sizeOf(context).width)
-                    : 0,
+            // Batch 284 (#30): on wide screens the content
+            // stops at kWideContentMaxWidth and centers —
+            // side margin instead of a stretched phone page.
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: wide
+                      ? wideContentSideMargin(MediaQuery.sizeOf(context).width)
+                      : 0,
+                ),
+                child: _outlet(context, borderRadius: borderRadius),
               ),
-              child: _outlet(context, borderRadius: borderRadius),
             ),
-          ),
-        ],
-      ),
+          ],
+        ),
       ),
     );
   }

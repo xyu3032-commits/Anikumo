@@ -8,6 +8,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/pages/settings/desktop_hotkeys_section.dart';
 
 class _ShortcutGroup {
   const _ShortcutGroup(this.title, this.functions);
@@ -21,7 +22,7 @@ const List<_ShortcutGroup> _shortcutGroups = [
       '播放控制', ['playorpause', 'forward', 'rewind', 'skip', 'next', 'prev']),
   _ShortcutGroup('音量', ['volumeup', 'volumedown', 'togglemute']),
   _ShortcutGroup(
-      '画面与弹幕', ['fullscreen', 'exitfullscreen', 'screenshot', 'toggledanmaku']),
+      '画面与弹幕', ['fullscreen', 'exitfullscreen', 'screenshot', 'toggledanmaku', 'search']),
   _ShortcutGroup('倍速', ['speed1', 'speed2', 'speed3', 'speedup', 'speeddown']),
 ];
 
@@ -262,6 +263,15 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
                     child: _buildGroupCard(group),
                   ),
                 ),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1000),
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: 24),
+                    child: DesktopHotkeysSection(),
+                  ),
+                ),
+              ),
             ],
           ),
         ),

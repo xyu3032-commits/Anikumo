@@ -599,11 +599,21 @@ class _EditorialIndexRowState extends State<EditorialIndexRow> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    return InkWell(
+    // B338 (#40): one button node per row for screen
+    // readers (title + subtitle), focus in visual order.
+    return Semantics(
+      button: true,
+      label: widget.subtitle == null
+          ? widget.title
+          : '${widget.title}，${widget.subtitle}',
       onTap: _handleTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
-        child: Row(
+      child: ExcludeSemantics(
+        child: InkWell(
+          onTap: _handleTap,
+          child: Padding(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
+            child: Row(
           children: [
             Text(
               widget.index,
@@ -654,7 +664,9 @@ class _EditorialIndexRowState extends State<EditorialIndexRow> {
               size: 14,
               color: scheme.outline,
             ),
-          ],
+            ],
+            ),
+          ),
         ),
       ),
     );

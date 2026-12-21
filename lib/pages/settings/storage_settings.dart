@@ -121,6 +121,72 @@ class _StorageSettingsPageState extends State<StorageSettingsPage> {
     }
   }
 
+  /// Batch 313 (#25): one-tap clear of every cache row,
+  /// with the exact list shown before deleting.
+  Future<void> _clearAllCaches(List<StorageRowData> rows) async {
+    final caches = [
+      for (final row in rows)
+        if (row.kind == StorageRowKind.cache && row.bytes > 0) row,
+    ];
+    if (caches.isEmpty) {
+      _message(S.t('没有可清理的缓存'));
+      return;
+    }
+    final listing = caches
+        .map((row) => '${S.t(_labelFor(row.id))} ${formatBytes(row.bytes)}')
+        .join('\n');
+    final confirmed = await AnikumoDialog.show<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(AnikumoIcons.cleaning_services_rounded),
+        title: Text(S.t('一键清理缓存')),
+        content: Text(
+          '$listing\n\n${S.t('缓存会在下次使用时重新下载。下载、记录和设置不会删除。')}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(S.t('清除缓存')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    for (final row in caches) {
+      await _clearRowSilently(row);
+    }
+    if (!mounted) return;
+    _message(S.t('缓存已清除'));
+    _refresh();
+  }
+
+  Future<void> _clearRowSilently(StorageRowData row) async {
+    try {
+      switch (row.id) {
+        case 'imageCache':
+          await ImageCacheService().clear();
+          await mangaPageCacheManager.emptyCache();
+          await mangaCoverCacheManager.emptyCache();
+          await filmCoverCacheManager.emptyCache();
+        case 'subtitleCache':
+          final support = await getApplicationSupportDirectory();
+          final dir =
+              Directory(p.join(support.path, 'subtitle_translations'));
+          if (await dir.exists()) {
+            await for (final entity in dir.list(followLinks: false)) {
+              try {
+                await entity.delete(recursive: true);
+              } catch (_) {}
+            }
+          }
+      }
+    } catch (_) {}
+  }
+
   void _jump(StorageRowData row) {
     switch (row.id) {
       case 'animeDownloads':
@@ -226,6 +292,32 @@ class _StorageSettingsPageState extends State<StorageSettingsPage> {
                           value,
                         );
                         if (mounted) setState(() {});
+                      },
+                    ),
+                    SettingsTile(
+                      leading: AnikumoIcons.cleaning_services_rounded,
+                      title: Text(S.t('一键清理缓存')),
+                      description: Text(
+                        S.t('清除图片与字幕译文缓存，下载、收藏、历史和设置不动'),
+                      ),
+                      onPressed: (_) => _clearAllCaches(rows),
+                    ),
+                    SettingsTile(
+                      leading: Icons.auto_delete_outlined,
+                      title: Text(S.t('立即按上限清理')),
+                      description: Text(
+                        S.t('超出缓存上限时按最久未用优先清理'),
+                      ),
+                      onPressed: (_) async {
+                        final freed =
+                            await LibraryHousekeeping.trimCachesToCapNow();
+                        if (!mounted) return;
+                        _message(
+                          freed > 0
+                              ? S.f('已清理 {}', [formatBytes(freed)])
+                              : S.t('缓存未超上限，无需清理'),
+                        );
+                        _refresh();
                       },
                     ),
                     SettingsDropdownTile<int>(

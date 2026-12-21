@@ -1,5 +1,21 @@
 import 'package:anikumo/modules/history/history_module.dart';
 
+/// Clamps a report month to the current calendar month. Reports may look
+/// backwards through history, but a future month has no valid report yet.
+({int year, int month}) clampReportMonth(int year, int month, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  if (year > current.year || (year == current.year && month > current.month)) {
+    return (year: current.year, month: current.month);
+  }
+  return (year: year, month: month);
+}
+
+/// Whether the month is already the latest month a report can show.
+bool isCurrentReportMonth(int year, int month, {DateTime? now}) {
+  final current = now ?? DateTime.now();
+  return year == current.year && month == current.month;
+}
+
 /// One month of viewing, aggregated for the 观看报告 page.
 class MonthlyReport {
   const MonthlyReport({
@@ -66,10 +82,11 @@ MonthlyReport computeMonthlyReport(
     }
   }
   if (episodes == 0) return MonthlyReport.empty;
-  final topTags = tagCounts.entries
-      .map((entry) => (name: entry.key, count: entry.value))
-      .toList()
-    ..sort((a, b) => b.count.compareTo(a.count));
+  final topTags =
+      tagCounts.entries
+          .map((entry) => (name: entry.key, count: entry.value))
+          .toList()
+        ..sort((a, b) => b.count.compareTo(a.count));
   var busiestWeekday = 0;
   var best = 0;
   for (var weekday = 1; weekday <= 7; weekday++) {
@@ -144,10 +161,7 @@ class YearlyReport {
 
 /// Pure aggregation over [histories] for one calendar
 /// year, mirroring [computeMonthlyReport]'s rules.
-YearlyReport computeYearlyReport(
-  List<History> histories, {
-  required int year,
-}) {
+YearlyReport computeYearlyReport(List<History> histories, {required int year}) {
   var episodes = 0;
   var minutes = 0;
   final days = <int>{};
@@ -183,12 +197,9 @@ YearlyReport computeYearlyReport(
       titleIds.add(item.id);
       // One title can have several history rows (one per
       // source); its yearly activity is the sum.
-      titleEpisodes[item.id] =
-          (titleEpisodes[item.id] ?? 0) + episodesThisYear;
-      titleMinutes[item.id] =
-          (titleMinutes[item.id] ?? 0) + minutesThisYear;
-      titleNames[item.id] =
-          item.nameCn.isNotEmpty ? item.nameCn : item.name;
+      titleEpisodes[item.id] = (titleEpisodes[item.id] ?? 0) + episodesThisYear;
+      titleMinutes[item.id] = (titleMinutes[item.id] ?? 0) + minutesThisYear;
+      titleNames[item.id] = item.nameCn.isNotEmpty ? item.nameCn : item.name;
       for (final tag in history.bangumiItem.tags) {
         if (tag.name.isEmpty) continue;
         tagCounts[tag.name] = (tagCounts[tag.name] ?? 0) + 1;
@@ -196,10 +207,11 @@ YearlyReport computeYearlyReport(
     }
   }
   if (episodes == 0) return YearlyReport.empty;
-  final topTags = tagCounts.entries
-      .map((entry) => (name: entry.key, count: entry.value))
-      .toList()
-    ..sort((a, b) => b.count.compareTo(a.count));
+  final topTags =
+      tagCounts.entries
+          .map((entry) => (name: entry.key, count: entry.value))
+          .toList()
+        ..sort((a, b) => b.count.compareTo(a.count));
   var busiestMonth = 0;
   var best = 0;
   for (var month = 1; month <= 12; month++) {
@@ -259,8 +271,11 @@ Map<DateTime, int> dailyEpisodeCounts(
   required DateTime today,
   int days = 84,
 }) {
-  final start = DateTime(today.year, today.month, today.day)
-      .subtract(Duration(days: days - 1));
+  final start = DateTime(
+    today.year,
+    today.month,
+    today.day,
+  ).subtract(Duration(days: days - 1));
   final result = <DateTime, int>{
     for (var i = 0; i < days; i++) start.add(Duration(days: i)): 0,
   };

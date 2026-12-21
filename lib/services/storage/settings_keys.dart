@@ -350,6 +350,14 @@ class SettingsKeys {
     group: SettingGroup.player,
   );
 
+  /// OP/ED skip library title sidecar (B330 #23): bangumiId ->
+  /// {title, updatedAt} JSON; lengths live in [skipMemoryJson].
+  static const skipLibraryTitlesJson = SettingKey<String>(
+    'skipLibraryTitlesJson',
+    '',
+    group: SettingGroup.player,
+  );
+
   /// Last known-good road per plugin name, stored as one JSON string.
   static const roadPreferenceJson = SettingKey<String>(
     'roadPreferenceJson',
@@ -759,11 +767,12 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
-  /// Batch 234 （自动滚动 pack): auto-scroll speed for the
-  /// continuous reader, in logical pixels per second.
+  /// Batch 234 （自动滚动 pack) / B323 (#8): auto-scroll speed for
+  /// the continuous reader, in logical pixels per second. Default
+  /// is MangaAutoScroll.mediumSpeed (240 px/s).
   static const mangaAutoScrollSpeed = SettingKey<int>(
     'mangaAutoScrollSpeed',
-    60,
+    240,
     group: SettingGroup.misc,
   );
 
@@ -2250,6 +2259,20 @@ class SettingsKeys {
     '',
     group: SettingGroup.bangumi,
   );
+  // Batch 324 (#10): multi-account profiles. The current
+  // account's token stays in bangumiAccessToken (the sync
+  // service reads only that); profiles JSON holds every
+  // account's label + token, current id picks the active one.
+  static const bangumiAccountProfiles = SettingKey<String>(
+    'bangumiAccountProfiles',
+    '',
+    group: SettingGroup.bangumi,
+  );
+  static const bangumiCurrentAccountId = SettingKey<String>(
+    'bangumiCurrentAccountId',
+    '',
+    group: SettingGroup.bangumi,
+  );
   static const bangumiSyncPriority = SettingKey<int>(
     _SettingBoxKey.bangumiSyncPriority,
     0,
@@ -2382,8 +2405,55 @@ class SettingsKeys {
     '',
     group: SettingGroup.misc,
   );
+  // B323 (#9): novel vocabulary book (JSON list).
+  static const novelVocabularyJson = SettingKey<String>(
+    'novelVocabularyJson',
+    '',
+    group: SettingGroup.misc,
+  );
   static const novelPurificationRulesJson = SettingKey<String>(
     'novelPurificationRulesJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  // B331 (#25): user-subscribed purification rule lists (JSON).
+  static const novelPurificationSubsJson = SettingKey<String>(
+    'novelPurificationSubsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  // B331 (#26): focus mode.
+  static const focusModeEnabled = SettingKey<bool>(
+    'focusModeEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const focusModeGoalMinutes = SettingKey<int>(
+    'focusModeGoalMinutes',
+    0,
+    group: SettingGroup.player,
+  );
+  static const focusModeStartedAtMs = SettingKey<int>(
+    'focusModeStartedAtMs',
+    0,
+    group: SettingGroup.player,
+  );
+  // B332 (#27): smart playback speed.
+  static const smartSpeedEnabled = SettingKey<bool>(
+    'smartSpeedEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const smartSpeedIntensity = SettingKey<String>(
+    'smartSpeedIntensity',
+    'standard',
+    group: SettingGroup.player,
+  );
+
+  /// Batch 333 (#30): selected show ids for the broadcast
+  /// countdown page ('' = all followed shows).
+  static const countdownWidgetIds = SettingKey<String>(
+    'countdownWidgetIds',
     '',
     group: SettingGroup.misc,
   );
@@ -2551,10 +2621,88 @@ class SettingsKeys {
     false,
     group: SettingGroup.interface,
   );
+  // B338 (#40): large-text mode multiplies the font scale.
+  static const a11yLargeText = SettingKey<bool>(
+    'a11yLargeText',
+    false,
+    group: SettingGroup.interface,
+  );
+  // B338 (#39): cached source speed ranking results (JSON).
+  static const sourceSpeedRankJson = SettingKey<String>(
+    'sourceSpeedRankJson',
+    '',
+    group: SettingGroup.misc,
+  );
   static const voiceControlEnabled = SettingKey<bool>(
     'voiceControlEnabled',
     true,
     group: SettingGroup.player,
+  );
+
+  // B334 (#31): prefer on-device speech recognition
+  // for voice control; falling back to online
+  // recognition is disclosed in the sheet.
+  static const voiceControlOfflineFirst = SettingKey<bool>(
+    'voiceControlOfflineFirst',
+    true,
+    group: SettingGroup.player,
+  );
+
+  // B334 (#32): draw-a-circle region search inside
+  // the image-search sheet.
+  static const imageCircleSearchEnabled = SettingKey<bool>(
+    'imageCircleSearchEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+
+  // B335 (#33): days without activity before a watching /
+  // want-to-watch entry counts as long-unwatched in the
+  // library health audit.
+  static const libraryHealthStaleDays = SettingKey<int>(
+    'libraryHealthStaleDays',
+    180,
+    group: SettingGroup.misc,
+  );
+
+  // B335 (#34): display name used in watch-together
+  // rooms; empty falls back to a generic label.
+  static const watchRoomNickname = SettingKey<String>(
+    'watchRoomNickname',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  // B336 (#35): saved AI playlists (JSON list of
+  // AiPlaylist; cards keep real-source identity).
+  static const aiPlaylistsJson = SettingKey<String>(
+    'aiPlaylistsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  // B337 (#37): in-app video wallpaper (discover background).
+  static const videoWallpaperEnabled = SettingKey<bool>(
+    'videoWallpaperEnabled',
+    false,
+    group: SettingGroup.interface,
+  );
+  static const videoWallpaperPath = SettingKey<String>(
+    'videoWallpaperPath',
+    '',
+    group: SettingGroup.interface,
+  );
+  // In-app power save: pauses the wallpaper decoder. The OS
+  // battery-saver state is not readable without a new plugin.
+  static const videoWallpaperPowerSave = SettingKey<bool>(
+    'videoWallpaperPowerSave',
+    false,
+    group: SettingGroup.interface,
+  );
+  static const videoWallpaperDim = SettingKey<double>(
+    'videoWallpaperDim',
+    0.55,
+    group: SettingGroup.interface,
   );
 
   // B307: platform companions. Android Auto / Wear default
@@ -2577,13 +2725,493 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  // B309: capsule dock edge ('bottom' default, or
+  // 'left' / 'right' / 'top' after a long-press drag),
+  // sentence-loop (AB 精听） repeat count (0 = endless),
+  // inter-repeat gap and shadowing mode, and the dual
+  // subtitle secondary-track placement + scale.
+  static const capsuleDockEdge = SettingKey<String>(
+    'capsuleDockEdge',
+    'bottom',
+    group: SettingGroup.interface,
+  );
+  static const sentenceLoopRepeat = SettingKey<int>(
+    'sentenceLoopRepeat',
+    3,
+    group: SettingGroup.player,
+  );
+  static const sentenceLoopGapMs = SettingKey<int>(
+    'sentenceLoopGapMs',
+    800,
+    group: SettingGroup.player,
+  );
+  static const sentenceLoopShadow = SettingKey<bool>(
+    'sentenceLoopShadow',
+    false,
+    group: SettingGroup.player,
+  );
+  static const dualSubtitlePosition = SettingKey<String>(
+    'dualSubtitlePosition',
+    'top',
+    group: SettingGroup.player,
+  );
+  static const dualSubtitleScale = SettingKey<double>(
+    'dualSubtitleScale',
+    1.0,
+    group: SettingGroup.player,
+  );
+
+  // B310
+  static const danmakuTranslateEnabled = SettingKey<bool>(
+    'danmakuTranslateEnabled',
+    false,
+    group: SettingGroup.danmaku,
+  );
+  static const danmakuTranslateTarget = SettingKey<String>(
+    'danmakuTranslateTarget',
+    'zh',
+    group: SettingGroup.danmaku,
+  );
+  static const danmakuTranslateDual = SettingKey<bool>(
+    'danmakuTranslateDual',
+    false,
+    group: SettingGroup.danmaku,
+  );
+  static const collectGroupsJson = SettingKey<String>(
+    'collectGroupsJson',
+    '',
+    group: SettingGroup.collect,
+  );
+  static const tasteProfileAdjustJson = SettingKey<String>(
+    'tasteProfileAdjustJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const gamepadEnabled = SettingKey<bool>(
+    'gamepadEnabled',
+    true,
+    group: SettingGroup.player,
+  );
+
+  // B325 #12: user-subscribed remote shield word lists (JSON,
+  // cached words included; no preset sources).
+  static const shieldWordSubscriptions = SettingKey<String>(
+    'shieldWordSubscriptions',
+    '',
+    group: SettingGroup.player,
+  );
+
+  // B325 #13: desktop app-wide playback hotkeys (degraded from
+  // OS-global: no native hotkey plugin bundled).
+  static const desktopGlobalHotkeysEnabled = SettingKey<bool>(
+    'desktopGlobalHotkeysEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const desktopGlobalHotkeyBindings = SettingKey<String>(
+    'desktopGlobalHotkeyBindings',
+    '',
+    group: SettingGroup.player,
+  );
+
+  // B320 #1: TV big-screen mode (larger text, adaptive poster
+  // columns, stronger focus highlight; reuses gamepad/d-pad
+  // focus traversal).
+  static const tvBigScreenMode = SettingKey<bool>(
+    'tvBigScreenMode',
+    false,
+    group: SettingGroup.interface,
+  );
+
+  // B320 #2: read-only DLNA media server (SSDP announce +
+  // HTTP ContentDirectory + direct media links).
+  static const dlnaServerEnabled = SettingKey<bool>(
+    'dlnaServerEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+
+  // B327 #17: DLNA cast receiver (MediaRenderer; senders push a
+  // URI and this device plays it). Default off.
+  static const dlnaReceiverEnabled = SettingKey<bool>(
+    'dlnaReceiverEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+
+  // B328 #18: level-driven audio visualization overlay
+  // (no FFT in player; labelled non-spectrum) + style
+  // (0 bars / 1 wave).
+  static const audioVisualizerEnabled = SettingKey<bool>(
+    'audioVisualizerEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const audioVisualizerStyle = SettingKey<int>(
+    'audioVisualizerStyle',
+    0,
+    group: SettingGroup.player,
+  );
+
+  // B322 #6: frame interpolation tier (0 off / 1 balanced / 2 smooth).
+  static const frameInterpMode = SettingKey<int>(
+    'frameInterpMode',
+    0,
+    group: SettingGroup.player,
+  );
+
+  // B322 #7: HDR tone mapping mode (0 auto / 1 on / 2 off) and
+  // target display peak brightness in nits.
+  static const hdrToneMapMode = SettingKey<int>(
+    'hdrToneMapMode',
+    0,
+    group: SettingGroup.player,
+  );
+  static const hdrTargetPeakNits = SettingKey<double>(
+    'hdrTargetPeakNits',
+    203,
+    group: SettingGroup.player,
+  );
+
+  // B311: weekly minutes goal (0 = unset), the week stamp
+  // already notified for the challenge, the user-filled
+  // music-recognition token (on-device only), the manga
+  // colorize toggle, and the novel character-card /
+  // continuation stores (JSON).
+  static const weeklyGoalMinutes = SettingKey<int>(
+    'weeklyGoalMinutes',
+    0,
+    group: SettingGroup.misc,
+  );
+  static const watchChallengeNotifiedWeek = SettingKey<String>(
+    'watchChallengeNotifiedWeek',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const musicRecognizeToken = SettingKey<String>(
+    'musicRecognizeToken',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const mangaColorizeEnabled = SettingKey<bool>(
+    'mangaColorizeEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const novelCharacterCardsJson = SettingKey<String>(
+    'novelCharacterCardsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const novelContinuationsJson = SettingKey<String>(
+    'novelContinuationsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 312 (#15): family main profile id ('' = none).
+  static const familyMainProfileId = SettingKey<String>(
+    'familyMainProfileId',
+    '',
+    group: SettingGroup.sync,
+  );
+  static const familyMirrorEnabled = SettingKey<bool>(
+    'familyMirrorEnabled',
+    false,
+    group: SettingGroup.sync,
+  );
+
+  /// Batch 312 (#16): custom EQ presets JSON list.
+  static const eqPresetsJson = SettingKey<String>(
+    'eqPresetsJson',
+    '',
+    group: SettingGroup.player,
+  );
+
+  /// Batch 312 (#17): finale reminder toggle + notified ids.
+  static const finaleReminderEnabled = SettingKey<bool>(
+    'finaleReminderEnabled',
+    true,
+    group: SettingGroup.collect,
+  );
+  static const finaleNotifiedIdsJson = SettingKey<String>(
+    'finaleNotifiedIdsJson',
+    '',
+    group: SettingGroup.collect,
+  );
+
+  /// Batch 313 (#21-#26): notes / spoiler guard /
+  /// achievements / next-episode preload.
+  static const watchNotesJson = SettingKey<String>(
+    'watchNotesJson',
+    '',
+    group: SettingGroup.collect,
+  );
+
+  /// Batch 329 (#20/#22): viewing mood log + per-work
+  /// subtitle offset memory.
+  static const moodLogJson = SettingKey<String>(
+    'moodLogJson',
+    '',
+    group: SettingGroup.collect,
+  );
+  static const moodPromptEnabled = SettingKey<bool>(
+    'moodPromptEnabled',
+    true,
+    group: SettingGroup.interface,
+  );
+  static const subtitleOffsetsJson = SettingKey<String>(
+    'subtitleOffsetsJson',
+    '',
+    group: SettingGroup.player,
+  );
+  static const spoilerGuardEnabled = SettingKey<bool>(
+    'spoilerGuardEnabled',
+    false,
+    group: SettingGroup.interface,
+  );
+  static const spoilerExemptJson = SettingKey<String>(
+    'spoilerExemptJson',
+    '',
+    group: SettingGroup.interface,
+  );
+  static const achievementNotifiedJson = SettingKey<String>(
+    'achievementNotifiedJson',
+    '',
+    group: SettingGroup.collect,
+  );
+  // Batch 326 (#15): user-subscribed RSS/Atom sources.
+  static const newsSourcesJson = SettingKey<String>(
+    'newsSourcesJson',
+    '',
+    group: SettingGroup.collect,
+  );
+  static const nextEpisodePreloadEnabled = SettingKey<bool>(
+    'nextEpisodePreloadEnabled',
+    true,
+    group: SettingGroup.player,
+  );
+  static const nextEpisodePreloadWifiOnly = SettingKey<bool>(
+    'nextEpisodePreloadWifiOnly',
+    false,
+    group: SettingGroup.player,
+  );
+  static const nextEpisodePreloadHeadSeconds = SettingKey<int>(
+    'nextEpisodePreloadHeadSeconds',
+    30,
+    group: SettingGroup.player,
+  );
+
+  /// Batch 314 (#27-#31): VR split-screen (IPD offset
+  /// -1..1, picture scale, barrel approximation), gyro
+  /// parallax (toggle + sensitivity), lock-screen
+  /// subtitle line, headset-button mapping. All default
+  /// off / neutral — current behavior is unchanged
+  /// until the user opts in.
+  static const vrIpdOffset = SettingKey<double>(
+    'vrIpdOffset',
+    0,
+    group: SettingGroup.player,
+  );
+  static const vrScreenScale = SettingKey<double>(
+    'vrScreenScale',
+    0.9,
+    group: SettingGroup.player,
+  );
+  static const vrBarrelDistortion = SettingKey<bool>(
+    'vrBarrelDistortion',
+    false,
+    group: SettingGroup.player,
+  );
+  static const gyroParallaxEnabled = SettingKey<bool>(
+    'gyroParallaxEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const gyroSensitivity = SettingKey<double>(
+    'gyroSensitivity',
+    1,
+    group: SettingGroup.player,
+  );
+  static const lockScreenSubtitleEnabled = SettingKey<bool>(
+    'lockScreenSubtitleEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const headsetKeysEnabled = SettingKey<bool>(
+    'headsetKeysEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+  static const headsetKeysJson = SettingKey<String>(
+    'headsetKeysJson',
+    '',
+    group: SettingGroup.player,
+  );
+
+  /// Batch 315 (#32-#35): OST playlist store (JSON),
+  /// manga panel-by-panel reading toggle, novel TTS voice
+  /// preset id + per-book voice map (JSON). All default
+  /// off / empty — current behavior is unchanged until
+  /// the user opts in.
+  static const ostPlaylistJson = SettingKey<String>(
+    'ostPlaylistJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const mangaPanelMode = SettingKey<bool>(
+    'mangaPanelMode',
+    false,
+    group: SettingGroup.interface,
+  );
+  static const novelTtsPreset = SettingKey<String>(
+    'novelTtsPreset',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const novelTtsVoiceByBookJson = SettingKey<String>(
+    'novelTtsVoiceByBookJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 316: AI recommendation assistant — discover
+  /// entry toggle, model choice, the user's own OpenMinds
+  /// key (direct channel, wins over the relay; stays
+  /// on-device, never logged or exported), the random
+  /// per-device id sent to the relay for rate limiting,
+  /// and the local chat history JSON. No AI key ships
+  /// inside the app (user ruling): the default channel is
+  /// the Supabase relay.
+  static const aiAssistantEntryEnabled = SettingKey<bool>(
+    'aiAssistantEntryEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+  static const aiAssistantModel = SettingKey<String>(
+    'aiAssistantModel',
+    'gpt-6.1-sol',
+    group: SettingGroup.misc,
+  );
+  static const aiAssistantApiKey = SettingKey<String>(
+    'aiAssistantApiKey',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const aiAssistantDeviceId = SettingKey<String>(
+    'aiAssistantDeviceId',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const aiAssistantHistoryJson = SettingKey<String>(
+    'aiAssistantHistoryJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 318: the user's own provider, fully custom —
+  /// base URL (empty = OpenMinds prefill), API format
+  /// ('responses' default or 'chat'), plus the key/model
+  /// above. Only used on the direct channel; clearing
+  /// the key returns to the auto-rotating relay.
+  static const aiAssistantBaseUrl = SettingKey<String>(
+    'aiAssistantBaseUrl',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const aiAssistantApiFormat = SettingKey<String>(
+    'aiAssistantApiFormat',
+    'responses',
+    group: SettingGroup.misc,
+  );
+
+  /// Batch 339 (user ruling 2026-12-21): selectable relay
+  /// model — 'auto' (default, unchanged rotation), 'gpt61'
+  /// (gpt-6.1-sol only), 'deepseek' (DeepSeek uncensored on
+  /// the relay's salgr channel). Ignored when a direct key
+  /// is set.
+  static const aiAssistantModelChoice = SettingKey<String>(
+    'aiAssistantModelChoice',
+    'auto',
+    group: SettingGroup.misc,
+  );
+
   static final List<SettingKey<Object?>> all = [
+    aiAssistantEntryEnabled,
+    aiAssistantModel,
+    aiAssistantApiKey,
+    aiAssistantDeviceId,
+    aiAssistantHistoryJson,
+    aiAssistantBaseUrl,
+    aiAssistantApiFormat,
+    aiAssistantModelChoice,
+    ostPlaylistJson,
+    mangaPanelMode,
+    novelTtsPreset,
+    novelTtsVoiceByBookJson,
+    vrIpdOffset,
+    vrScreenScale,
+    vrBarrelDistortion,
+    gyroParallaxEnabled,
+    gyroSensitivity,
+    lockScreenSubtitleEnabled,
+    headsetKeysEnabled,
+    headsetKeysJson,
+    watchNotesJson,
+    moodLogJson,
+    moodPromptEnabled,
+    subtitleOffsetsJson,
+    skipLibraryTitlesJson,
+    spoilerGuardEnabled,
+    spoilerExemptJson,
+    achievementNotifiedJson,
+    newsSourcesJson,
+    nextEpisodePreloadEnabled,
+    nextEpisodePreloadWifiOnly,
+    nextEpisodePreloadHeadSeconds,
+    familyMainProfileId,
+    familyMirrorEnabled,
+    eqPresetsJson,
+    finaleReminderEnabled,
+    finaleNotifiedIdsJson,
+    weeklyGoalMinutes,
+    watchChallengeNotifiedWeek,
+    musicRecognizeToken,
+    mangaColorizeEnabled,
+    novelCharacterCardsJson,
+    novelContinuationsJson,
+    danmakuTranslateEnabled,
+    danmakuTranslateTarget,
+    danmakuTranslateDual,
+    collectGroupsJson,
+    tasteProfileAdjustJson,
+    gamepadEnabled,
+    shieldWordSubscriptions,
+    desktopGlobalHotkeysEnabled,
+    desktopGlobalHotkeyBindings,
+    capsuleDockEdge,
+    sentenceLoopRepeat,
+    sentenceLoopGapMs,
+    sentenceLoopShadow,
+    dualSubtitlePosition,
+    dualSubtitleScale,
     androidAutoEnabled,
     wearCompanionEnabled,
     desktopMultiWindowEnabled,
     a11yHighContrast,
     a11yReduceMotion,
     voiceControlEnabled,
+    voiceControlOfflineFirst,
+    imageCircleSearchEnabled,
+    libraryHealthStaleDays,
+    watchRoomNickname,
+    aiPlaylistsJson,
+    videoWallpaperEnabled,
+    videoWallpaperPath,
+    videoWallpaperPowerSave,
+    videoWallpaperDim,
+    a11yLargeText,
+    sourceSpeedRankJson,
     playerGestureMapJson,
     playerGestureSeekSeconds,
     subtitleFontFamily,
@@ -2608,8 +3236,17 @@ class SettingsKeys {
     subtitleOverlayEnabled,
     appIconVariant,
     mangaDoublePage,
+    mangaAutoScrollSpeed,
     novelHighlightsJson,
+    novelVocabularyJson,
     novelPurificationRulesJson,
+    novelPurificationSubsJson,
+    focusModeEnabled,
+    focusModeGoalMinutes,
+    focusModeStartedAtMs,
+    smartSpeedEnabled,
+    smartSpeedIntensity,
+    countdownWidgetIds,
     novelImportedFontsJson,
     novelFontFamily,
 
@@ -2733,6 +3370,8 @@ class SettingsKeys {
     onboardingCompleted,
     bangumiSyncEnable,
     bangumiAccessToken,
+    bangumiAccountProfiles,
+    bangumiCurrentAccountId,
     bangumiSyncPriority,
     bangumiImmediateSyncToastEnable,
     brightnessVolumeGesture,
@@ -2778,6 +3417,14 @@ class SettingsKeys {
     syncRollbackJson,
     appLockGraceMinutes,
     trafficStatsJson,
+    tvBigScreenMode,
+    dlnaServerEnabled,
+    dlnaReceiverEnabled,
+    frameInterpMode,
+    hdrToneMapMode,
+    hdrTargetPeakNits,
+    audioVisualizerEnabled,
+    audioVisualizerStyle,
   ];
 
   static List<SettingKey<Object?>> byGroup(SettingGroup group) {

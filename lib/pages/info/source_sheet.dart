@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:anikumo/services/privacy/spoiler_guard.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
@@ -563,6 +564,7 @@ class _SourceSheetState extends State<SourceSheet> with AnikumoDialogOwner {
                   item.id,
                 );
                 return _EpisodePickerView(
+                  workKey: 'anime:${item.id}',
                   title: item.nameCn.isEmpty ? item.name : item.nameCn,
                   episodeCount: _episodeCount,
                   coverUrl:

@@ -1,5 +1,6 @@
 import 'novel_fonts_page.dart';
 import 'novel_highlights_page.dart';
+import 'novel_vocabulary_page.dart';
 import 'novel_purification_page.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
@@ -8,7 +9,7 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:anikumo/utils/error_message.dart';
-import 'package:anikumo/bean/widget/floating_capsule_nav.dart';
+import 'package:anikumo/services/ui/capsule_dock.dart';
 import 'package:anikumo/bean/widget/zone_switcher.dart';
 import 'package:anikumo/pages/profile/user_center.dart';
 import 'package:anikumo/pages/settings/language_setting_tile.dart';
@@ -92,83 +93,119 @@ class _NovelMainPageState extends State<NovelMainPage> {
     // as the anime zone.
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
-      child: Scaffold(
-        backgroundColor: ImmersivePalette.background,
-      // Batch 260: the user center sits in a fixed
-      // app-bar strip — the same always-fixed masthead
-      // arrangement as the anime/film zones. Two floating
-      // placements (stack overlay, then the FAB slot)
-      // both read as "following the scroll" on device;
-      // an app bar cannot move, by construction.
-      appBar: AppBar(
-        toolbarHeight: 46,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        automaticallyImplyLeading: false,
-        actions: const [UserCenterAvatarButton(), SizedBox(width: 6)],
-      ),
-      body: Stack(
-        children: [
-          for (var i = 0; i < _tabs.length; i++)
-            if (!_visited.contains(i))
-              const SizedBox.shrink()
-            else
-              IgnorePointer(
-                ignoring: i != _index,
-                child: Opacity(
-                  opacity: i == _index ? 1 : 0,
-                  // Batch 49 (was 32): the tab switch used to
-                  // fade this cached layer over 220ms; on the
-                  // user's device the full-screen blend still
-                  // read as a hitch, so switching is instant
-                  // now. The RepaintBoundary stays.
-                  child: RepaintBoundary(child: _tabs[i]),
-                ),
-              ),
+      // Batch 309: long-press draggable capsule dock,
+      // shared with the other zone shells.
+      child: CapsuleDockHost(
+        items: [
+          CapsuleDockItem(
+            label: '首页',
+            icon: (sel) => Icon(
+              sel ? AnikumoIcons.home : AnikumoIcons.home_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '收藏',
+            icon: (sel) => Icon(
+              sel ? AnikumoIcons.bookmark : AnikumoIcons.bookmark_outline,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '书柜',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.auto_stories
+                  : AnikumoIcons.auto_stories_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '探索',
+            icon: (sel) => Icon(
+              sel ? AnikumoIcons.explore : AnikumoIcons.explore_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '书源',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.library_books
+                  : AnikumoIcons.library_books_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '设置',
+            icon: (sel) => Icon(
+              sel ? AnikumoIcons.settings : AnikumoIcons.settings_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
         ],
-      ),
-      bottomNavigationBar: FloatingCapsuleNavBar(
         selectedIndex: _index,
-        onDestinationSelected: (index) {
+        onSelected: (index) {
           HapticFeedback.selectionClick();
           setState(() {
             _index = index;
             _visited.add(index);
           });
         },
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(AnikumoIcons.home_outlined),
-            selectedIcon: const Icon(AnikumoIcons.home),
-            label: S.t('首页'),
+        child: Scaffold(
+          backgroundColor: ImmersivePalette.background,
+          // Batch 260: the user center sits in a fixed
+          // app-bar strip — the same always-fixed masthead
+          // arrangement as the anime/film zones. Two floating
+          // placements (stack overlay, then the FAB slot)
+          // both read as "following the scroll" on device;
+          // an app bar cannot move, by construction.
+          appBar: AppBar(
+            toolbarHeight: 46,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            automaticallyImplyLeading: false,
+            actions: const [UserCenterAvatarButton(), SizedBox(width: 6)],
           ),
-          NavigationDestination(
-            icon: const Icon(AnikumoIcons.bookmark_outline),
-            selectedIcon: const Icon(AnikumoIcons.bookmark),
-            label: S.t('收藏'),
+          body: Stack(
+            children: [
+              for (var i = 0; i < _tabs.length; i++)
+                if (!_visited.contains(i))
+                  const SizedBox.shrink()
+                else
+                  IgnorePointer(
+                    ignoring: i != _index,
+                    child: Opacity(
+                      opacity: i == _index ? 1 : 0,
+                      // Batch 49 (was 32): the tab switch used to
+                      // fade this cached layer over 220ms; on the
+                      // user's device the full-screen blend still
+                      // read as a hitch, so switching is instant
+                      // now. The RepaintBoundary stays.
+                      child: RepaintBoundary(child: _tabs[i]),
+                    ),
+                  ),
+            ],
           ),
-          NavigationDestination(
-            icon: const Icon(AnikumoIcons.auto_stories_outlined),
-            selectedIcon: const Icon(AnikumoIcons.auto_stories),
-            label: S.t('书柜'),
-          ),
-          NavigationDestination(
-            icon: const Icon(AnikumoIcons.explore_outlined),
-            selectedIcon: const Icon(AnikumoIcons.explore),
-            label: S.t('探索'),
-          ),
-          NavigationDestination(
-            icon: const Icon(AnikumoIcons.library_books_outlined),
-            selectedIcon: const Icon(AnikumoIcons.library_books),
-            label: S.t('书源'),
-          ),
-          NavigationDestination(
-            icon: const Icon(AnikumoIcons.settings_outlined),
-            selectedIcon: const Icon(AnikumoIcons.settings),
-            label: S.t('设置'),
-          ),
-        ],
-      ),
+        ),
       ),
     );
   }
@@ -235,9 +272,7 @@ class _NovelHomeTabState extends State<NovelHomeTab> {
         currentZone: AppZone.novel,
       );
     }
-    return hasSources
-        ? const _NovelFeaturedBanner()
-        : const SizedBox.shrink();
+    return hasSources ? const _NovelFeaturedBanner() : const SizedBox.shrink();
   }
 
   @override
@@ -1031,6 +1066,14 @@ class _NovelSettingsTabState extends State<NovelSettingsTab> {
             onTap: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => const NovelHighlightsPage(),
+              ),
+            ),
+          ),
+          ListTile(
+            title: Text(S.t('生词本')),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => const NovelVocabularyPage(),
               ),
             ),
           ),

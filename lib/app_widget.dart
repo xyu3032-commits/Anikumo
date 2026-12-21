@@ -13,6 +13,8 @@ import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
 import 'package:anikumo/services/ui/custom_font.dart';
 import 'package:anikumo/services/ui/theme_color_choice.dart';
+import 'package:anikumo/services/ui/accessibility.dart';
+import 'package:anikumo/services/ui/tv_big_screen.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
@@ -56,7 +58,9 @@ class _AppWidgetState extends State<AppWidget>
     _a11ySubscription = GStorage.watchSettings([
       SettingsKeys.a11yHighContrast,
       SettingsKeys.a11yReduceMotion,
+      SettingsKeys.a11yLargeText,
       SettingsKeys.textScaleFactor,
+      SettingsKeys.tvBigScreenMode,
     ]).listen((_) {
       if (mounted) setState(() {});
     });
@@ -579,6 +583,16 @@ class _AppWidgetState extends State<AppWidget>
         final appDarkTheme = highContrastTheme
             ? _boostContrast(effectiveDarkTheme)
             : effectiveDarkTheme;
+        // B320 #1: TV big-screen mode boosts focus/highlight colors.
+        final bigScreen = GStorage.getSetting(SettingsKeys.tvBigScreenMode);
+        final appLightThemeFinal = applyBigScreenTheme(
+          appLightTheme,
+          enabled: bigScreen,
+        );
+        final appDarkThemeFinal = applyBigScreenTheme(
+          appDarkTheme,
+          enabled: bigScreen,
+        );
 
         return MaterialApp.router(
           // Batch 266: keyed by the UI language so a language
@@ -595,12 +609,14 @@ class _AppWidgetState extends State<AppWidget>
           ],
           supportedLocales: kSupportedAppLocales,
           locale: localeProvider.locale,
-          theme: appLightTheme,
-          darkTheme: appDarkTheme,
+          theme: appLightThemeFinal,
+          darkTheme: appDarkThemeFinal,
           themeMode: _effectiveThemeMode(themeProvider.themeMode),
           builder: (context, child) {
             // Batch 15: global text scale (G2) + PIN lock (G10).
             final scale = GStorage.getSetting(SettingsKeys.textScaleFactor);
+            final bigScreenMode =
+                GStorage.getSetting(SettingsKeys.tvBigScreenMode);
             // Batch 306 (#13): accessibility — reduce
             // motion kills page/rail animation via
             // MediaQuery.disableAnimations (Material and
@@ -613,7 +629,15 @@ class _AppWidgetState extends State<AppWidget>
             final highContrast =
                 GStorage.getSetting(SettingsKeys.a11yHighContrast);
             final scaled = MediaQuery.of(context).copyWith(
-              textScaler: TextScaler.linear(scale.clamp(0.8, 1.4)),
+              // B320 #1: big-screen mode multiplies the text scale.
+              textScaler: TextScaler.linear(
+                effectiveTextScale(
+                  scale,
+                  largeText:
+                      GStorage.getSetting(SettingsKeys.a11yLargeText),
+                  bigScreen: bigScreenMode,
+                ),
+              ),
               disableAnimations: reduceMotion ||
                   MediaQuery.of(context).disableAnimations,
               highContrast: highContrast,

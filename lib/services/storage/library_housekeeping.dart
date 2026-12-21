@@ -123,6 +123,29 @@ abstract final class LibraryHousekeeping {
     return entries;
   }
 
+  /// Batch 313 (#25): manual LRU trim to the configured
+  /// cap, from the storage page. Returns bytes freed
+  /// (0 when no cap is set or already within budget).
+  static Future<int> trimCachesToCapNow() async {
+    try {
+      final capMb = GStorage.getSetting(SettingsKeys.cacheCapMb);
+      if (capMb <= 0) return 0;
+      final files = await _cacheFiles();
+      final plan = planCacheTrim(files, capMb * 1024 * 1024, DateTime.now());
+      final sizes = {for (final f in files) f.path: f.size};
+      var freed = 0;
+      for (final path in plan) {
+        try {
+          await File(path).delete();
+          freed += sizes[path] ?? 0;
+        } catch (_) {}
+      }
+      return freed;
+    } catch (_) {
+      return 0;
+    }
+  }
+
   static Future<void> _trimCachesToCap() async {
     try {
       final capMb = GStorage.getSetting(SettingsKeys.cacheCapMb);

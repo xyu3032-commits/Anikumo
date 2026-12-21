@@ -36,6 +36,7 @@ import 'package:anikumo/pages/video/video_system_bars.dart';
 import 'package:anikumo/services/player/mini_player_session.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
 import 'package:anikumo/services/player/play_queue.dart';
+import 'package:anikumo/services/player/focus_mode.dart';
 import 'package:anikumo/services/player/timed_shutdown_service.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/device.dart';
@@ -94,6 +95,12 @@ class _VideoPageState extends State<VideoPage>
   final _sidePanelKey = GlobalKey<VideoSidePanelState>();
   late TabController tabController;
 
+  // B331 (#26): focus mode.
+  FocusModeState _focus = const FocusModeState();
+  bool _danmakuBeforeFocus = false;
+  bool _focusGoalReminded = false;
+  Timer? _focusTimer;
+
   late final bool disableAnimations;
 
   StreamSubscription<SyncPlayChatMessage>? _syncChatSubscription;
@@ -114,6 +121,15 @@ class _VideoPageState extends State<VideoPage>
     windowManager.addListener(this);
 
     tabController = TabController(length: 2, vsync: this);
+    _focus = FocusMode.load();
+    if (_focus.active) {
+      _startFocusWatch();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_focus.active) return;
+        _danmakuBeforeFocus = playerController.danmaku.danmakuOn;
+        playerController.danmaku.setDanmakuEnabled(false);
+      });
+    }
 
     playResume = GStorage.getSetting(SettingsKeys.playResume);
     disableAnimations = GStorage.getSetting(
@@ -392,6 +408,7 @@ class _VideoPageState extends State<VideoPage>
       } catch (_) {}
     }
     unawaited(videoPageController.fullscreen.close());
+    _focusTimer?.cancel();
     keyboardFocus.dispose();
     tabController.dispose();
     TimedShutdownService().cancel();
@@ -412,6 +429,49 @@ class _VideoPageState extends State<VideoPage>
     setState(() {
       showDebugLog = !showDebugLog;
     });
+  }
+
+  void _startFocusWatch() {
+    _focusTimer?.cancel();
+    _focusTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!mounted || !_focus.active) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      if (!_focusGoalReminded && _focus.goalReachedAt(now)) {
+        _focusGoalReminded = true;
+        AnikumoDialog.showToast(
+          message: S.t('专注目标已达成，可以休息一下了'),
+          force: true,
+        );
+      }
+      setState(() {});
+    });
+  }
+
+  Future<void> _toggleFocusMode() async {
+    if (_focus.active) {
+      _focusTimer?.cancel();
+      final next = await FocusMode.setEnabled(false);
+      if (!mounted) return;
+      setState(() => _focus = next);
+      if (_danmakuBeforeFocus) {
+        playerController.danmaku.setDanmakuEnabled(true);
+      }
+      AnikumoDialog.showToast(message: S.t('专注模式已关闭'), force: true);
+    } else {
+      _danmakuBeforeFocus = playerController.danmaku.danmakuOn;
+      final next = await FocusMode.setEnabled(true);
+      if (!mounted) return;
+      _focusGoalReminded = false;
+      setState(() => _focus = next);
+      playerController.danmaku.setDanmakuEnabled(false);
+      _startFocusWatch();
+      AnikumoDialog.showToast(
+        message: next.goalMinutes > 0
+            ? S.f('专注模式已开启，目标 {} 分钟', [next.goalMinutes])
+            : S.t('专注模式已开启'),
+        force: true,
+      );
+    }
   }
 
   Future<void> changeEpisode(
@@ -703,6 +763,18 @@ class _VideoPageState extends State<VideoPage>
                               ),
                             ),
                           IconButton(
+                            tooltip: S.t('专注模式'),
+                            icon: Icon(
+                              _focus.active
+                                  ? AnikumoIcons.notifications_off_rounded
+                                  : AnikumoIcons.timer_rounded,
+                              color: _focus.active
+                                  ? Colors.amber
+                                  : Colors.white,
+                            ),
+                            onPressed: _toggleFocusMode,
+                          ),
+                          IconButton(
                             icon: Icon(
                               showDebugLog
                                   ? AnikumoIcons.bug_report
@@ -839,6 +911,36 @@ class _VideoPageState extends State<VideoPage>
   Widget get tabBody {
     final colors = Theme.of(context).colorScheme;
     final int episodeNum = videoPageController.commentsEpisode;
+
+    // B331 (#26): focus mode hides comments/recommendations;
+    // only episode selection (playback control) remains.
+    if (_focus.hidesComments) {
+      final remaining = _focus.remainingAt(
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      return ColoredBox(
+        color: colors.surface,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              leading: const Icon(AnikumoIcons.notifications_off_rounded),
+              title: Text(S.t('专注模式进行中')),
+              subtitle: Text(
+                remaining == null
+                    ? S.t('弹幕与评论已隐藏')
+                    : S.f('还剩 {} 分钟', [remaining.inMinutes + 1]),
+              ),
+              trailing: TextButton(
+                onPressed: _toggleFocusMode,
+                child: Text(S.t('结束专注')),
+              ),
+            ),
+            Expanded(child: episodePanel),
+          ],
+        ),
+      );
+    }
 
     return ColoredBox(
       color: colors.surface,

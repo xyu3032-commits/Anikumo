@@ -27,3 +27,32 @@ List<double> danmakuHeatmapBuckets(
   if (max == 0) return const [];
   return [for (final c in counts) c / max];
 }
+
+/// Batch 312 (#20): high-energy peaks in the density
+/// buckets — local maxima at or above [threshold] of
+/// the busiest bucket, strongest first, capped so the
+/// strip stays readable. Returns bucket indices.
+List<int> danmakuHeatmapPeaks(
+  List<double> buckets, {
+  double threshold = 0.7,
+  int maxPeaks = 5,
+}) {
+  if (buckets.length < 3) return const [];
+  final peaks = <int>[];
+  for (var i = 0; i < buckets.length; i++) {
+    final value = buckets[i];
+    if (value < threshold) continue;
+    final left = i == 0 ? 0.0 : buckets[i - 1];
+    final right = i == buckets.length - 1 ? 0.0 : buckets[i + 1];
+    if (value >= left && value >= right && (value > left || value > right)) {
+      peaks.add(i);
+    }
+  }
+  peaks.sort((a, b) => buckets[b].compareTo(buckets[a]));
+  return peaks.take(maxPeaks).toList()..sort();
+}
+
+/// Fraction (0..1) of a bucket's center, for markers
+/// and tap-to-jump snapping.
+double danmakuBucketFraction(int bucket, int bucketCount) =>
+    bucketCount <= 0 ? 0 : (bucket + 0.5) / bucketCount;

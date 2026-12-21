@@ -6,6 +6,8 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/player/voice_command.dart';
 import 'package:anikumo/services/search/voice_search.dart';
+import 'package:anikumo/services/storage/settings_keys.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 306 (#24): voice control sheet for the player.
@@ -41,7 +43,8 @@ class VoiceControlSheet extends StatefulWidget {
 
 class _VoiceControlSheetState extends State<VoiceControlSheet> {
   final _textController = TextEditingController();
-  bool? _recognitionAvailable;
+  VoiceRecognitionMode? _mode;
+  bool _offlineFirst = true;
   bool _listening = false;
   String _heard = '';
   String _feedback = '';
@@ -60,8 +63,17 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
   }
 
   Future<void> _probe() async {
-    final available = await VoiceSearchService.instance.isAvailable();
-    if (mounted) setState(() => _recognitionAvailable = available);
+    try {
+      _offlineFirst = GStorage.getSetting(
+        SettingsKeys.voiceControlOfflineFirst,
+      );
+    } catch (_) {
+      _offlineFirst = true;
+    }
+    final mode = await VoiceSearchService.instance.probeMode(
+      offlineFirst: _offlineFirst,
+    );
+    if (mounted) setState(() => _mode = mode);
   }
 
   Future<void> _run(String text) async {
@@ -98,6 +110,10 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
       if (mounted) setState(() => _listening = false);
     };
     await service.startListening(
+      preferOffline: _offlineFirst,
+      onMode: (mode) {
+        if (mounted) setState(() => _mode = mode);
+      },
       onResult: (words, isFinal) {
         if (!mounted) return;
         setState(() => _heard = words);
@@ -138,19 +154,53 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
               ),
             ),
             const SizedBox(height: 16),
-            if (_recognitionAvailable ?? false)
-              FilledButton.icon(
-                onPressed: () => unawaited(_toggleListening()),
-                icon: Icon(_listening ? Icons.stop_rounded : Icons.mic_rounded),
-                label: Text(_listening ? S.t('停止') : S.t('开始说话')),
+            if (_mode == VoiceRecognitionMode.permissionDenied)
+              Text(
+                S.t('麦克风权限被拒绝，请在系统设置中允许麦克风权限，或直接打字输入指令。'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
               )
-            else
+            else if (_mode == VoiceRecognitionMode.unavailable)
               Text(
                 S.t('这台设备用不了语音识别，可以直接打字输入指令。'),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
                 ),
+              )
+            else ...[
+              FilledButton.icon(
+                onPressed: () => unawaited(_toggleListening()),
+                icon: Icon(_listening ? Icons.stop_rounded : Icons.mic_rounded),
+                label: Text(_listening ? S.t('停止') : S.t('开始说话')),
               ),
+              const SizedBox(height: 6),
+              Text(
+                _mode == VoiceRecognitionMode.online && _offlineFirst
+                    ? S.t('离线识别不可用，已改用联网识别。')
+                    : _offlineFirst
+                    ? S.t('当前为离线识别，语音不离开设备。')
+                    : S.t('优先用设备离线识别，离线不可用时改用联网识别并会明示。'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(S.t('离线优先识别')),
+                value: _offlineFirst,
+                onChanged: (value) {
+                  setState(() => _offlineFirst = value);
+                  unawaited(
+                    GStorage.putSetting(
+                      SettingsKeys.voiceControlOfflineFirst,
+                      value,
+                    ),
+                  );
+                  unawaited(_probe());
+                },
+              ),
+            ],
             const SizedBox(height: 12),
             Row(
               children: [

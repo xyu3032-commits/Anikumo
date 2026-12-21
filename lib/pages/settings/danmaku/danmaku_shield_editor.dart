@@ -5,6 +5,7 @@ import 'package:anikumo/bean/widget/content_section.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/pages/my/my_controller.dart';
+import 'package:anikumo/pages/settings/danmaku/shield_subscription_section.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
 class DanmakuShieldEditor extends StatefulWidget {
@@ -70,6 +71,8 @@ class _DanmakuShieldEditorState extends State<DanmakuShieldEditor> {
                     )),
           ]),
         ),
+        const SizedBox(height: 24),
+        const ShieldSubscriptionSection(),
         const SizedBox(height: 24),
         Observer(builder: (context) {
           final rules = myController.shieldList.toList();

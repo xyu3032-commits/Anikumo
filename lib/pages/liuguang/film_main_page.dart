@@ -14,6 +14,7 @@ import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/liuguang/film_auto_update.dart';
 import 'package:anikumo/services/liuguang/film_probes.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
+import 'package:anikumo/services/ui/capsule_dock.dart';
 
 /// Batch 203: the 影视专区 shell with five tabs:
 /// 首页 / 发现 / 收藏 / 源 / 设置.
@@ -85,15 +86,35 @@ class _FilmMainPageState extends State<FilmMainPage> {
       // outer context painted it with the light theme
       // (white bar over the dark home, device shot).
       child: Builder(
-        builder: (context) => Scaffold(
-          backgroundColor: ImmersivePalette.background,
-          body: Column(
-            children: [
-              _masthead(context),
-              Expanded(
-                child: IndexedStack(index: _index, children: _tabs),
+        // Batch 309: the film channels ride the same
+        // long-press draggable capsule as the other zones
+        // (was a fixed numbered rail under the masthead).
+        builder: (context) => CapsuleDockHost(
+          items: [
+            for (final (label, icon, selectedIcon) in _channels)
+              CapsuleDockItem(
+                label: label,
+                icon: (selected) => ChannelGlyph(
+                  svg: selected ? selectedIcon : icon,
+                  size: 20,
+                  color: selected
+                      ? ImmersivePalette.accent
+                      : Colors.white.withValues(alpha: 0.62),
+                ),
               ),
-            ],
+          ],
+          selectedIndex: _index,
+          onSelected: (index) => setState(() => _index = index),
+          child: Scaffold(
+            backgroundColor: ImmersivePalette.background,
+            body: Column(
+              children: [
+                _masthead(context),
+                Expanded(
+                  child: IndexedStack(index: _index, children: _tabs),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -151,87 +172,8 @@ class _FilmMainPageState extends State<FilmMainPage> {
                 ],
               ),
             ),
-            _channelRail(context),
           ],
         ),
-      ),
-    );
-  }
-
-  /// The numbered channel rail, mirrored from the anime
-  /// shell — number + glyph over the label, with an
-  /// animated underline on the active channel. The film
-  /// zone's mark: numbers and underline in the zone accent.
-  Widget _channelRail(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final accent = zoneAccent(AppZone.video, scheme);
-    // Batch 222: the five channels divide the full width
-    // evenly (Expanded cells) — the content-hugging items
-    // read as cramped narrow buttons.
-    return SizedBox(
-      height: 60,
-      child: Row(
-        children: [
-          for (var index = 0; index < _channels.length; index++)
-            Expanded(
-              child: InkWell(
-                onTap: () => setState(() => _index = index),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          (index + 1).toString().padLeft(2, '0'),
-                          style: theme.textTheme.labelSmall?.copyWith(
-                            color: index == _index ? accent : scheme.outline,
-                            fontWeight: FontWeight.w800,
-                            fontSize: 10,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        ChannelGlyph(
-                          svg: index == _index
-                              ? _channels[index].$3
-                              : _channels[index].$2,
-                          size: 15,
-                          color: index == _index
-                              ? scheme.onSurface
-                              : scheme.onSurfaceVariant,
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      S.t(_channels[index].$1),
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: index == _index
-                            ? FontWeight.w800
-                            : FontWeight.w500,
-                        color: index == _index
-                            ? scheme.onSurface
-                            : scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 220),
-                      curve: Curves.easeOutCubic,
-                      height: 3,
-                      width: index == _index ? 36 : 0,
-                      decoration: BoxDecoration(
-                        color: accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }

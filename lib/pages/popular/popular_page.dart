@@ -1,3 +1,4 @@
+import 'package:anikumo/services/ui/tv_big_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:anikumo/services/anime/random_recommendation.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
@@ -17,8 +18,11 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/home_sections.dart';
+import 'package:anikumo/pages/discover/taste_profile_page.dart';
+import 'package:anikumo/services/recommend/taste_profile.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 147: the back-to-top affordance appears only after
@@ -255,6 +259,7 @@ class _PopularPageState extends State<PopularPage> {
                         kHomeSectionRanking => _rankingSliver(list),
                         _ => _feedSliver(raw, list),
                       },
+                    _tasteRailSliver(list),
                   ],
                 );
               },
@@ -391,6 +396,35 @@ class _PopularPageState extends State<PopularPage> {
     );
   }
 
+  /// B310 #7: taste-profile rail. Cold start falls back
+  /// to the trending order and says so in the subtitle.
+  Widget _tasteRailSliver(List<BangumiItem> list) {
+    if (list.isEmpty) {
+      return const SliverToBoxAdapter(child: SizedBox.shrink());
+    }
+    final profile = currentTasteProfile();
+    final ranked = profile.isCold
+        ? list.take(12).toList()
+        : rankByTaste(list, profile,
+                tagsOf: (i) => [for (final t in i.tags) t.name],
+                yearOf: (i) => int.tryParse(i.airDate.split('-').first))
+            .take(12)
+            .toList();
+    final topTag =
+        profile.topTags.isEmpty ? '' : profile.topTags.first.key;
+    return SliverMainAxisGroup(slivers: [
+      SliverToBoxAdapter(
+        child: ImmersiveSectionHeader(
+          title: S.t('猜你喜欢'),
+          subtitle: profile.isCold
+              ? S.t('数据不足，热门兜底')
+              : S.f('因为你喜欢 {}', [topTag]),
+        ),
+      ),
+      SliverToBoxAdapter(child: ImmersivePosterRail(items: ranked)),
+    ]);
+  }
+
   /// Batch 290: the feed section opens with a 2:3
   /// poster rail, then the full grid continues below
   /// so browsing and load-more keep their existing
@@ -427,12 +461,22 @@ class _PopularPageState extends State<PopularPage> {
   }) {
     final bangumiList = alreadyFiltered ? rawList : _filtered(rawList);
     int crossCount = 3;
-    if (MediaQuery.sizeOf(context).width > LayoutBreakpoint.compact['width']!) {
+    final popularWidth = MediaQuery.sizeOf(context).width;
+    if (popularWidth > LayoutBreakpoint.compact['width']!) {
       crossCount = 5;
     }
-    if (MediaQuery.sizeOf(context).width > LayoutBreakpoint.medium['width']!) {
+    if (popularWidth > LayoutBreakpoint.medium['width']!) {
       crossCount = 6;
     }
+    // B320 #1: TV big-screen mode adapts columns to width.
+    final popularBigScreen = readSettingOrDefault(
+      SettingsKeys.tvBigScreenMode,
+    );
+    crossCount = bigScreenGridColumns(
+      popularWidth,
+      enabled: popularBigScreen,
+      fallback: crossCount,
+    );
     return SliverPadding(
       padding: const EdgeInsets.all(8),
       sliver: SliverGrid(

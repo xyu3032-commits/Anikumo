@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:anikumo/navigation.dart';
+import 'package:anikumo/services/player/focus_mode.dart';
 import 'package:anikumo/utils/constants.dart';
 
 /// Single-use ownership of a route, including before its first frame.
@@ -92,7 +93,11 @@ class AnikumoDialog {
     String? actionLabel,
     VoidCallback? onActionPressed,
     Duration duration = const Duration(seconds: 2),
+    bool force = false,
   }) {
+    // B331 (#26): focus mode suppresses notification toasts;
+    // essential feedback (goal reminder, focus on/off) forces.
+    if (!force && FocusMode.activeNotifier.value) return;
     final messenger = _resolveScaffoldMessenger(context);
     if (messenger != null && messenger.mounted) {
       final toastContext =

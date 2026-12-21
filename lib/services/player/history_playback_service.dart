@@ -40,6 +40,11 @@ class HistoryPlaybackService {
   Future<HistoryPlaybackResult> open(
     History history, {
     RuleCancelToken? cancelToken,
+
+    /// Batch 314 (#28): explicit episode pick (random
+    /// episode). Online sessions start at this episode
+    /// instead of resuming history.
+    int? initialEpisode,
   }) async {
     if (HistoryEntryKind.normalize(history.entryKind) ==
         HistoryEntryKind.offline) {
@@ -49,7 +54,7 @@ class HistoryPlaybackService {
           : HistoryPlaybackReady(args);
     }
 
-    final args = await _onlineArgs(history, cancelToken);
+    final args = await _onlineArgs(history, cancelToken, initialEpisode);
     return args == null
         ? HistoryPlaybackUnavailable(S.t('在线源不可用，请重新选择播放源'))
         : HistoryPlaybackReady(args);
@@ -58,6 +63,7 @@ class HistoryPlaybackService {
   Future<VideoPlaybackArgs?> _onlineArgs(
     History history,
     RuleCancelToken? cancelToken,
+    int? initialEpisode,
   ) async {
     if (history.lastSrc.isEmpty) {
       return null;
@@ -88,6 +94,7 @@ class HistoryPlaybackService {
             : history.bangumiItem.nameCn,
         src: history.lastSrc,
         roads: roads,
+        initialEpisode: initialEpisode,
       );
     } catch (_) {
       AnikumoLogger().w("QueryManager: failed to query roads");

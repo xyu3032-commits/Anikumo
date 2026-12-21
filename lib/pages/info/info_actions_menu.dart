@@ -8,6 +8,7 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/anikumo_menu.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/pages/discover/work_qr_dialog.dart';
+import 'package:anikumo/pages/info/mood_sheet.dart';
 import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/utils/device.dart';
@@ -193,6 +194,15 @@ class _InfoActionsMenuState extends State<InfoActionsMenu> {
         AnikumoMenuItem(
           onPressed: _editNote,
           label: S.t('写笔记'),
+        ),
+        // Batch 329 (#20): viewing mood log + trajectory.
+        AnikumoMenuItem(
+          onPressed: () => showMoodSheet(
+            context,
+            workKey: 'bangumi:${widget.bangumiItem.id}',
+            workTitle: _title,
+          ),
+          label: S.t('观影情绪'),
         ),
         AnikumoMenuItem(
           onPressed: _savingCover ? null : _saveCover,

@@ -5,6 +5,7 @@ import 'package:canvas_danmaku/canvas_danmaku.dart' as canvas;
 import 'package:flutter/material.dart';
 import 'package:anikumo/modules/danmaku/danmaku_module.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
+import 'package:anikumo/services/danmaku/danmaku_translator.dart';
 import 'package:anikumo/services/danmaku/local_danmaku.dart';
 import 'package:anikumo/pages/download/download_controller.dart';
 import 'package:anikumo/request/apis/danmaku_api.dart';
@@ -373,6 +374,9 @@ abstract class _PlayerDanmakuController with Store {
   }
 
   void addDanmakus(List<DanmakuEntry> danmakus) {
+    // B310 #5: fire-and-forget on-device translation;
+    // entries mutate in place before their timestamp.
+    unawaited(maybeTranslateDanmaku(danmakus));
     final bool danmakuDeduplicationEnable =
         GStorage.getSetting(SettingsKeys.danmakuDeduplication);
 

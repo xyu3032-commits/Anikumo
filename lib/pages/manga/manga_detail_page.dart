@@ -21,6 +21,7 @@ import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
+import 'package:anikumo/services/manga/cross_source_resume.dart';
 import 'package:anikumo/services/manga/local_manga_source.dart';
 import 'package:anikumo/services/manga/manga_download_queue.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
@@ -78,6 +79,11 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   /// it for the same comic on another source (the global
   /// active source is never touched).
   late MangaItem _current;
+  // B330 #24: progress recorded for this comic on another
+  // source, mapped onto this source's chapter list.
+  MangaProgress? _crossProgress;
+  CrossSourceMatch? _crossMatch;
+
   bool _autoSwitchTried = false;
   bool _switchingSource = false;
   String? _switchedFromName;
@@ -419,6 +425,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
       _loadingChapters = false;
       _chaptersError = null;
     });
+    _refreshCrossResume();
     // Opening the detail re-baselines the 追新 check (M2).
     if (_isFavorite) {
       final counts = {...MangaExtrasStore.loadKnownChapterCounts()};
@@ -460,6 +467,38 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                 MangaLibraryStore.loadProgressMap()[_current.storageKey];
           });
         });
+  }
+
+  /// B330 #24: when this source has no progress of its own but
+  /// the same comic was read on another source, map that
+  /// progress onto this chapter list (exact chapter number,
+  /// else nearest — the banner says which).
+  void _refreshCrossResume() {
+    if (_progress != null || _chapters.isEmpty) {
+      if (_crossProgress != null && mounted) {
+        setState(() {
+          _crossProgress = null;
+          _crossMatch = null;
+        });
+      }
+      return;
+    }
+    final foreign = CrossSourceResume.foreignProgress(
+      title: _current.title,
+      ownStorageKey: _current.storageKey,
+      progressMap: MangaLibraryStore.loadProgressMap(),
+    );
+    final match = foreign == null
+        ? null
+        : CrossSourceResume.matchChapter(
+            progress: foreign,
+            chapters: _chapters,
+          );
+    if (!mounted) return;
+    setState(() {
+      _crossProgress = match == null ? null : foreign;
+      _crossMatch = match;
+    });
   }
 
   void _resume() {
@@ -777,6 +816,39 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                             ]),
                     ),
                   ),
+                  if (_crossProgress != null && _crossMatch != null) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          _openReader(_crossMatch!.chapterIndex),
+                      icon: const Icon(AnikumoIcons.swap_horiz_rounded),
+                      label: Text(
+                        _crossMatch!.exact
+                            ? S.f('跨源续读 · {}', [
+                                _chapters[_crossMatch!.chapterIndex]
+                                    .displayLabel,
+                              ])
+                            : S.f('跨源续读（无对应话，最近的是 {}）', [
+                                _chapters[_crossMatch!.chapterIndex]
+                                    .displayLabel,
+                              ]),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        S.f('你在「{}」读到 {}，已按话数对应到本源', [
+                          MangaSources.byId(_crossProgress!.mangaSource)
+                                  ?.name ??
+                              _crossProgress!.mangaSource,
+                          _crossProgress!.chapterLabel,
+                        ]),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 18),
                   _ratingCard(context),
                   if (_switchingSource)

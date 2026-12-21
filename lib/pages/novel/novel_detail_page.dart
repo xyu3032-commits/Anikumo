@@ -25,6 +25,7 @@ import '../../services/novel/novel_downloads.dart';
 import '../../services/novel/novel_exporter.dart';
 import '../../services/novel/novel_library.dart';
 import '../../services/novel/novel_sources.dart';
+import 'novel_ai_page.dart';
 import 'novel_widgets.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -473,6 +474,19 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                               icon: const Icon(
                                 AnikumoIcons.balance_rounded,
                                 color: Colors.white,
+                              ),
+                            ),
+                            // Batch 311 (#14): character cards + AI 续写.
+                            IconButton(
+                              tooltip: S.t('角色卡与续写'),
+                              icon: const Icon(
+                                AnikumoIcons.auto_awesome_rounded,
+                                color: Colors.white,
+                              ),
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => NovelAiPage(novel: _item),
+                                ),
                               ),
                             ),
                             // Batch 297 (#24): share QR code.

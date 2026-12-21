@@ -5,7 +5,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/bean/theme/violet_glass.dart';
-import 'package:anikumo/bean/widget/floating_capsule_nav.dart';
+import 'package:anikumo/services/ui/capsule_dock.dart';
 import 'package:anikumo/bean/widget/zone_switcher.dart';
 import 'package:anikumo/pages/profile/user_center.dart';
 import 'package:anikumo/pages/manga/manga_source_update_prompt.dart';
@@ -240,80 +240,122 @@ class _MangaMainPageState extends State<MangaMainPage>
     // poster-flow treatment as the anime zone.
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
-      child: Scaffold(
-        backgroundColor: ImmersivePalette.background,
-      // Batch 260: the user center sits in a fixed
-      // app-bar strip — the same always-fixed masthead
-      // arrangement as the anime/film zones. Two floating
-      // placements (stack overlay, then the FAB slot)
-      // both read as "following the scroll" on device;
-      // an app bar cannot move, by construction.
-      appBar: AppBar(
-        toolbarHeight: 46,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        automaticallyImplyLeading: false,
-        actions: const [UserCenterAvatarButton(), SizedBox(width: 6)],
-      ),
-      body: Stack(
-        children: [
-          for (var i = 0; i < _tabs.length; i++)
-            if (!_visited.contains(i))
-              const SizedBox.shrink()
-            else
-              IgnorePointer(
-                ignoring: i != _index,
-                child: Opacity(
-                  opacity: i == _index ? 1 : 0,
-                  // Batch 49 (was 32): the tab switch used to
-                  // fade this cached layer over 220ms; on the
-                  // user's device the full-screen blend still
-                  // read as a hitch, so switching is instant
-                  // now. The RepaintBoundary stays.
-                  child: RepaintBoundary(child: _tabs[i]),
-                ),
-              ),
+      // Batch 309: long-press draggable capsule dock,
+      // shared with the other zone shells.
+      child: CapsuleDockHost(
+        items: [
+          CapsuleDockItem(
+            label: '首页',
+            icon: (sel) => Icon(
+              sel ? AnikumoIcons.home_rounded : AnikumoIcons.home_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '收藏',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.local_activity_rounded
+                  : AnikumoIcons.local_activity_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '书柜',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.library_books_rounded
+                  : AnikumoIcons.library_books_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '探索',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.explore_rounded
+                  : AnikumoIcons.explore_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '分类',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.category_rounded
+                  : AnikumoIcons.category_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
+          CapsuleDockItem(
+            label: '设置',
+            icon: (sel) => Icon(
+              sel
+                  ? AnikumoIcons.settings_rounded
+                  : AnikumoIcons.settings_outlined,
+              size: 20,
+              color: sel
+                  ? ImmersivePalette.accent
+                  : Colors.white.withValues(alpha: 0.62),
+            ),
+          ),
         ],
-      ),
-      bottomNavigationBar: FloatingCapsuleNavBar(
         selectedIndex: _index,
-        onDestinationSelected: (index) => setState(() {
+        onSelected: (index) => setState(() {
           _index = index;
           _visited.add(index);
         }),
-        destinations: [
-          NavigationDestination(
-            icon: Icon(AnikumoIcons.home_outlined),
-            selectedIcon: Icon(AnikumoIcons.home_rounded),
-            label: S.t('首页'),
+        child: Scaffold(
+          backgroundColor: ImmersivePalette.background,
+          // Batch 260: the user center sits in a fixed
+          // app-bar strip — the same always-fixed masthead
+          // arrangement as the anime/film zones. Two floating
+          // placements (stack overlay, then the FAB slot)
+          // both read as "following the scroll" on device;
+          // an app bar cannot move, by construction.
+          appBar: AppBar(
+            toolbarHeight: 46,
+            elevation: 0,
+            scrolledUnderElevation: 0,
+            automaticallyImplyLeading: false,
+            actions: const [UserCenterAvatarButton(), SizedBox(width: 6)],
           ),
-          NavigationDestination(
-            icon: Icon(AnikumoIcons.local_activity_outlined),
-            selectedIcon: Icon(AnikumoIcons.local_activity_rounded),
-            label: S.t('收藏'),
+          body: Stack(
+            children: [
+              for (var i = 0; i < _tabs.length; i++)
+                if (!_visited.contains(i))
+                  const SizedBox.shrink()
+                else
+                  IgnorePointer(
+                    ignoring: i != _index,
+                    child: Opacity(
+                      opacity: i == _index ? 1 : 0,
+                      // Batch 49 (was 32): the tab switch used to
+                      // fade this cached layer over 220ms; on the
+                      // user's device the full-screen blend still
+                      // read as a hitch, so switching is instant
+                      // now. The RepaintBoundary stays.
+                      child: RepaintBoundary(child: _tabs[i]),
+                    ),
+                  ),
+            ],
           ),
-          NavigationDestination(
-            icon: Icon(AnikumoIcons.library_books_outlined),
-            selectedIcon: Icon(AnikumoIcons.library_books_rounded),
-            label: S.t('书柜'),
-          ),
-          NavigationDestination(
-            icon: Icon(AnikumoIcons.explore_outlined),
-            selectedIcon: Icon(AnikumoIcons.explore_rounded),
-            label: S.t('探索'),
-          ),
-          NavigationDestination(
-            icon: Icon(AnikumoIcons.category_outlined),
-            selectedIcon: Icon(AnikumoIcons.category_rounded),
-            label: S.t('分类'),
-          ),
-          NavigationDestination(
-            icon: Icon(AnikumoIcons.settings_outlined),
-            selectedIcon: Icon(AnikumoIcons.settings_rounded),
-            label: S.t('设置'),
-          ),
-        ],
-      ),
+        ),
       ),
     );
   }
@@ -640,7 +682,10 @@ class _MangaHomeTabState extends State<MangaHomeTab> {
                                               ),
                                         ),
                                         Text(
-                                          S.f('{} · 第 {} 页', [entry.chapterLabel, entry.page + 1]),
+                                          S.f('{} · 第 {} 页', [
+                                            entry.chapterLabel,
+                                            entry.page + 1,
+                                          ]),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: theme.textTheme.labelSmall
@@ -1316,7 +1361,9 @@ class _ForYouSectionState extends State<_ForYouSection> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
             child: Text(
-              _seedFavorite ? S.f('因为你收藏了《{}》', [_seedTitle]) : S.f('因为你在读《{}》', [_seedTitle]),
+              _seedFavorite
+                  ? S.f('因为你收藏了《{}》', [_seedTitle])
+                  : S.f('因为你在读《{}》', [_seedTitle]),
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),

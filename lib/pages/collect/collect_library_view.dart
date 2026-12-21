@@ -12,6 +12,9 @@ import 'package:anikumo/pages/collect/collect_library_query.dart';
 import 'package:anikumo/services/collect/watch_progress.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
+import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/ui/tv_big_screen.dart';
 import 'package:anikumo/services/ui/wide_layout.dart';
 
 part 'collect_library_card.dart';
@@ -584,17 +587,28 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
     final spacing = portrait ? (contentWidth < 600 ? 8.0 : 12.0) : 16.0;
     final scaler = MediaQuery.textScalerOf(context);
     final textScale = (scaler.scale(14) / 14).clamp(1.0, double.infinity);
-    final minWidth =
-        (contentWidth < 600 ? 136.0 : 172.0) + 32 * (textScale - 1);
+    // B320 #1: TV big-screen mode uses a denser tile floor.
+    final collectBigScreen = readSettingOrDefault(
+      SettingsKeys.tvBigScreenMode,
+    );
+    final baseMinWidth = contentWidth < 600
+        ? 136.0
+        : bigScreenMinTileWidth(enabled: collectBigScreen);
+    final minWidth = baseMinWidth + 32 * (textScale - 1);
     // Batch 284 (#30): at 600dp and up the column count
     // follows the width by formula in BOTH orientations —
     // a portrait tablet no longer sits on the phone's
     // fixed 3 columns.
-    final columns = contentWidth >= 600
+    final baseColumns = contentWidth >= 600
         ? ((contentWidth + spacing) / (minWidth + spacing)).floor().clamp(3, 8)
         : portrait
         ? 3
         : ((contentWidth + spacing) / (minWidth + spacing)).floor().clamp(1, 6);
+    final columns = contentWidth >= 600 && collectBigScreen
+        ? ((contentWidth + spacing) / (minWidth + spacing))
+            .floor()
+            .clamp(3, 10)
+        : baseColumns;
     final width = (contentWidth - spacing * (columns - 1)) / columns;
     return SliverGrid.builder(
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

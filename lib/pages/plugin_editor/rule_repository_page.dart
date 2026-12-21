@@ -1,9 +1,9 @@
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
-import 'package:anikumo/services/plugin/rule_market.dart';
 import 'package:anikumo/services/plugin/rule_repository.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/error_message.dart';
@@ -32,7 +32,8 @@ class RuleRepositoryPage extends StatefulWidget {
 
 class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
   late final _address = TextEditingController(
-    text: widget.initialAddress ??
+    text:
+        widget.initialAddress ??
         GStorage.getSetting(SettingsKeys.ruleRepositoryUrl),
   );
   String? _loadedBase;
@@ -43,43 +44,12 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
   String? _error;
   String _progress = '';
 
-  // Batch 303 (#6): market preset metadata, loaded
-  // lazily; a preset that fails shows its classified
-  // error instead of counts.
-  final Map<String, RuleMarketMeta> _marketMeta = {};
-  final Map<String, String> _marketError = {};
-
   @override
   void initState() {
     super.initState();
     if (_address.text.trim().isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _load());
     }
-    _loadMarketMeta();
-  }
-
-  Future<void> _loadMarketMeta() async {
-    for (final preset in kRuleMarketPresets) {
-      final base = preset.base;
-      if (base == null) continue;
-      try {
-        final catalog = await RuleRepository.fetchCatalog(base);
-        if (!mounted) return;
-        setState(() => _marketMeta[preset.name] = ruleMarketMetaOf(catalog));
-      } catch (e) {
-        if (!mounted) return;
-        setState(
-          () => _marketError[preset.name] = e is RuleRepositoryException
-              ? e.message
-              : friendlyError(e),
-        );
-      }
-    }
-  }
-
-  void _openPreset(RuleMarketPreset preset) {
-    _address.text = preset.address;
-    _load();
   }
 
   @override
@@ -89,14 +59,18 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
   }
 
   Set<String> get _installedKeys => {
-        for (final plugin in widget.controller.pluginList)
-          pluginNameKey(plugin.name),
-      };
+    for (final plugin in widget.controller.pluginList)
+      pluginNameKey(plugin.name),
+  };
 
   Future<void> _load() async {
     final base = RuleRepository.normalizeBase(_address.text);
     if (base == null) {
-      setState(() => _error = S.t('这不像仓库地址。支持 raw 目录地址（内含 index.json），或 GitHub 仓库地址，如 github.com/用户/仓库。'));
+      setState(
+        () => _error = S.t(
+          '这不像仓库地址。支持 raw 目录地址（内含 index.json），或 GitHub 仓库地址，如 github.com/用户/仓库。',
+        ),
+      );
       return;
     }
     setState(() {
@@ -150,14 +124,17 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
           ? names.length
           : start + concurrency;
       final chunk = names.sublist(start, end);
-      final fetched = await Future.wait(chunk.map((name) async {
-        try {
-          return await retryTransient(
-              () => RuleRepository.fetchRule(base, name));
-        } catch (_) {
-          return null;
-        }
-      }));
+      final fetched = await Future.wait(
+        chunk.map((name) async {
+          try {
+            return await retryTransient(
+              () => RuleRepository.fetchRule(base, name),
+            );
+          } catch (_) {
+            return null;
+          }
+        }),
+      );
       for (var i = 0; i < chunk.length; i++) {
         final plugin = fetched[i];
         if (plugin == null) {
@@ -182,7 +159,11 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
     AnikumoDialog.showToast(
       message: failures.isEmpty
           ? S.f('已导入 {} 条规则', [plugins.length])
-          : S.f('已导入 {} 条，失败 {} 条（{}）', [plugins.length, failures.length, failures.take(3).join('、')]),
+          : S.f('已导入 {} 条，失败 {} 条（{}）', [
+              plugins.length,
+              failures.length,
+              failures.take(3).join('、'),
+            ]),
     );
   }
 
@@ -192,7 +173,17 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
     final colors = theme.colorScheme;
     final installed = _installedKeys;
     return Scaffold(
-      appBar: AppBar(title: Text(S.t('规则仓库'))),
+      appBar: AppBar(
+        title: Text(S.t('规则仓库')),
+        actions: [
+          IconButton(
+            tooltip: S.t('规则源检测'),
+            onPressed: () => context.pushNamed('/settings/plugin/health'),
+            icon: const Icon(AnikumoIcons.sync_problem_rounded),
+          ),
+          const SizedBox(width: 8),
+        ],
+      ),
       body: SafeArea(
         top: false,
         child: Align(
@@ -207,49 +198,12 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        S.t('规则市场'),
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 8),
-                      for (final preset in kRuleMarketPresets) ...[
-                        Card(
-                          margin: EdgeInsets.zero,
-                          child: ListTile(
-                            title: Text(preset.name),
-                            subtitle: Text(
-                              [
-                                S.t(preset.description),
-                                if (_marketMeta[preset.name] != null)
-                                  S.f('共 {} 条规则', [
-                                    _marketMeta[preset.name]!.ruleCount,
-                                  ]),
-                                if ((_marketMeta[preset.name]?.latestUpdate ??
-                                        0) >
-                                    0)
-                                  S.f('最近更新 {}', [
-                                    ruleMarketDateLabel(
-                                      _marketMeta[preset.name]!.latestUpdate,
-                                    ),
-                                  ]),
-                                if (_marketError[preset.name] != null)
-                                  _marketError[preset.name]!,
-                              ].join(' · '),
-                            ),
-                            trailing: const Icon(
-                              AnikumoIcons.chevron_right_rounded,
-                              size: 18,
-                            ),
-                            onTap: _loading ? null : () => _openPreset(preset),
-                          ),
+                        S.t(
+                          '仓库是一个集中存放规则文件的地址。填入后这里会列出仓库里的全部规则，勾选即可批量导入，不必再一条条添加。',
                         ),
-                        const SizedBox(height: 8),
-                      ],
-                      const SizedBox(height: 4),
-                      Text(
-                        S.t('仓库是一个集中存放规则文件的地址。填入后这里会列出仓库里的全部规则，勾选即可批量导入，不必再一条条添加。'),
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(color: colors.onSurfaceVariant),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -270,17 +224,22 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                       if (_loadedBase != null) ...[
                         const SizedBox(height: 6),
                         Text(
-                          S.f('已加载：{}index.json（共 {} 条）', [_loadedBase, _items.length]),
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: colors.outline),
+                          S.f('已加载：{}index.json（共 {} 条）', [
+                            _loadedBase,
+                            _items.length,
+                          ]),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.outline,
+                          ),
                         ),
                       ],
                       if (_error != null) ...[
                         const SizedBox(height: 8),
                         Text(
                           _error!,
-                          style: theme.textTheme.bodyMedium
-                              ?.copyWith(color: colors.error),
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.error,
+                          ),
                         ),
                       ],
                       const SizedBox(height: 8),
@@ -293,9 +252,12 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                                     width: 16,
                                     height: 16,
                                     child: CircularProgressIndicator(
-                                        strokeWidth: 2),
+                                      strokeWidth: 2,
+                                    ),
                                   )
-                                : const Icon(AnikumoIcons.cloud_download_outlined),
+                                : const Icon(
+                                    AnikumoIcons.cloud_download_outlined,
+                                  ),
                             label: Text(_loading ? S.t('加载中…') : S.t('加载仓库')),
                           ),
                           const Spacer(),
@@ -303,8 +265,11 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                             TextButton(
                               onPressed: _importing
                                   ? null
-                                  : () => setState(() => _selected
-                                      .addAll(_items.map((e) => e.name))),
+                                  : () => setState(
+                                      () => _selected.addAll(
+                                        _items.map((e) => e.name),
+                                      ),
+                                    ),
                               child: Text(S.t('全选')),
                             ),
                             TextButton(
@@ -331,7 +296,8 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                                   : S.t('填入仓库地址并点「加载仓库」，规则会列在这里。'),
                               textAlign: TextAlign.center,
                               style: theme.textTheme.bodyMedium?.copyWith(
-                                  color: colors.onSurfaceVariant),
+                                color: colors.onSurfaceVariant,
+                              ),
                             ),
                           ),
                         )
@@ -339,19 +305,20 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                           itemCount: _items.length,
                           itemBuilder: (context, index) {
                             final item = _items[index];
-                            final isInstalled =
-                                installed.contains(pluginNameKey(item.name));
+                            final isInstalled = installed.contains(
+                              pluginNameKey(item.name),
+                            );
                             return CheckboxListTile(
                               value: _selected.contains(item.name),
                               onChanged: _importing
                                   ? null
                                   : (checked) => setState(() {
-                                        if (checked ?? false) {
-                                          _selected.add(item.name);
-                                        } else {
-                                          _selected.remove(item.name);
-                                        }
-                                      }),
+                                      if (checked ?? false) {
+                                        _selected.add(item.name);
+                                      } else {
+                                        _selected.remove(item.name);
+                                      }
+                                    }),
                               title: Row(
                                 children: [
                                   Flexible(child: Text(item.name)),
@@ -359,19 +326,20 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                                     const SizedBox(width: 8),
                                     Container(
                                       padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 2),
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
                                       decoration: BoxDecoration(
                                         color: colors.tertiaryContainer,
-                                        borderRadius:
-                                            BorderRadius.circular(6),
+                                        borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
                                         S.t('已安装'),
                                         style: theme.textTheme.labelSmall
                                             ?.copyWith(
-                                          color: colors.onTertiaryContainer,
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                              color: colors.onTertiaryContainer,
+                                              fontWeight: FontWeight.w700,
+                                            ),
                                       ),
                                     ),
                                   ],
@@ -397,18 +365,23 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                         if (_progress.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 6),
-                            child: Text(_progress,
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                    color: colors.onSurfaceVariant)),
+                            child: Text(
+                              _progress,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
                           ),
                         FilledButton.icon(
                           onPressed: _selected.isEmpty || _importing
                               ? null
                               : _importSelected,
                           icon: const Icon(AnikumoIcons.download_rounded),
-                          label: Text(_importing
-                              ? S.t('导入中…')
-                              : S.f('导入所选（{} 条）', [_selected.length])),
+                          label: Text(
+                            _importing
+                                ? S.t('导入中…')
+                                : S.f('导入所选（{} 条）', [_selected.length]),
+                          ),
                         ),
                       ],
                     ),

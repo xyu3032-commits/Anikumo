@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_modular/flutter_modular.dart';
@@ -14,6 +17,9 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/utils/format.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/download/download_gate.dart';
+import 'package:anikumo/services/download/download_directory_service.dart';
+import 'package:anikumo/services/download/offline_pack.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 
@@ -84,6 +90,12 @@ class _DownloadPageState extends State<DownloadPage> {
       appBar: SysAppBar(
         title: Text(S.t('下载管理')),
         actions: [
+          // Batch 312 (#19): import an offline pack.
+          IconButton(
+            icon: const Icon(Icons.archive_outlined),
+            tooltip: S.t('导入离线包'),
+            onPressed: _importPack,
+          ),
           // Batch 300 (#21): pending queue reorder/priority.
           IconButton(
             icon: const Icon(AnikumoIcons.playlist_play_rounded),
@@ -159,7 +171,10 @@ class _DownloadPageState extends State<DownloadPage> {
       }
       final expanded = _isExpanded(recordKey, record);
 
-      return DownloadRecordCard(
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          DownloadRecordCard(
         record: record,
         expanded: expanded,
         onToggle: () {
@@ -179,8 +194,98 @@ class _DownloadPageState extends State<DownloadPage> {
             ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
           return episodes.map((ep) => _buildEpisodeTile(record, ep)).toList();
         },
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: () => _exportPack(record),
+              icon: const Icon(Icons.ios_share_rounded, size: 18),
+              label: Text(S.t('导出离线包')),
+            ),
+          ),
+        ],
       );
     });
+  }
+
+  /// Batch 312 (#19): export this work's completed
+  /// episodes as one offline pack zip.
+  Future<void> _exportPack(DownloadRecord record) async {
+    final resume = <int, int>{};
+    for (final history in GStorage.histories.values) {
+      if (history.bangumiItem.id != record.bangumiId) continue;
+      history.progresses.forEach((ep, progress) {
+        resume[ep] = progress.progress.inSeconds;
+      });
+    }
+    final path = await FilePicker.platform.saveFile(
+      dialogTitle: S.t('导出离线包'),
+      fileName: '${record.bangumiName}.anikumo-pack.zip',
+    );
+    if (path == null) return;
+    var cancelled = false;
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('正在打包离线包')),
+        content: const LinearProgressIndicator(),
+        actions: [
+          TextButton(
+            onPressed: () {
+              cancelled = true;
+              Navigator.of(dialogContext).pop();
+            },
+            child: Text(S.t('取消')),
+          ),
+        ],
+      ),
+    );
+    try {
+      final manifest = await OfflinePack.export(
+        record,
+        File(path),
+        resumeEpisodes: resume,
+        cancelled: () => cancelled,
+      );
+      if (!mounted) return;
+      if (!cancelled) Navigator.of(context, rootNavigator: true).pop();
+      AnikumoDialog.showToast(
+        message: manifest == null
+            ? S.t('没有可打包的已完成下载')
+            : S.t('离线包已导出'),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      if (!cancelled) Navigator.of(context, rootNavigator: true).pop();
+      AnikumoDialog.showToast(message: S.t('导出失败，请检查存储空间'));
+    }
+  }
+
+  Future<void> _importPack() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['zip'],
+    );
+    final path = picked?.files.single.path;
+    if (path == null) return;
+    try {
+      final base = await DownloadDirectoryService().getDownloadDirectory();
+      final manifest = await OfflinePack.import(File(path), downloadBase: base);
+      if (!mounted) return;
+      if (manifest == null) {
+        AnikumoDialog.showToast(message: S.t('离线包无效'));
+        return;
+      }
+      downloadController.refreshRecords();
+      AnikumoDialog.showToast(
+        message: S.f('已导入《{}》{} 集',
+            [manifest.bangumiName, manifest.episodes.length]),
+      );
+    } catch (e) {
+      AnikumoDialog.showToast(message: S.t('导入失败，请检查存储空间'));
+    }
   }
 
   Widget _buildEpisodeTile(DownloadRecord record, DownloadEpisode episode) {

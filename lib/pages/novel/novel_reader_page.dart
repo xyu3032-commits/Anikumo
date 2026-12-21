@@ -21,6 +21,7 @@ import '../../services/novel/novel_features.dart';
 import '../../services/novel/novel_reader_layout.dart';
 import '../../services/novel/novel_reader_themes.dart';
 import '../../services/novel/novel_bookmarks.dart';
+import '../../services/novel/tts_presets.dart';
 import '../../services/novel/tts_service.dart';
 import '../../services/player/audio_controller.dart';
 import '../../services/novel/novel_sources.dart';
@@ -33,7 +34,9 @@ import 'novel_highlights_page.dart';
 import 'novel_fonts_page.dart';
 import 'novel_purification_page.dart';
 import '../../services/novel/novel_highlights.dart';
+import '../../services/novel/novel_vocabulary.dart';
 import '../../services/novel/novel_purification.dart';
+import '../../services/novel/novel_purification_subs.dart';
 import '../../services/novel/novel_fonts.dart';
 import 'novel_verification_dialog.dart';
 import 'novel_widgets.dart';
@@ -118,7 +121,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   List<NovelBlock> _blocks = const [];
   bool _loading = true;
   String? _fontFamily;
-  List<NovelPurificationRule> _purificationRules = NovelPurification.load();
+  List<NovelPurificationRule> _purificationRules = loadMergedPurificationRules();
   final Map<int, NovelPurifiedText> _displayText = {};
 
   NovelPurifiedText _purified(int index, String source) =>
@@ -150,7 +153,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     await _reloadFont();
     if (!mounted) return;
     setState(() {
-      _purificationRules = NovelPurification.load();
+      _purificationRules = loadMergedPurificationRules();
       _displayText.clear();
     });
     _armChromeTimer();
@@ -190,6 +193,15 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
           );
           if (mounted) setState(() {});
         },
+        onAddVocabulary: (start, end) => NovelVocabulary.add(
+          NovelVocabularyEntry(
+            word: display.text.substring(start, end).trim(),
+            context: NovelVocabulary.contextAround(display.text, start, end),
+            bookTitle: bookTitle,
+            chapterTitle: chapter.title,
+            addedAtMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        ),
       ),
     );
     if (mounted) _armChromeTimer();
@@ -276,6 +288,9 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   // queue runs out, advances and feeds the next one.
   final _tts = TtsPlayer.instance;
   bool _ttsContinue = false;
+  // Batch 315 (#35): selected voice preset + its lane note.
+  String _ttsPresetId = '';
+  String _ttsPresetNote = '';
 
   // Batch 251: reader chrome auto-hide — the app bar
   // and chapter bar used to be on screen for the whole
@@ -403,6 +418,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       final bookRate = TtsPlayer.rateForBook(_item.storageKey);
       if (bookRate != null && bookRate != _tts.rate) {
         await _tts.setRate(bookRate);
+      }
+      // Batch 315 (#35): a voice remembered for this book
+      // wins over the global one.
+      final bookVoice = TtsPlayer.voiceForBook(_item.storageKey);
+      if (bookVoice.isNotEmpty && bookVoice != _tts.voiceName) {
+        await _tts.setVoice(bookVoice);
       }
     }());
     _tts.speakParagraphs(paragraphs);
@@ -1394,6 +1415,53 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                       refresh();
                     },
                   ),
+                  // Batch 315 (#35): voice presets + preview.
+                  // A preset sets rate/pitch and picks a
+                  // matching engine voice when one exists;
+                  // otherwise the pitch lane applies and the
+                  // note under the chips says so.
+                  const SizedBox(height: 4),
+                  Text(S.t('音色预设')),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in ttsVoicePresets)
+                        ChoiceChip(
+                          label: Text(S.t(preset.label)),
+                          selected: _ttsPresetId == preset.id,
+                          onSelected: (_) async {
+                            final matched = await _tts.applyPreset(preset);
+                            _ttsPresetId = preset.id;
+                            _ttsPresetNote = matched.isEmpty &&
+                                    preset.voiceHints.isNotEmpty
+                                ? S.t('当前引擎没有匹配的音色，已用音调模拟')
+                                : '';
+                            refresh();
+                          },
+                        ),
+                      ActionChip(
+                        avatar: const Icon(
+                          AnikumoIcons.play_arrow_rounded,
+                          size: 18,
+                        ),
+                        label: Text(S.t('试听')),
+                        onPressed: _tts.speaking
+                            ? null
+                            : () => _tts.preview(
+                                  S.t('这是朗读音色试听，祝你阅读愉快。'),
+                                ),
+                      ),
+                    ],
+                  ),
+                  if (_ttsPresetNote.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _ttsPresetNote,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
                   // Batch 280 (#14): dialogue in a second
                   // voice (or a shifted pitch when the
                   // engine has only one voice).
@@ -1431,7 +1499,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                               groupValue: _tts.voiceName,
                               title: Text(S.t('默认音色')),
                               onChanged: (value) async {
-                                await _tts.setVoice('');
+                                await _tts.setVoiceForBook(_item.storageKey, '');
                                 refresh();
                               },
                             ),
@@ -1443,7 +1511,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                                 title: Text(voice['name']!),
                                 subtitle: Text(voice['locale']!),
                                 onChanged: (value) async {
-                                  await _tts.setVoice(value ?? '');
+                                  await _tts.setVoiceForBook(_item.storageKey, value ?? '');
                                   refresh();
                                 },
                               ),

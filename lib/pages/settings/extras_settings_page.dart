@@ -12,10 +12,14 @@ import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/pages/settings/player_enhance_page.dart';
 import 'package:anikumo/pages/settings/anime_feature_repo_page.dart';
 import 'package:anikumo/pages/settings/anime_stats_page.dart';
+import 'package:anikumo/pages/insights/watch_notes_page.dart';
+import 'package:anikumo/pages/insights/web_remote_page.dart';
 import 'package:anikumo/bean/widget/motion_kit.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/repositories/history_repository.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
+import 'package:anikumo/pages/discover/ai_key_sheet.dart';
+import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/notifications/update_notification_service.dart';
@@ -369,9 +373,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   await GStorage.putSetting(
                     SettingsKeys.a11yHighContrast,
                     value ??
-                        !readSettingOrDefault(
-                          SettingsKeys.a11yHighContrast,
-                        ),
+                        !readSettingOrDefault(SettingsKeys.a11yHighContrast),
                   );
                   if (mounted) setState(() {});
                 },
@@ -387,12 +389,38 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   await GStorage.putSetting(
                     SettingsKeys.a11yReduceMotion,
                     value ??
-                        !readSettingOrDefault(
-                          SettingsKeys.a11yReduceMotion,
-                        ),
+                        !readSettingOrDefault(SettingsKeys.a11yReduceMotion),
                   );
                   if (mounted) setState(() {});
                 },
+              ),
+              // B338 (#40): large-text mode + honest reader
+              // coverage statement.
+              SettingsTile.switchTile(
+                leading: Icons.text_fields_rounded,
+                title: Text(S.t('大字模式')),
+                description: Text(
+                  S.t('全局字号再放大，配合字体缩放使用；过大时卡片文字可能截断'),
+                ),
+                initialValue: readSettingOrDefault(
+                  SettingsKeys.a11yLargeText,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.a11yLargeText,
+                    value ??
+                        !readSettingOrDefault(SettingsKeys.a11yLargeText),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              SettingsTile(
+                leading: Icons.record_voice_over_rounded,
+                title: Text(S.t('读屏覆盖范围')),
+                description: Text(
+                  S.t('主导航、发现与设置入口、测速排行已加语义标签，焦点按视觉顺序移动；视频画面与弹幕为画布内容，读屏无法朗读'),
+                ),
+                onPressed: (_) {},
               ),
             ],
           ),
@@ -405,9 +433,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
               SettingsTile.switchTile(
                 leading: Icons.directions_car_rounded,
                 title: Text(S.t('车载模式')),
-                description: Text(
-                  S.t('连接车机时可浏览继续观看与收藏并控制播放，只音频不视频'),
-                ),
+                description: Text(S.t('连接车机时可浏览继续观看与收藏并控制播放，只音频不视频')),
                 initialValue: readSettingOrDefault(
                   SettingsKeys.androidAutoEnabled,
                 ),
@@ -415,9 +441,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   await GStorage.putSetting(
                     SettingsKeys.androidAutoEnabled,
                     value ??
-                        !readSettingOrDefault(
-                          SettingsKeys.androidAutoEnabled,
-                        ),
+                        !readSettingOrDefault(SettingsKeys.androidAutoEnabled),
                   );
                   if (mounted) setState(() {});
                 },
@@ -425,9 +449,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
               SettingsTile.switchTile(
                 leading: Icons.watch_rounded,
                 title: Text(S.t('手表伴侣')),
-                description: Text(
-                  S.t('播放控制与更新提醒同步到手表，无独立手表应用'),
-                ),
+                description: Text(S.t('播放控制与更新提醒同步到手表，无独立手表应用')),
                 initialValue: readSettingOrDefault(
                   SettingsKeys.wearCompanionEnabled,
                 ),
@@ -446,9 +468,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 SettingsTile.switchTile(
                   leading: Icons.web_asset_rounded,
                   title: Text(S.t('桌面多窗口')),
-                  description: Text(
-                    S.t('新窗口是独立实例，资料共用、播放状态不共享'),
-                  ),
+                  description: Text(S.t('新窗口是独立实例，资料共用、播放状态不共享')),
                   initialValue: readSettingOrDefault(
                     SettingsKeys.desktopMultiWindowEnabled,
                   ),
@@ -464,9 +484,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   },
                 ),
               if (DesktopMultiWindow.supported &&
-                  readSettingOrDefault(
-                    SettingsKeys.desktopMultiWindowEnabled,
-                  ))
+                  readSettingOrDefault(SettingsKeys.desktopMultiWindowEnabled))
                 SettingsTile(
                   leading: Icons.open_in_new_rounded,
                   title: Text(S.t('在新窗口打开继续观看')),
@@ -475,12 +493,117 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                       Uri.parse('anikumo://continue'),
                     );
                     if (!ok && mounted) {
-                      AnikumoDialog.showToast(
-                        message: S.t('无法打开新窗口'),
-                      );
+                      AnikumoDialog.showToast(message: S.t('无法打开新窗口'));
                     }
                   },
                 ),
+            ],
+          ),
+          // Batch 313 (#21-#26): notes / spoiler guard /
+          // achievements / preload / web remote.
+          SettingsSection(
+            title: Text(S.t('观看工具')),
+            tiles: [
+              SettingsTile(
+                leading: Icons.note_alt_outlined,
+                title: Text(S.t('观看笔记')),
+                description: Text(S.t('时间戳笔记，按作品汇总可导出')),
+                onPressed: (context) => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const WatchNotesPage()),
+                ),
+              ),
+              SettingsTile.switchTile(
+                leading: Icons.visibility_off_outlined,
+                title: Text(S.t('防剧透模式')),
+                description: Text(S.t('未看集数的标题与剧照打码，看过自动解锁')),
+                initialValue: readSettingOrDefault(
+                  SettingsKeys.spoilerGuardEnabled,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.spoilerGuardEnabled,
+                    value ??
+                        !readSettingOrDefault(SettingsKeys.spoilerGuardEnabled),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              SettingsTile(
+                leading: Icons.emoji_events_outlined,
+                title: Text(S.t('成就徽章')),
+                description: Text(S.t('集数、连打卡、收藏、下载与弹幕徽章')),
+                onPressed: (context) =>
+                    context.pushNamed('/discover/achievements'),
+              ),
+              SettingsTile.switchTile(
+                leading: Icons.fast_forward_rounded,
+                title: Text(S.t('下一集预加载')),
+                description: Text(S.t('提前解析并预热下一集开头，切集更快；预热流量不计入流量用量')),
+                initialValue: readSettingOrDefault(
+                  SettingsKeys.nextEpisodePreloadEnabled,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.nextEpisodePreloadEnabled,
+                    value ??
+                        !readSettingOrDefault(
+                          SettingsKeys.nextEpisodePreloadEnabled,
+                        ),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              if (readSettingOrDefault(
+                SettingsKeys.nextEpisodePreloadEnabled,
+              )) ...[
+                SettingsTile.switchTile(
+                  leading: Icons.wifi_rounded,
+                  title: Text(S.t('仅 Wi-Fi 预加载')),
+                  description: Text(S.t('移动网络下不预加载下一集')),
+                  initialValue: readSettingOrDefault(
+                    SettingsKeys.nextEpisodePreloadWifiOnly,
+                  ),
+                  onToggle: (value) async {
+                    await GStorage.putSetting(
+                      SettingsKeys.nextEpisodePreloadWifiOnly,
+                      value ??
+                          !readSettingOrDefault(
+                            SettingsKeys.nextEpisodePreloadWifiOnly,
+                          ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+                SettingsDropdownTile<int>(
+                  leading: Icons.timer_outlined,
+                  title: Text(S.t('预加载时长')),
+                  description: Text(S.t('预热下一集开头的秒数')),
+                  value: readSettingOrDefault(
+                    SettingsKeys.nextEpisodePreloadHeadSeconds,
+                  ),
+                  options: {
+                    0: S.t('只解析不预热'),
+                    15: S.f('{} 秒', [15]),
+                    30: S.f('{} 秒', [30]),
+                    60: S.f('{} 秒', [60]),
+                  },
+                  onChanged: (value) async {
+                    await GStorage.putSetting(
+                      SettingsKeys.nextEpisodePreloadHeadSeconds,
+                      value,
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ],
+              SettingsTile(
+                leading: Icons.settings_remote_outlined,
+                title: Text(S.t('网页遥控器')),
+                description: Text(S.t('同局域网浏览器控制播放，配对码防蹭，默认关闭')),
+                onPressed: (context) => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const WebRemotePage()),
+                ),
+              ),
             ],
           ),
           SettingsSection(
@@ -754,6 +877,64 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                     builder: (_) => const TitleFilterPage(),
                   ),
                 ),
+              ),
+            ],
+          ),
+          // Batch 316: AI recommendation assistant. No key
+          // ships in the app — the relay is the default
+          // channel, a user-filled key goes direct.
+          SettingsSection(
+            title: Text(S.t('AI 助手')),
+            tiles: [
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.auto_awesome_outlined,
+                title: Text(S.t('发现页显示 AI 助手入口')),
+                description: Text(S.t('关掉后发现页不再显示入口')),
+                initialValue: AiAssistantService.entryEnabled,
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.aiAssistantEntryEnabled,
+                    value ?? !AiAssistantService.entryEnabled,
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              // Batch 339: relay model is selectable (auto /
+              // GPT-6.1 Sol / DeepSeek 无审查版) in the key
+              // sheet; a personal key may name any model.
+              SettingsTile(
+                leading: AnikumoIcons.auto_awesome_rounded,
+                title: Text(S.t('AI 模型')),
+                description: Text(
+                  S.t('中转可选自动、GPT-6.1 Sol 或 DeepSeek 无审查版；填自己的 key 后可自由填模型名'),
+                ),
+                value: Text(AiAssistantService.model),
+              ),
+              SettingsTile(
+                leading: AnikumoIcons.key_rounded,
+                title: Text(S.t('自己的模型商 key')),
+                description: Text(
+                  AiAssistantService.usingUserKey
+                      ? S.t('已用自己的 key 直连，不受应用额度限制')
+                      : S.t('未填时走应用中转自动轮换；填了直连，优先用你的'),
+                ),
+                value: Text(
+                  AiAssistantService.usingUserKey ? S.t('已设置') : S.t('未设置'),
+                ),
+                onPressed: (_) async {
+                  if (await showAiKeySheet(context) && mounted) {
+                    setState(() {});
+                  }
+                },
+              ),
+              SettingsTile(
+                leading: AnikumoIcons.delete_outline_rounded,
+                title: Text(S.t('清空对话历史')),
+                description: Text(S.t('删除本机保存的 AI 对话')),
+                onPressed: (_) async {
+                  await AiAssistantService.clearHistory();
+                  if (mounted) setState(() {});
+                },
               ),
             ],
           ),

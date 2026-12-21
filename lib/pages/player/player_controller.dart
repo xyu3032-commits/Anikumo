@@ -15,6 +15,7 @@ import 'package:anikumo/pages/player/controller/player_playback_controller.dart'
 import 'package:anikumo/pages/player/controller/player_super_resolution.dart';
 import 'package:anikumo/pages/player/controller/player_syncplay_controller.dart';
 import 'package:anikumo/pages/player/controller/player_screenshot_controller.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
 import 'package:anikumo/services/logging/logger.dart';
@@ -107,10 +108,31 @@ class PlayerController implements Disposable {
   /// flipped from the subtitle sheet and watched by the
   /// bridge widget in the player page. Seeded from the
   /// persisted preference so it survives across sessions.
-  final ValueNotifier<bool> subtitleOverlayEnabled =
-      ValueNotifier(SubtitleOverlay.enabledInSettings);
+  final ValueNotifier<bool> subtitleOverlayEnabled = ValueNotifier(
+    SubtitleOverlay.enabledInSettings,
+  );
+
+  /// Batch 314 (#27): VR split-screen mode for this
+  /// session. Always starts off — entering VR is a
+  /// deliberate per-session choice, never restored.
+  final ValueNotifier<bool> vrEnabled = ValueNotifier(false);
+
+  /// Batch 314 (#31): gyro parallax, seeded from the
+  /// persisted preference; the panel toggle writes back.
+  final ValueNotifier<bool> gyroParallaxEnabled = ValueNotifier(
+    readSettingOrDefault(SettingsKeys.gyroParallaxEnabled),
+  );
+
+  /// Batch 314 (#31): bump to recenter the gyro pose
+  /// (panel 回正 button → surface integrator).
+  final ValueNotifier<int> gyroRecenterTick = ValueNotifier(0);
   bool isLocalPlayback = false;
   bool isPrivateStream = false;
+
+  /// Batch 309 (#3): last external/online subtitle file
+  /// mounted this session, so the sentence-loop sheet
+  /// can parse its cues without asking again.
+  String? subtitleFilePath;
   Timer? hideVolumeUITimer;
   Timer? _volumeGestureSyncTimer;
   double? _pendingGestureVolume;
@@ -504,6 +526,9 @@ class PlayerController implements Disposable {
     }
     liveTranslateEnabled.dispose();
     subtitleOverlayEnabled.dispose();
+    vrEnabled.dispose();
+    gyroParallaxEnabled.dispose();
+    gyroRecenterTick.dispose();
     screenshots.dispose();
     final shutdown = _shutdownResources();
     _shutdownFuture = shutdown;

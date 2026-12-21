@@ -6,6 +6,7 @@ import 'package:anikumo/bean/appbar/sys_app_bar.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
 import 'package:anikumo/services/profile/app_profiles.dart';
+import 'package:anikumo/services/profile/family_sync.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/ui/wide_layout.dart';
 
@@ -235,6 +236,67 @@ class _ProfilesPageState extends State<ProfilesPage> {
     );
   }
 
+  /// Batch 312 (#15): family sharing — designate a main
+  /// profile and optionally mirror its collectibles
+  /// read-only in this profile.
+  Widget _familySection(BuildContext context) {
+    final theme = Theme.of(context);
+    final mainId = FamilySync.mainProfileId;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(S.t('家庭共享'),
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 6),
+          Text(
+            S.t('每个档案的同步账号与远端目录互相独立，不会互相覆盖。'
+                '把一个档案设为家庭主档案后，其他档案可以只读镜像它的收藏（拉取不回写）。'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final profile in AppProfiles.profiles)
+                ChoiceChip(
+                  label: Text(profile.name),
+                  selected: mainId == profile.id,
+                  onSelected: (selected) async {
+                    await FamilySync.setMainProfile(
+                        selected ? profile.id : '');
+                    if (mounted) setState(() {});
+                  },
+                ),
+            ],
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(S.t('镜像主档案收藏（只读）')),
+            value: FamilySync.mirrorEnabled,
+            onChanged: (value) async {
+              await FamilySync.setMirrorEnabled(value);
+              if (mounted) setState(() {});
+            },
+          ),
+          if (FamilySync.mirroring)
+            FilledButton.tonal(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const _FamilyMirrorPage(),
+                ),
+              ),
+              child: Text(S.t('查看主档案收藏')),
+            ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Theme(
@@ -265,9 +327,57 @@ class _ProfilesPageState extends State<ProfilesPage> {
                 ),
               ),
               for (final profile in AppProfiles.profiles) _profileTile(profile),
+              const Divider(height: 32),
+              _familySection(context),
             ],
           ),
           detail: _detailPane(),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Batch 312 (#15): read-only mirror list.
+class _FamilyMirrorPage extends StatelessWidget {
+  const _FamilyMirrorPage();
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: SysAppBar(
+          title: Text(S.t('主档案收藏（只读）')),
+          backgroundColor: ImmersivePalette.background,
+        ),
+        body: FutureBuilder(
+          future: FamilySync.mirrorCollectibles(),
+          builder: (context, snapshot) {
+            final items = snapshot.data ?? const [];
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (items.isEmpty) {
+              return Center(child: Text(S.t('主档案暂无收藏')));
+            }
+            return ListView.builder(
+              itemCount: items.length,
+              itemBuilder: (context, index) {
+                final work = items[index].bangumiItem;
+                final title =
+                    work.nameCn.isNotEmpty ? work.nameCn : work.name;
+                return ListTile(
+                  title: Text(title),
+                  subtitle: work.ratingScore > 0
+                      ? Text('★ ${work.ratingScore.toStringAsFixed(1)}')
+                      : null,
+                );
+              },
+            );
+          },
         ),
       ),
     );

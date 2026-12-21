@@ -9,6 +9,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/widget/error_widget.dart';
 import 'package:anikumo/bean/widget/fade_slide_in.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
+import 'package:anikumo/pages/info/character_graph_page.dart';
 import 'package:anikumo/pages/info/info_comments_view.dart';
 import 'package:anikumo/pages/info/info_controller.dart';
 import 'package:anikumo/pages/info/source_sheet.dart';
@@ -727,6 +728,29 @@ class _InfoTabViewState extends State<InfoTabView> {
             SliverOverlapInjector(
               handle: NestedScrollView.sliverOverlapAbsorberHandleFor(context),
             ),
+            if (widget.characterList.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => CharacterGraphPage(
+                            subjectTitle: widget.bangumiItem.nameCn.isNotEmpty
+                                ? widget.bangumiItem.nameCn
+                                : widget.bangumiItem.name,
+                            characters: widget.characterList,
+                          ),
+                        ),
+                      ),
+                      icon: const Icon(Icons.hub_rounded, size: 18),
+                      label: Text(S.t('角色关系图')),
+                    ),
+                  ),
+                ),
+              ),
             SliverLayoutBuilder(
               builder: (context, _) {
                 if (widget.characterList.isNotEmpty) {

@@ -14,7 +14,9 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/shaders/shader_asset_service.dart';
 import 'package:anikumo/pages/download/download_controller.dart';
 import 'package:anikumo/services/download/background_download_service.dart';
+import 'package:anikumo/services/danmaku/shield_word_subscription.dart';
 import 'package:anikumo/services/platform/app_shortcuts.dart';
+import 'package:anikumo/services/platform/desktop_global_hotkeys.dart';
 import 'package:anikumo/services/platform/windows_shortcut.dart';
 import 'package:anikumo/services/platform/platform_environment_service.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
@@ -25,6 +27,7 @@ import 'package:anikumo/services/sync/auto_sync.dart';
 import 'package:anikumo/services/platform/home_widget_publisher.dart';
 import 'package:anikumo/services/notifications/update_notification_service.dart';
 import 'package:anikumo/services/social/person_follows.dart';
+import 'package:anikumo/services/anime/finale_reminder.dart';
 import 'package:anikumo/services/collect/auto_archive.dart';
 import 'package:anikumo/services/player/resume_prompt.dart';
 import 'package:anikumo/services/storage/library_housekeeping.dart';
@@ -72,6 +75,9 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
     widget.danmakuShieldSync.start();
     // Batch 276 (#62): launcher shortcuts registration.
     AppShortcuts.initialize();
+    // B325 #13/#12: desktop hotkeys + stale shield-word refresh.
+    DesktopGlobalHotkeys.instance.install();
+    unawaited(ShieldWordSubscriptions.instance.refreshStale());
     _migrateStorage();
     _loadShaders();
     unawaited(myController.loadShieldList());
@@ -123,6 +129,13 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
       Future<void>.delayed(
         const Duration(seconds: 12),
         () => PersonFollowStore.checkNewWorks(),
+      ),
+    );
+    // Batch 312 (#17): finale reminders, same pattern.
+    unawaited(
+      Future<void>.delayed(
+        const Duration(seconds: 14),
+        () => FinaleReminder.check(),
       ),
     );
     // Batch 274 (#41): scheduled local backup, same

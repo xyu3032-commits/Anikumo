@@ -16,17 +16,24 @@ import 'package:anikumo/pages/player/player_panel_hold.dart';
 import 'package:anikumo/pages/player/play_queue_sheet.dart';
 import 'package:anikumo/pages/player/player_track_sheets.dart';
 import 'package:anikumo/pages/player/voice_control_sheet.dart';
+import 'package:anikumo/pages/player/episode_summary_sheet.dart';
+import 'package:anikumo/pages/player/watch_notes_sheet.dart';
+import 'package:anikumo/services/player/web_remote.dart';
+import 'package:anikumo/services/social/watch_room.dart';
 import 'package:anikumo/services/player/voice_command.dart';
 import 'package:anikumo/services/player/danmaku_heatmap.dart';
 import 'package:anikumo/pages/player/pip_settings_sheet.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
 import 'package:anikumo/services/player/skip_settings.dart';
+import 'package:anikumo/services/player/skip_library.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/pages/video/video_controller.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:flutter/services.dart';
-import 'package:anikumo/services/player/remote.dart';
+import 'package:anikumo/pages/player/cast_sheet.dart';
+import 'package:anikumo/pages/player/sentence_loop_sheet.dart';
+import 'package:anikumo/services/player/cast_dlna.dart';
 import 'package:anikumo/bean/appbar/drag_to_move_bar.dart' as dtb;
 import 'package:anikumo/pages/settings/danmaku/danmaku_settings_sheet.dart';
 import 'package:anikumo/pages/settings/player_enhance_page.dart';
@@ -92,7 +99,7 @@ class PlayerItemPanel extends StatefulWidget {
   final VoidCallback handleProgressBarDragStart;
   final void Function(bool cancelled) handleProgressBarDragEnd;
   final Future<void> Function(SuperResolutionMode mode)
-      handleSuperResolutionChange;
+  handleSuperResolutionChange;
   final AnimationController panelVisibilityController;
   final FocusNode keyboardFocus;
   final PlayerPanelHold Function() acquirePlayerPanelHold;
@@ -108,7 +115,7 @@ class PlayerItemPanel extends StatefulWidget {
   /// play queue sheet (the page-level wrapper, so queue
   /// plays behave exactly like episode picks).
   final Future<void> Function(int episode, {int currentRoad, int offset})
-      changeEpisode;
+  changeEpisode;
   final bool disableAnimations;
 
   /// Batch 116: switch the playback source from inside the player
@@ -148,6 +155,8 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
 
   @override
   void dispose() {
+    WebRemote.registerControls(null);
+    WatchRoomPlayer.register(null);
     textFieldFocus.removeListener(_onDanmakuEditFocusChanged);
     textController.dispose();
     textFieldFocus.dispose();
@@ -204,8 +213,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
       // 182): echo on screen now, and persist the item
       // locally so it is still here on the next load of
       // this episode instead of vanishing with the echo.
-      playerController.danmaku.canvasController
-          .addDanmaku(DanmakuContentItem(message, selfSend: true));
+      playerController.danmaku.canvasController.addDanmaku(
+        DanmakuContentItem(message, selfSend: true),
+      );
       playerController.danmaku.recordSentDanmaku(
         message,
         playbackPosition: playerController.playback.currentPosition,
@@ -240,7 +250,6 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
           AppLifecycleState.resumed &&
       (ModalRoute.of(context)?.isCurrent ?? false);
 
-
   // Keeps the tap that dismisses the composer away from the video and the play
   // button. The region must stay in the text field's group, or the paste/copy/
   // select-all toolbar stops responding.
@@ -255,8 +264,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   }
 
   Widget get _danmakuTextField {
-    return Observer(builder: (context) {
-      return PlayerPanelHoldFocusRegion(
+    return Observer(
+      builder: (context) {
+        return PlayerPanelHoldFocusRegion(
           acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
           child: Container(
             constraints: isDesktop()
@@ -266,7 +276,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
             child: TextField(
               focusNode: textFieldFocus,
               style: TextStyle(
-                  fontSize: isDesktop() ? 15 : 13, color: Colors.white),
+                fontSize: isDesktop() ? 15 : 13,
+                color: Colors.white,
+              ),
               controller: textController,
               textAlignVertical: TextAlignVertical.center,
               decoration: InputDecoration(
@@ -278,14 +290,19 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                     ? S.t('发个友善的弹幕见证当下')
                     : S.t('已关闭弹幕'),
                 hintStyle: TextStyle(
-                    fontSize: isDesktop() ? 15 : 13, color: Colors.white60),
+                  fontSize: isDesktop() ? 15 : 13,
+                  color: Colors.white60,
+                ),
                 alignLabelWithHint: true,
                 contentPadding: EdgeInsets.symmetric(
-                    vertical: 8, horizontal: isDesktop() ? 8 : 12),
+                  vertical: 8,
+                  horizontal: isDesktop() ? 8 : 12,
+                ),
                 border: OutlineInputBorder(
                   borderSide: BorderSide.none,
-                  borderRadius:
-                      BorderRadius.all(Radius.circular(isDesktop() ? 8 : 20)),
+                  borderRadius: BorderRadius.all(
+                    Radius.circular(isDesktop() ? 8 : 20),
+                  ),
                 ),
                 suffixIconConstraints: const BoxConstraints(minWidth: 0),
                 suffixIcon: Row(
@@ -303,8 +320,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                             ? Theme.of(context).colorScheme.primaryContainer
                             : Theme.of(context).disabledColor,
                         shape: RoundedRectangleBorder(
-                          borderRadius:
-                              BorderRadius.circular(isDesktop() ? 8 : 20),
+                          borderRadius: BorderRadius.circular(
+                            isDesktop() ? 8 : 20,
+                          ),
                         ),
                       ),
                       child: Text(S.t('发送')),
@@ -320,68 +338,74 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                 widget.keyboardFocus.requestFocus();
               },
             ),
-          ));
-    });
+          ),
+        );
+      },
+    );
   }
 
   void _showForwardChange() {
-    AnikumoDialog.show(builder: (context) {
-      var input = '';
-      return AlertDialog(
-        title: Text(S.t('跳过秒数')),
-        content: TextField(
-          inputFormatters: [
-            FilteringTextInputFormatter.digitsOnly,
-          ],
-          decoration: InputDecoration(
-            floatingLabelBehavior: FloatingLabelBehavior.never,
-            labelText: playerController.playback.buttonSkipTime.toString(),
-          ),
-          onChanged: (value) {
-            input = value;
-          },
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => AnikumoDialog.dismiss(),
-            child: Text(
-              S.t('取消'),
-              style: TextStyle(color: Theme.of(context).colorScheme.outline),
+    AnikumoDialog.show(
+      builder: (context) {
+        var input = '';
+        return AlertDialog(
+          title: Text(S.t('跳过秒数')),
+          content: TextField(
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(
+              floatingLabelBehavior: FloatingLabelBehavior.never,
+              labelText: playerController.playback.buttonSkipTime.toString(),
             ),
-          ),
-          TextButton(
-            onPressed: () {
-              if (input.isNotEmpty) {
-                playerController.setButtonForwardTime(int.parse(input));
-              }
-              AnikumoDialog.dismiss();
+            onChanged: (value) {
+              input = value;
             },
-            child: Text(S.t('确定')),
           ),
-        ],
-      );
-    });
+          actions: <Widget>[
+            TextButton(
+              onPressed: () => AnikumoDialog.dismiss(),
+              child: Text(
+                S.t('取消'),
+                style: TextStyle(color: Theme.of(context).colorScheme.outline),
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                if (input.isNotEmpty) {
+                  playerController.setButtonForwardTime(int.parse(input));
+                }
+                AnikumoDialog.dismiss();
+              },
+              child: Text(S.t('确定')),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
   void initState() {
     super.initState();
     playerController = widget.playerController;
+    // Batch 313 (#26): expose this player to the LAN web
+    // remote while the panel lives.
+    WebRemote.registerControls(_PanelRemoteControls(this));
+    // B335 (#34): expose this player to watch-together
+    // room sync commands while the panel lives.
+    WatchRoomPlayer.register(_PanelWatchRoomControls(this));
     textFieldFocus.addListener(_onDanmakuEditFocusChanged);
-    final visibility = widget.panelVisibilityController
-        .drive(CurveTween(curve: Curves.easeInOut));
-    _topOffsetAnimation = visibility.drive(Tween<Offset>(
-      begin: const Offset(0, -1),
-      end: Offset.zero,
-    ));
-    _bottomOffsetAnimation = visibility.drive(Tween<Offset>(
-      begin: const Offset(0, 1),
-      end: Offset.zero,
-    ));
-    _rightOffsetAnimation = visibility.drive(Tween<Offset>(
-      begin: const Offset(1, 0),
-      end: Offset.zero,
-    ));
+    final visibility = widget.panelVisibilityController.drive(
+      CurveTween(curve: Curves.easeInOut),
+    );
+    _topOffsetAnimation = visibility.drive(
+      Tween<Offset>(begin: const Offset(0, -1), end: Offset.zero),
+    );
+    _bottomOffsetAnimation = visibility.drive(
+      Tween<Offset>(begin: const Offset(0, 1), end: Offset.zero),
+    );
+    _rightOffsetAnimation = visibility.drive(
+      Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero),
+    );
     _cachedDanmakuOffIcon = RepaintBoundary(
       child: SvgPicture.asset(
         'assets/images/danmaku_off.svg',
@@ -398,21 +422,15 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   }
 
   Widget _danmakuOnIcon(BuildContext context) {
-    final colorHex = Theme.of(context)
-        .colorScheme
-        .primary
-        .toARGB32()
-        .toRadixString(16)
-        .substring(2);
+    final colorHex = Theme.of(
+      context,
+    ).colorScheme.primary.toARGB32().toRadixString(16).substring(2);
 
     if (_cachedDanmakuColorHex != colorHex) {
       _cachedDanmakuColorHex = colorHex;
       final svgString = danmakuOnSvg.replaceFirst('00AEEC', colorHex);
       _cachedDanmakuOnIcon = RepaintBoundary(
-        child: SvgPicture.string(
-          svgString,
-          height: _danmakuIconSize,
-        ),
+        child: SvgPicture.string(svgString, height: _danmakuIconSize),
       );
     }
 
@@ -420,24 +438,28 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   }
 
   Widget _buildDanmakuToggleButton(BuildContext context) {
-    return Observer(builder: (context) {
-      final danmakuLoading = playerController.danmaku.danmakuLoading;
-      final danmakuOn = playerController.danmaku.danmakuOn;
-      return IconButton(
-        color: Colors.white,
-        icon: danmakuLoading
-            ? SizedBox(
-                width: _danmakuIconSize,
-                height: _danmakuIconSize,
-                child: CircularProgressIndicator(
-                  strokeWidth: _loadingIndicatorStrokeWidth,
-                ),
-              )
-            : (danmakuOn ? _danmakuOnIcon(context) : _cachedDanmakuOffIcon),
-        onPressed: danmakuLoading ? null : widget.handleDanmaku,
-        tooltip: danmakuLoading ? S.t('弹幕加载中...') : (danmakuOn ? S.t('关闭弹幕') : S.t('打开弹幕')),
-      );
-    });
+    return Observer(
+      builder: (context) {
+        final danmakuLoading = playerController.danmaku.danmakuLoading;
+        final danmakuOn = playerController.danmaku.danmakuOn;
+        return IconButton(
+          color: Colors.white,
+          icon: danmakuLoading
+              ? SizedBox(
+                  width: _danmakuIconSize,
+                  height: _danmakuIconSize,
+                  child: CircularProgressIndicator(
+                    strokeWidth: _loadingIndicatorStrokeWidth,
+                  ),
+                )
+              : (danmakuOn ? _danmakuOnIcon(context) : _cachedDanmakuOffIcon),
+          onPressed: danmakuLoading ? null : widget.handleDanmaku,
+          tooltip: danmakuLoading
+              ? S.t('弹幕加载中...')
+              : (danmakuOn ? S.t('关闭弹幕') : S.t('打开弹幕')),
+        );
+      },
+    );
   }
 
   Widget _forwardButton() {
@@ -459,10 +481,10 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
-        builder: (context, constraints) => _buildPanel(
-          constraints.maxWidth < MediaQuery.textScalerOf(context).scale(600),
-        ),
-      );
+    builder: (context, constraints) => _buildPanel(
+      constraints.maxWidth < MediaQuery.textScalerOf(context).scale(600),
+    ),
+  );
 
   Widget _buildPanel(bool compact) {
     return Stack(
@@ -490,109 +512,127 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         ),
         Positioned(
           top: 25,
-          child: Observer(builder: (context) {
-            // Hidden HUDs must not observe playback ticks.
-            final visible = playerController.panel.showSeekTime;
-            return PlayerSeekHud(
-              visible: visible,
-              currentPosition: visible
-                  ? playerController.playback.currentPosition
-                  : Duration.zero,
-              playerPosition: visible
-                  ? playerController.playback.playerPosition
-                  : Duration.zero,
-              duration:
-                  visible ? playerController.playback.duration : Duration.zero,
-              direction: playerController.panel.seekDirection,
-              cancelPending: playerController.panel.seekCancelPending,
-              disableAnimations: widget.disableAnimations,
-            );
-          }),
+          child: Observer(
+            builder: (context) {
+              // Hidden HUDs must not observe playback ticks.
+              final visible = playerController.panel.showSeekTime;
+              return PlayerSeekHud(
+                visible: visible,
+                currentPosition: visible
+                    ? playerController.playback.currentPosition
+                    : Duration.zero,
+                playerPosition: visible
+                    ? playerController.playback.playerPosition
+                    : Duration.zero,
+                duration: visible
+                    ? playerController.playback.duration
+                    : Duration.zero,
+                direction: playerController.panel.seekDirection,
+                cancelPending: playerController.panel.seekCancelPending,
+                disableAnimations: widget.disableAnimations,
+              );
+            },
+          ),
         ),
         Positioned(
           top: 25,
-          child: Observer(builder: (context) {
-            return PlayerSpeedHud(
-              visible: playerController.panel.showPlaySpeed,
-              speed: playerController.playback.playerSpeed,
-              disableAnimations: widget.disableAnimations,
-            );
-          }),
+          child: Observer(
+            builder: (context) {
+              return PlayerSpeedHud(
+                visible: playerController.panel.showPlaySpeed,
+                speed: playerController.playback.playerSpeed,
+                disableAnimations: widget.disableAnimations,
+              );
+            },
+          ),
         ),
         Positioned(
           top: 25,
-          child: Observer(builder: (context) {
-            final showVolume = playerController.panel.showVolume;
-            final showBrightness = playerController.panel.showBrightness;
-            return PlayerAdjustmentHud(
-              visible: showVolume || showBrightness,
-              type: showVolume
-                  ? PlayerAdjustmentHudType.volume
-                  : PlayerAdjustmentHudType.brightness,
-              value: showVolume
-                  ? playerController.playback.volume
-                  : playerController.panel.brightness,
-              disableAnimations: widget.disableAnimations,
-            );
-          }),
+          child: Observer(
+            builder: (context) {
+              final showVolume = playerController.panel.showVolume;
+              final showBrightness = playerController.panel.showBrightness;
+              return PlayerAdjustmentHud(
+                visible: showVolume || showBrightness,
+                type: showVolume
+                    ? PlayerAdjustmentHudType.volume
+                    : PlayerAdjustmentHudType.brightness,
+                value: showVolume
+                    ? playerController.playback.volume
+                    : playerController.panel.brightness,
+                disableAnimations: widget.disableAnimations,
+              );
+            },
+          ),
         ),
         if (!isDesktop())
           Positioned(
             right: 0,
             top: 0,
             bottom: 0,
-            child: Observer(builder: (context) {
-              if ((compact || !widget.fillsWindow) &&
-                  !playerController.panel.lockPanel) {
-                return const SizedBox.shrink();
-              }
-              return Visibility(
-                visible: widget.disableAnimations
-                    ? playerController.panel.showVideoController
-                    : true,
-                child: widget.disableAnimations
-                    ? _rightControls
-                    : SlideTransition(
-                        position: _rightOffsetAnimation,
-                        child: _rightControls),
-              );
-            }),
+            child: Observer(
+              builder: (context) {
+                if ((compact || !widget.fillsWindow) &&
+                    !playerController.panel.lockPanel) {
+                  return const SizedBox.shrink();
+                }
+                return Visibility(
+                  visible: widget.disableAnimations
+                      ? playerController.panel.showVideoController
+                      : true,
+                  child: widget.disableAnimations
+                      ? _rightControls
+                      : SlideTransition(
+                          position: _rightOffsetAnimation,
+                          child: _rightControls,
+                        ),
+                );
+              },
+            ),
           ),
         Positioned(
           top: 0,
           left: 0,
           right: 0,
-          child: Observer(builder: (context) {
-            return Visibility(
-              visible: !playerController.panel.lockPanel &&
-                  (widget.disableAnimations
-                      ? playerController.panel.showVideoController
-                      : true),
-              child: widget.disableAnimations
-                  ? _buildTopControls(compact)
-                  : SlideTransition(
-                      position: _topOffsetAnimation,
-                      child: _buildTopControls(compact)),
-            );
-          }),
+          child: Observer(
+            builder: (context) {
+              return Visibility(
+                visible:
+                    !playerController.panel.lockPanel &&
+                    (widget.disableAnimations
+                        ? playerController.panel.showVideoController
+                        : true),
+                child: widget.disableAnimations
+                    ? _buildTopControls(compact)
+                    : SlideTransition(
+                        position: _topOffsetAnimation,
+                        child: _buildTopControls(compact),
+                      ),
+              );
+            },
+          ),
         ),
         Positioned(
           bottom: 0,
           left: 0,
           right: 0,
-          child: Observer(builder: (context) {
-            return Visibility(
-              visible: !playerController.panel.lockPanel &&
-                  (widget.disableAnimations
-                      ? playerController.panel.showVideoController
-                      : true),
-              child: widget.disableAnimations
-                  ? _buildBottomControls(compact)
-                  : SlideTransition(
-                      position: _bottomOffsetAnimation,
-                      child: _buildBottomControls(compact)),
-            );
-          }),
+          child: Observer(
+            builder: (context) {
+              return Visibility(
+                visible:
+                    !playerController.panel.lockPanel &&
+                    (widget.disableAnimations
+                        ? playerController.panel.showVideoController
+                        : true),
+                child: widget.disableAnimations
+                    ? _buildBottomControls(compact)
+                    : SlideTransition(
+                        position: _bottomOffsetAnimation,
+                        child: _buildBottomControls(compact),
+                      ),
+              );
+            },
+          ),
         ),
       ],
     );
@@ -602,27 +642,29 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     required double height,
     required List<Color> colors,
     required Animation<Offset> offset,
-  }) =>
-      Observer(builder: (context) {
-        final scrim = Container(
-          height: height,
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: colors,
-            ),
+  }) => Observer(
+    builder: (context) {
+      final scrim = Container(
+        height: height,
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: colors,
           ),
-        );
-        return Visibility(
-          visible: !playerController.panel.lockPanel &&
-              (!widget.disableAnimations ||
-                  playerController.panel.showVideoController),
-          child: widget.disableAnimations
-              ? scrim
-              : SlideTransition(position: offset, child: scrim),
-        );
-      });
+        ),
+      );
+      return Visibility(
+        visible:
+            !playerController.panel.lockPanel &&
+            (!widget.disableAnimations ||
+                playerController.panel.showVideoController),
+        child: widget.disableAnimations
+            ? scrim
+            : SlideTransition(position: offset, child: scrim),
+      );
+    },
+  );
 
   void _showDanmakuSettings() {
     showDanmakuSettingsSheet(
@@ -635,14 +677,12 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
       // loaded danmaku; entry times are source-timeline
       // seconds, so re-apply the timeline offset on seek.
       danmakuEntries: [
-        for (final list in playerController.danmaku.danDanmakus.values)
-          ...list,
+        for (final list in playerController.danmaku.danDanmakus.values) ...list,
       ],
       onSeekToSecond: (second) => playerController.seek(
         Duration(
           milliseconds:
-              ((second + playerController.danmaku.timelineOffsetSeconds) *
-                      1000)
+              ((second + playerController.danmaku.timelineOffsetSeconds) * 1000)
                   .round(),
         ),
       ),
@@ -654,81 +694,75 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     required String Function(T) label,
     required bool Function(T) selected,
     required void Function(T) onSelected,
-  }) =>
-      [
-        for (final value in values)
-          AnikumoMenuItem(
-            onPressed: () => onSelected(value),
-            label: label(value),
-            selected: selected(value),
-          ),
-      ];
+  }) => [
+    for (final value in values)
+      AnikumoMenuItem(
+        onPressed: () => onSelected(value),
+        label: label(value),
+        selected: selected(value),
+      ),
+  ];
 
   List<Widget> get _aspectRatioItems => _choiceItems(
-        PlayerAspectRatio.values,
-        label: (value) => S.t(value.label),
-        selected: (value) => value == playerController.panel.aspectRatioMode,
-        onSelected: (value) => playerController.panel.aspectRatioMode = value,
-      );
+    PlayerAspectRatio.values,
+    label: (value) => S.t(value.label),
+    selected: (value) => value == playerController.panel.aspectRatioMode,
+    onSelected: (value) => playerController.panel.aspectRatioMode = value,
+  );
 
   List<Widget> get _speedItems => _choiceItems(
-        defaultPlaySpeedList,
-        label: (value) => '${value}x',
-        selected: (value) => value == playerController.playback.playerSpeed,
-        onSelected: widget.setPlaybackSpeed,
-      );
+    defaultPlaySpeedList,
+    label: (value) => '${value}x',
+    selected: (value) => value == playerController.playback.playerSpeed,
+    onSelected: widget.setPlaybackSpeed,
+  );
 
   List<Widget> get _superResolutionItems => _choiceItems(
-        SuperResolutionMode.values,
-        label: (value) => S.t(value.label),
-        selected: (value) =>
-            value == playerController.playback.superResolutionMode,
-        onSelected: widget.handleSuperResolutionChange,
-      );
+    SuperResolutionMode.values,
+    label: (value) => S.t(value.label),
+    selected: (value) => value == playerController.playback.superResolutionMode,
+    onSelected: widget.handleSuperResolutionChange,
+  );
 
-  Widget _menuButton(
-          {required Widget child,
-          required List<Widget> items,
-          String? tooltip}) =>
-      PlayerPanelHoldMenuAnchor(
-        acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
-        onVisibilityChanged: widget.onMenuVisibilityChanged,
-        builder: (context, toggle) => tooltip == null
-            ? TextButton(onPressed: toggle, child: child)
-            : IconButton(onPressed: toggle, icon: child, tooltip: tooltip),
-        menuChildren: items,
-      );
+  Widget _menuButton({
+    required Widget child,
+    required List<Widget> items,
+    String? tooltip,
+  }) => PlayerPanelHoldMenuAnchor(
+    acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
+    onVisibilityChanged: widget.onMenuVisibilityChanged,
+    builder: (context, toggle) => tooltip == null
+        ? TextButton(onPressed: toggle, child: child)
+        : IconButton(onPressed: toggle, icon: child, tooltip: tooltip),
+    menuChildren: items,
+  );
 
   Widget get _danmakuSettingsButton => IconButton(
-        onPressed: _showDanmakuSettings,
-        color: Colors.white,
-        icon: _cachedDanmakuSettingsIcon,
-        tooltip: S.t('弹幕设置'),
-      );
+    onPressed: _showDanmakuSettings,
+    color: Colors.white,
+    icon: _cachedDanmakuSettingsIcon,
+    tooltip: S.t('弹幕设置'),
+  );
 
   Widget get _desktopDanmakuControls => LayoutBuilder(
-        builder: (context, constraints) => Center(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _buildDanmakuToggleButton(context),
-              _danmakuSettingsButton,
-              if (constraints.maxWidth > 600)
-                _danmakuEditBarrier(_danmakuTextField),
-            ],
-          ),
-        ),
-      );
+    builder: (context, constraints) => Center(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          _buildDanmakuToggleButton(context),
+          _danmakuSettingsButton,
+          if (constraints.maxWidth > 600)
+            _danmakuEditBarrier(_danmakuTextField),
+        ],
+      ),
+    ),
+  );
 
-  Widget get _syncPlayMenuItem => AnikumoMenuItem(
-        onPressed: widget.showSyncPlayPanel,
-        label: S.t('一起看'),
-      );
+  Widget get _syncPlayMenuItem =>
+      AnikumoMenuItem(onPressed: widget.showSyncPlayPanel, label: S.t('一起看'));
 
-  Widget get _danmakuSettingsMenuItem => AnikumoMenuItem(
-        onPressed: _showDanmakuSettings,
-        label: S.t('弹幕设置'),
-      );
+  Widget get _danmakuSettingsMenuItem =>
+      AnikumoMenuItem(onPressed: _showDanmakuSettings, label: S.t('弹幕设置'));
 
   // Batch 18: the 播放增强 profile used to live only in
   // 设置 → anikumo 增强； users asked to reach it while watching.
@@ -754,10 +788,8 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     AnikumoDialog.showToast(message: S.t('播放增强已应用到当前播放'));
   }
 
-  Widget get _playerEnhanceMenuItem => AnikumoMenuItem(
-        onPressed: _openPlayerEnhance,
-        label: S.t('播放增强'),
-      );
+  Widget get _playerEnhanceMenuItem =>
+      AnikumoMenuItem(onPressed: _openPlayerEnhance, label: S.t('播放增强'));
 
   /// Batch 306 (#24): execute a parsed voice command
   /// against the live player; returns the feedback
@@ -795,20 +827,22 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         return S.f('倍速 {}x', [speed]);
       case VoiceCommandType.toggleDanmaku:
         widget.handleDanmaku();
-        return playerController.danmaku.danmakuOn
-            ? S.t('弹幕已打开')
-            : S.t('弹幕已关闭');
+        return playerController.danmaku.danmakuOn ? S.t('弹幕已打开') : S.t('弹幕已关闭');
       case VoiceCommandType.toggleFullscreen:
         widget.handleFullscreen();
         return S.t('已切换全屏');
       case VoiceCommandType.volumeUp:
-        final volume = (playerController.playback.volume + 10)
-            .clamp(0.0, 100.0);
+        final volume = (playerController.playback.volume + 10).clamp(
+          0.0,
+          100.0,
+        );
         await playerController.setVolume(volume);
         return S.f('音量 {}', [volume.round()]);
       case VoiceCommandType.volumeDown:
-        final volume = (playerController.playback.volume - 10)
-            .clamp(0.0, 100.0);
+        final volume = (playerController.playback.volume - 10).clamp(
+          0.0,
+          100.0,
+        );
         await playerController.setVolume(volume);
         return S.f('音量 {}', [volume.round()]);
       case VoiceCommandType.mute:
@@ -819,124 +853,152 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     }
   }
 
-  Widget get _wideControls => Row(children: [
-        if (isDesktop()) Expanded(child: _desktopDanmakuControls),
-        if (!isDesktop()) ...[
-          IconButton(
-            color: Colors.white,
-            icon: playerController.danmaku.danmakuOn
-                ? _danmakuOnIcon(context)
-                : _cachedDanmakuOffIcon,
-            onPressed: widget.handleDanmaku,
-            tooltip: playerController.danmaku.danmakuOn ? S.t('关闭弹幕') : S.t('打开弹幕'),
-          ),
-          if (playerController.danmaku.danmakuOn) ...[
-            _danmakuSettingsButton,
-            Expanded(child: _danmakuEditBarrier(_danmakuTextField)),
-          ] else
-            const Spacer(),
-        ],
-        _menuButton(
-          child: Text(S.t('超分辨率'), style: const TextStyle(color: Colors.white)),
-          items: _superResolutionItems,
+  Widget get _wideControls => Row(
+    children: [
+      if (isDesktop()) Expanded(child: _desktopDanmakuControls),
+      if (!isDesktop()) ...[
+        IconButton(
+          color: Colors.white,
+          icon: playerController.danmaku.danmakuOn
+              ? _danmakuOnIcon(context)
+              : _cachedDanmakuOffIcon,
+          onPressed: widget.handleDanmaku,
+          tooltip: playerController.danmaku.danmakuOn
+              ? S.t('关闭弹幕')
+              : S.t('打开弹幕'),
         ),
-        _menuButton(
-          child: Text(
-              playerController.playback.playerSpeed == 1
-                  ? S.t('倍速')
-                  : '${playerController.playback.playerSpeed}x',
-              style: const TextStyle(color: Colors.white)),
-          items: _speedItems,
+        if (playerController.danmaku.danmakuOn) ...[
+          _danmakuSettingsButton,
+          Expanded(child: _danmakuEditBarrier(_danmakuTextField)),
+        ] else
+          const Spacer(),
+      ],
+      _menuButton(
+        child: Text(S.t('超分辨率'), style: const TextStyle(color: Colors.white)),
+        items: _superResolutionItems,
+      ),
+      _menuButton(
+        child: Text(
+          playerController.playback.playerSpeed == 1
+              ? S.t('倍速')
+              : '${playerController.playback.playerSpeed}x',
+          style: const TextStyle(color: Colors.white),
         ),
-        _menuButton(
-          child: const Icon(AnikumoIcons.aspect_ratio_rounded, color: Colors.white),
-          tooltip: S.t('视频比例'),
-          items: _aspectRatioItems,
+        items: _speedItems,
+      ),
+      _menuButton(
+        child: const Icon(
+          AnikumoIcons.aspect_ratio_rounded,
+          color: Colors.white,
         ),
-        // Batch 306 (#24): voice control entry.
-        if (GStorage.getSetting(SettingsKeys.voiceControlEnabled))
-          IconButton(
-            color: Colors.white,
-            icon: const Icon(Icons.mic_rounded),
-            tooltip: S.t('语音控制'),
-            onPressed: () => VoiceControlSheet.show(
-              context,
-              onCommand: _runVoiceCommand,
-            ),
-          ),
-        if (widget.onToggleSidePanel != null)
-          IconButton(
-            color: Colors.white,
-            icon: const Icon(AnikumoIcons.menu_open_rounded),
-            tooltip: S.t('选集面板'),
-            onPressed: widget.onToggleSidePanel,
-          ),
-      ]);
+        tooltip: S.t('视频比例'),
+        items: _aspectRatioItems,
+      ),
+      // Batch 313 (#21): watch notes entry.
+      IconButton(
+        color: Colors.white,
+        icon: const Icon(Icons.note_alt_outlined),
+        tooltip: S.t('观看笔记'),
+        onPressed: () => WatchNotesSheet.show(
+          context,
+          workKey: 'anime:${videoPageController.bangumiItem.id}',
+          workTitle: videoPageController.bangumiItem.nameCn.isEmpty
+              ? videoPageController.bangumiItem.name
+              : videoPageController.bangumiItem.nameCn,
+          episodeLabel: S.f('第{}集', [
+            videoPageController.selectedEpisode.episode,
+          ]),
+          currentSeconds: () =>
+              playerController.playback.currentPosition.inSeconds,
+          onSeek: (seconds) =>
+              playerController.seek(Duration(seconds: seconds)),
+        ),
+      ),
+      // Batch 306 (#24): voice control entry.
+      if (GStorage.getSetting(SettingsKeys.voiceControlEnabled))
+        IconButton(
+          color: Colors.white,
+          icon: const Icon(Icons.mic_rounded),
+          tooltip: S.t('语音控制'),
+          onPressed: () =>
+              VoiceControlSheet.show(context, onCommand: _runVoiceCommand),
+        ),
+      if (widget.onToggleSidePanel != null)
+        IconButton(
+          color: Colors.white,
+          icon: const Icon(AnikumoIcons.menu_open_rounded),
+          tooltip: S.t('选集面板'),
+          onPressed: widget.onToggleSidePanel,
+        ),
+    ],
+  );
 
   Widget _buildBottomControls(bool compact) => SafeArea(
-        top: false,
-        bottom: !compact && widget.fillsWindow,
-        left: !compact && widget.fillsWindow,
-        right: !compact && widget.fillsWindow,
-        child: PlayerPanelHoldMouseRegion(
-          acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
-          cursor: (videoPageController.isFullscreen &&
-                  !playerController.panel.showVideoController)
-              ? SystemMouseCursors.none
-              : SystemMouseCursors.basic,
-          child: PlayerTransportBar(
-            compact: compact,
-            timePlacement: PlayerTimeLabelPlacement.forViewport(
-              MediaQuery.sizeOf(context),
-              desktop: isDesktop(),
-            ),
-            playPause: IconButton(
-              tooltip: playerController.playback.playing ? S.t('暂停') : S.t('播放'),
-              onPressed: () => playerController.playOrPause(),
-              icon: PlayPauseIcon(
-                iconColor: Colors.white,
-                playing: playerController.playback.playing,
-              ),
-            ),
-            nextEpisode: IconButton(
-              color: Colors.white,
-              icon: const Icon(AnikumoIcons.skip_next_rounded),
-              tooltip: S.t('下一集'),
-              onPressed: widget.onNextEpisode,
-            ),
-            // Playback ticks only rebuild the progress bar and its time labels.
-            progressBuilder: ({required sideLabels}) => Observer(
-                builder: (context) => PlayerProgressBar(
-                      sideLabels: sideLabels,
-                      progress: playerController.playback.currentPosition,
-                      buffered: playerController.playback.buffer,
-                      total: playerController.playback.duration,
-                      // Batch 273 (#7): danmaku density strip.
-                      heatmap: danmakuHeatmapBuckets(
-                        playerController.danmaku.danDanmakus,
-                        totalSeconds:
-                            playerController.playback.duration.inSeconds,
-                      ),
-                      onDragStart: widget.handleProgressBarDragStart,
-                      onDragUpdate: (position) => playerController.seeking
-                          .updateInteractiveSeek(position),
-                      onDragEnd: widget.handleProgressBarDragEnd,
-                      onSeek: playerController.seek,
-                    )),
-            timeLabel: Observer(
-                builder: (context) => Text(
-                      '${compact ? '    ' : ''}${durationToString(playerController.playback.currentPosition)} / ${durationToString(playerController.playback.duration)}',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: !compact && isDesktop() ? 16 : 12,
-                        fontFeatures: [FontFeature.tabularFigures()],
-                      ),
-                    )),
-            controls: compact ? const SizedBox.shrink() : _wideControls,
-            fullscreen: _buildFullscreenButton(compact),
+    top: false,
+    bottom: !compact && widget.fillsWindow,
+    left: !compact && widget.fillsWindow,
+    right: !compact && widget.fillsWindow,
+    child: PlayerPanelHoldMouseRegion(
+      acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
+      cursor:
+          (videoPageController.isFullscreen &&
+              !playerController.panel.showVideoController)
+          ? SystemMouseCursors.none
+          : SystemMouseCursors.basic,
+      child: PlayerTransportBar(
+        compact: compact,
+        timePlacement: PlayerTimeLabelPlacement.forViewport(
+          MediaQuery.sizeOf(context),
+          desktop: isDesktop(),
+        ),
+        playPause: IconButton(
+          tooltip: playerController.playback.playing ? S.t('暂停') : S.t('播放'),
+          onPressed: () => playerController.playOrPause(),
+          icon: PlayPauseIcon(
+            iconColor: Colors.white,
+            playing: playerController.playback.playing,
           ),
         ),
-      );
+        nextEpisode: IconButton(
+          color: Colors.white,
+          icon: const Icon(AnikumoIcons.skip_next_rounded),
+          tooltip: S.t('下一集'),
+          onPressed: widget.onNextEpisode,
+        ),
+        // Playback ticks only rebuild the progress bar and its time labels.
+        progressBuilder: ({required sideLabels}) => Observer(
+          builder: (context) => PlayerProgressBar(
+            sideLabels: sideLabels,
+            progress: playerController.playback.currentPosition,
+            buffered: playerController.playback.buffer,
+            total: playerController.playback.duration,
+            // Batch 273 (#7): danmaku density strip.
+            heatmap: danmakuHeatmapBuckets(
+              playerController.danmaku.danDanmakus,
+              totalSeconds: playerController.playback.duration.inSeconds,
+            ),
+            onDragStart: widget.handleProgressBarDragStart,
+            onDragUpdate: (position) =>
+                playerController.seeking.updateInteractiveSeek(position),
+            onDragEnd: widget.handleProgressBarDragEnd,
+            onSeek: playerController.seek,
+          ),
+        ),
+        timeLabel: Observer(
+          builder: (context) => Text(
+            '${compact ? '    ' : ''}${durationToString(playerController.playback.currentPosition)} / ${durationToString(playerController.playback.duration)}',
+            style: TextStyle(
+              color: Colors.white,
+              fontSize: !compact && isDesktop() ? 16 : 12,
+              fontFeatures: [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+        controls: compact ? const SizedBox.shrink() : _wideControls,
+        fullscreen: _buildFullscreenButton(compact),
+      ),
+    ),
+  );
 
   Widget _buildFullscreenButton(bool compact) {
     if (videoPageController.isPip) {
@@ -949,9 +1011,11 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     }
     return IconButton(
       color: Colors.white,
-      icon: Icon(videoPageController.isFullscreen
-          ? AnikumoIcons.fullscreen_exit_rounded
-          : AnikumoIcons.fullscreen_rounded),
+      icon: Icon(
+        videoPageController.isFullscreen
+            ? AnikumoIcons.fullscreen_exit_rounded
+            : AnikumoIcons.fullscreen_rounded,
+      ),
       tooltip: videoPageController.isFullscreen ? S.t('退出全屏') : S.t('全屏'),
       onPressed: widget.handleFullscreen,
     );
@@ -967,7 +1031,8 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         right: !compact && widget.fillsWindow,
         child: PlayerPanelHoldMouseRegion(
           acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
-          cursor: (videoPageController.isFullscreen &&
+          cursor:
+              (videoPageController.isFullscreen &&
                   !playerController.panel.showVideoController)
               ? SystemMouseCursors.none
               : SystemMouseCursors.basic,
@@ -987,10 +1052,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                           ' ${videoPageController.title} [${videoPageController.roadList[videoPageController.selectedEpisode.road].identifier[videoPageController.selectedEpisode.episode - 1]}]',
                           style: TextStyle(
                             color: Colors.white,
-                            fontSize: Theme.of(context)
-                                .textTheme
-                                .titleMedium!
-                                .fontSize,
+                            fontSize: Theme.of(
+                              context,
+                            ).textTheme.titleMedium!.fontSize,
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -1013,41 +1077,41 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                 // the gesture arena to the player's own recognizers,
                 // so the settings often never opened.
                 IconButton(
-                    onLongPress: () => showPipSettingsSheet(context),
-                    onPressed: () async {
-                      if (isDesktop()) {
-                        if (videoPageController.isPip) {
-                          await PipUtils.exitDesktopPIPWindow();
-                        } else {
-                          await PipUtils.enterDesktopPIPWindow(
-                            width: playerController.debug.playerWidth,
-                            height: playerController.debug.playerHeight,
-                          );
-                        }
-                        videoPageController.isPip = !videoPageController.isPip;
-                        return;
+                  onLongPress: () => showPipSettingsSheet(context),
+                  onPressed: () async {
+                    if (isDesktop()) {
+                      if (videoPageController.isPip) {
+                        await PipUtils.exitDesktopPIPWindow();
+                      } else {
+                        await PipUtils.enterDesktopPIPWindow(
+                          width: playerController.debug.playerWidth,
+                          height: playerController.debug.playerHeight,
+                        );
                       }
-                      if (GStorage.getSetting(SettingsKeys.pipInAppMode)) {
-                        // In-app mini player: leaving the page parks
-                        // playback in the floating window (the page's
-                        // exit path performs the handover).
-                        widget.onBackPressed();
-                        return;
-                      }
-                      await widget.enterAndroidPictureInPicture();
-                    },
-                    // Batch 297 (#27): on desktop this is
-                    // the mini window mode.
-                    tooltip: isDesktop()
-                        ? (videoPageController.isPip
+                      videoPageController.isPip = !videoPageController.isPip;
+                      return;
+                    }
+                    if (GStorage.getSetting(SettingsKeys.pipInAppMode)) {
+                      // In-app mini player: leaving the page parks
+                      // playback in the floating window (the page's
+                      // exit path performs the handover).
+                      widget.onBackPressed();
+                      return;
+                    }
+                    await widget.enterAndroidPictureInPicture();
+                  },
+                  // Batch 297 (#27): on desktop this is
+                  // the mini window mode.
+                  tooltip: isDesktop()
+                      ? (videoPageController.isPip
                             ? S.t('退出迷你模式')
                             : S.t('迷你模式'))
-                        : S.t('画中画'),
-                    icon: const Icon(
-                      AnikumoIcons.picture_in_picture,
-                      color: Colors.white,
-                    ),
+                      : S.t('画中画'),
+                  icon: const Icon(
+                    AnikumoIcons.picture_in_picture,
+                    color: Colors.white,
                   ),
+                ),
               if (compact) _buildDanmakuToggleButton(context),
               // Batch 277 (#1): play queue. Online anime
               // sessions only — queue entries resolve
@@ -1067,18 +1131,19 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                 ),
               // Batch 285 (#5): audio-only mode toggle.
               // Highlighted while the video track is off.
-              Observer(builder: (context) {
-                final audioMode = playerController.panel.audioMode;
-                return IconButton(
-                  color: audioMode
-                      ? Theme.of(context).colorScheme.primary
-                      : Colors.white,
-                  icon: const Icon(AnikumoIcons.headphones_rounded),
-                  tooltip: S.t('音频模式'),
-                  onPressed: () =>
-                      playerController.setAudioMode(!audioMode),
-                );
-              }),
+              Observer(
+                builder: (context) {
+                  final audioMode = playerController.panel.audioMode;
+                  return IconButton(
+                    color: audioMode
+                        ? Theme.of(context).colorScheme.primary
+                        : Colors.white,
+                    icon: const Icon(AnikumoIcons.headphones_rounded),
+                    tooltip: S.t('音频模式'),
+                    onPressed: () => playerController.setAudioMode(!audioMode),
+                  );
+                },
+              ),
               PlayerPanelHoldCollectButton(
                 acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
                 bangumiItem: videoPageController.bangumiItem,
@@ -1099,13 +1164,17 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                 menuChildren: [
                   if (compact) ...[
                     SubmenuButton(
-                        menuChildren: _aspectRatioItems,
-                        child: Text(S.t('视频比例'))),
+                      menuChildren: _aspectRatioItems,
+                      child: Text(S.t('视频比例')),
+                    ),
                     SubmenuButton(
-                        menuChildren: _speedItems, child: Text(S.t('倍速'))),
+                      menuChildren: _speedItems,
+                      child: Text(S.t('倍速')),
+                    ),
                     SubmenuButton(
-                        menuChildren: _superResolutionItems,
-                        child: Text(S.t('超分辨率'))),
+                      menuChildren: _superResolutionItems,
+                      child: Text(S.t('超分辨率')),
+                    ),
                     _syncPlayMenuItem,
                   ],
                   AnikumoMenuItem(
@@ -1123,35 +1192,76 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                     onPressed: widget.showVideoInfo,
                     label: S.t('视频详情'),
                   ),
-                  if (!playerController.isPrivateStream) AnikumoMenuItem(
-                    onPressed: () {
-                      // Renderers fetch the URL themselves: they cannot reach
-                      // a file on this device or send the rule's Referer.
-                      if (playerController.isLocalPlayback) {
-                        AnikumoDialog.showToast(message: S.t('暂不支持离线视频'));
-                        return;
-                      }
-                      if (playerController.referer.isNotEmpty) {
-                        AnikumoDialog.showToast(message: S.t('暂不支持该规则'));
-                        return;
-                      }
-                      final needRestart = playerController.playback.playing;
-                      playerController.pause();
-                      RemotePlay()
-                          .castVideo(playerController.videoUrl,
-                              title: playerController.mediaTitle)
-                          .whenComplete(() {
-                        if (mounted && needRestart) {
-                          playerController.play();
+                  // Batch 321 (#4): AI episode summary.
+                  AnikumoMenuItem(
+                    onPressed: () => EpisodeSummarySheet.show(
+                      context,
+                      title: videoPageController.bangumiItem.nameCn.isEmpty
+                          ? videoPageController.bangumiItem.name
+                          : videoPageController.bangumiItem.nameCn,
+                      episodeLabel: S.f('第{}集', [
+                        videoPageController.selectedEpisode.episode,
+                      ]),
+                      summary: videoPageController.bangumiItem.summary,
+                      danmakuEntries: [
+                        for (final list
+                            in playerController.danmaku.danDanmakus.values)
+                          ...list,
+                      ],
+                      subtitleFilePath: playerController.subtitleFilePath,
+                    ),
+                    label: S.t('AI 总结本集'),
+                  ),
+                  if (!playerController.isPrivateStream)
+                    AnikumoMenuItem(
+                      onPressed: () {
+                        // Batch 309 (#1): renderers fetch the
+                        // URL themselves — local files, private
+                        // streams and Referer-gated sources
+                        // cannot cast, and say why.
+                        final blocker = castBlocker(
+                          videoUrl: playerController.videoUrl,
+                          isLocalPlayback: playerController.isLocalPlayback,
+                          isPrivateStream: playerController.isPrivateStream,
+                          referer: playerController.referer,
+                        );
+                        if (blocker != null) {
+                          AnikumoDialog.showToast(
+                            message: switch (blocker) {
+                              CastBlocker.localFile => S.t(
+                                '本地文件无法投屏，电视读不到手机里的文件',
+                              ),
+                              CastBlocker.privateStream => S.t('该线路无法投屏'),
+                              CastBlocker.needsReferer => S.t(
+                                '该线路需要来源验证，电视无法直接播放，不能投屏',
+                              ),
+                              CastBlocker.notHttp => S.t('该线路不是可投屏的网络地址'),
+                            },
+                          );
+                          return;
                         }
-                      });
-                    },
-                    label: S.t('远程投屏'),
-                  ),
-                  if (!playerController.isPrivateStream) AnikumoMenuItem(
-                    onPressed: playerController.launchExternalPlayer,
-                    label: S.t('外部播放'),
-                  ),
+                        final needRestart = playerController.playback.playing;
+                        final position =
+                            playerController.playback.currentPosition;
+                        playerController.pause();
+                        showCastSheet(
+                          context,
+                          videoUrl: playerController.videoUrl,
+                          title: playerController.mediaTitle,
+                          startPosition: position,
+                        ).whenComplete(() {
+                          if (mounted && needRestart) {
+                            playerController.play();
+                          }
+                        });
+                      },
+                      label: S.t('远程投屏'),
+                    ),
+                  if (!playerController.isPrivateStream)
+                    AnikumoMenuItem(
+                      onPressed: playerController.launchExternalPlayer,
+                      label: S.t('外部播放'),
+                    ),
                   // Batch 273 (#8, #51): subtitle tracks.
                   AnikumoMenuItem(
                     onPressed: () => showSubtitleSheet(
@@ -1179,16 +1289,16 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                   // Batch 273 (#12): timestamp bookmarks.
                   AnikumoMenuItem(
                     onPressed: () {
-                      final selection =
-                          videoPageController.playbackEpisode;
-                      final episodeRef =
-                          videoPageController.resolveEpisode(selection);
-                      final label = episodeRef?.displayTitle ??
+                      final selection = videoPageController.playbackEpisode;
+                      final episodeRef = videoPageController.resolveEpisode(
+                        selection,
+                      );
+                      final label =
+                          episodeRef?.displayTitle ??
                           S.f('第 {} 集', [selection.episode]);
-                      final workId =
-                          videoPageController.bangumiItem.id > 0
-                              ? 'anime:${videoPageController.bangumiItem.id}'
-                              : 'ext:${videoPageController.title}';
+                      final workId = videoPageController.bangumiItem.id > 0
+                          ? 'anime:${videoPageController.bangumiItem.id}'
+                          : 'ext:${videoPageController.title}';
                       showVideoBookmarksSheet(
                         context,
                         playerController: playerController,
@@ -1229,15 +1339,22 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                           a == null
                               ? S.t('AB 循环')
                               : b == null
-                                  ? S.f('AB 循环 · A {}',
-                                      [durationToString(a)])
-                                  : S.f('AB 循环 · {} - {}', [
-                                      durationToString(a),
-                                      durationToString(b),
-                                    ]),
+                              ? S.f('AB 循环 · A {}', [durationToString(a)])
+                              : S.f('AB 循环 · {} - {}', [
+                                  durationToString(a),
+                                  durationToString(b),
+                                ]),
                         );
                       },
                     ),
+                  ),
+                  // Batch 309 (#3): AB sentence loop （精听）.
+                  AnikumoMenuItem(
+                    onPressed: () => showSentenceLoopSheet(
+                      context,
+                      playerController: playerController,
+                    ),
+                    label: S.t('AB 精听'),
                   ),
                   // Batch 277 (#4): accidental-touch lock.
                   // The unlock path is the hold chip on the
@@ -1258,30 +1375,35 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       videoPageController.bangumiItem.id > 0)
                     AnikumoMenuItem(
                       onPressed: () {
-                        final selection =
-                            videoPageController.playbackEpisode;
-                        final episodeRef =
-                            videoPageController.resolveEpisode(selection);
+                        final selection = videoPageController.playbackEpisode;
+                        final episodeRef = videoPageController.resolveEpisode(
+                          selection,
+                        );
                         showLanHandoffSendDialog(
                           context,
                           LanHandoffPayload(
                             bangumiId: videoPageController.bangumiItem.id,
                             name: videoPageController.bangumiItem.name,
                             nameCn: videoPageController.bangumiItem.nameCn,
-                            image: videoPageController
-                                    .bangumiItem.images['large'] ??
+                            image:
+                                videoPageController
+                                    .bangumiItem
+                                    .images['large'] ??
                                 '',
-                            adapterName:
-                                videoPageController.currentPlugin.name,
+                            adapterName: videoPageController.currentPlugin.name,
                             lastSrc: videoPageController.src,
                             entryKind: HistoryEntryKind.online,
-                            episodePageUrl: videoPageController
-                                    .currentHistoryIdentity?.episodePageUrl ??
+                            episodePageUrl:
+                                videoPageController
+                                    .currentHistoryIdentity
+                                    ?.episodePageUrl ??
                                 '',
                             episode: selection.episode,
                             episodeName: episodeRef?.displayTitle ?? '',
                             positionSeconds: playerController
-                                .playback.playerPosition.inSeconds,
+                                .playback
+                                .playerPosition
+                                .inSeconds,
                           ),
                         );
                       },
@@ -1320,6 +1442,127 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       ),
                     ),
                   ),
+                  // Batch 314 (#27): VR split-screen mode.
+                  // IPD / picture scale / barrel are
+                  // persisted presets; the mode itself is
+                  // per-session and starts off.
+                  SubmenuButton(
+                    menuChildren: [
+                      AnikumoMenuItem(
+                        onPressed: () => playerController.vrEnabled.value =
+                            !playerController.vrEnabled.value,
+                        label: playerController.vrEnabled.value
+                            ? S.t('退出 VR 模式')
+                            : S.t('进入 VR 模式'),
+                        selected: playerController.vrEnabled.value,
+                      ),
+                      for (final ipd in [-0.5, 0.0, 0.5])
+                        AnikumoMenuItem(
+                          onPressed: () => GStorage.putSetting(
+                            SettingsKeys.vrIpdOffset,
+                            ipd,
+                          ),
+                          label: S.f('瞳距 {}', [
+                            ipd == 0
+                                ? S.t('标准')
+                                : ipd < 0
+                                ? S.t('窄')
+                                : S.t('宽'),
+                          ]),
+                          selected:
+                              GStorage.getSetting(SettingsKeys.vrIpdOffset) ==
+                              ipd,
+                        ),
+                      for (final scale in [0.7, 0.85, 1.0])
+                        AnikumoMenuItem(
+                          onPressed: () => GStorage.putSetting(
+                            SettingsKeys.vrScreenScale,
+                            scale,
+                          ),
+                          label: S.f('画面大小 {}%', [(scale * 100).round()]),
+                          selected:
+                              GStorage.getSetting(SettingsKeys.vrScreenScale) ==
+                              scale,
+                        ),
+                      AnikumoMenuItem(
+                        onPressed: () => GStorage.putSetting(
+                          SettingsKeys.vrBarrelDistortion,
+                          !GStorage.getSetting(SettingsKeys.vrBarrelDistortion),
+                        ),
+                        label: S.t('桶形畸变校正'),
+                        selected: GStorage.getSetting(
+                          SettingsKeys.vrBarrelDistortion,
+                        ),
+                      ),
+                    ],
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: playerController.vrEnabled,
+                      builder: (_, vr, _) =>
+                          Text(vr ? S.t('VR 模式 · 开') : S.t('VR 模式')),
+                    ),
+                  ),
+                  // Batch 314 (#31): gyro parallax.
+                  SubmenuButton(
+                    menuChildren: [
+                      AnikumoMenuItem(
+                        onPressed: () {
+                          final next =
+                              !playerController.gyroParallaxEnabled.value;
+                          playerController.gyroParallaxEnabled.value = next;
+                          GStorage.putSetting(
+                            SettingsKeys.gyroParallaxEnabled,
+                            next,
+                          );
+                        },
+                        label: playerController.gyroParallaxEnabled.value
+                            ? S.t('关闭陀螺仪视角')
+                            : S.t('开启陀螺仪视角'),
+                        selected: playerController.gyroParallaxEnabled.value,
+                      ),
+                      for (final sensitivity in [0.5, 1.0, 2.0])
+                        AnikumoMenuItem(
+                          onPressed: () => GStorage.putSetting(
+                            SettingsKeys.gyroSensitivity,
+                            sensitivity,
+                          ),
+                          label: S.f('灵敏度 {}', [
+                            sensitivity == 1
+                                ? S.t('标准')
+                                : sensitivity < 1
+                                ? S.t('低')
+                                : S.t('高'),
+                          ]),
+                          selected:
+                              GStorage.getSetting(
+                                SettingsKeys.gyroSensitivity,
+                              ) ==
+                              sensitivity,
+                        ),
+                      AnikumoMenuItem(
+                        onPressed: () =>
+                            playerController.gyroRecenterTick.value++,
+                        label: S.t('视角回正'),
+                      ),
+                    ],
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: playerController.gyroParallaxEnabled,
+                      builder: (_, gyro, _) =>
+                          Text(gyro ? S.t('陀螺仪视角 · 开') : S.t('陀螺仪视角')),
+                    ),
+                  ),
+                  // Batch 314 (#29): lock-screen subtitle.
+                  AnikumoMenuItem(
+                    onPressed: () => GStorage.putSetting(
+                      SettingsKeys.lockScreenSubtitleEnabled,
+                      !GStorage.getSetting(
+                        SettingsKeys.lockScreenSubtitleEnabled,
+                      ),
+                    ),
+                    label: S.t('锁屏显示字幕行'),
+                    selected: GStorage.getSetting(
+                      SettingsKeys.lockScreenSubtitleEnabled,
+                    ),
+                  ),
                   SubmenuButton(
                     menuChildren: [
                       AnikumoMenuItem(
@@ -1330,13 +1573,17 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       for (final int minutes in [15, 30, 60])
                         AnikumoMenuItem(
                           onPressed: () {
-                            TimedShutdownService().start(minutes,
-                                onExpired: widget.pauseForTimedShutdown);
+                            TimedShutdownService().start(
+                              minutes,
+                              onExpired: widget.pauseForTimedShutdown,
+                            );
                             AnikumoDialog.showToast(
-                                message: S.f('已设置 {} 后定时关闭', [
-                                  TimedShutdownService()
-                                      .formatMinutesToDisplay(minutes)
-                                ]));
+                              message: S.f('已设置 {} 后定时关闭', [
+                                TimedShutdownService().formatMinutesToDisplay(
+                                  minutes,
+                                ),
+                              ]),
+                            );
                           },
                           label: S.f('{} 分钟', [minutes]),
                           selected:
@@ -1357,7 +1604,7 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       builder: (context, remainingSeconds, _) => Text(
                         remainingSeconds > 0
                             ? S.f('定时关闭 ({})', [
-                                TimedShutdownService().formatRemainingTime()
+                                TimedShutdownService().formatRemainingTime(),
                               ])
                             : S.t('定时关闭'),
                       ),
@@ -1367,26 +1614,38 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                     menuChildren: [
                       AnikumoMenuItem(
                         onPressed: () => GStorage.putSetting<String>(
-                            SettingsKeys.playbackMode, 'next'),
+                          SettingsKeys.playbackMode,
+                          'next',
+                        ),
                         label: S.t('顺序连播'),
-                        selected: GStorage.getSetting<String>(
-                                SettingsKeys.playbackMode) ==
+                        selected:
+                            GStorage.getSetting<String>(
+                              SettingsKeys.playbackMode,
+                            ) ==
                             'next',
                       ),
                       AnikumoMenuItem(
                         onPressed: () => GStorage.putSetting<String>(
-                            SettingsKeys.playbackMode, 'loop'),
+                          SettingsKeys.playbackMode,
+                          'loop',
+                        ),
                         label: S.t('单集循环'),
-                        selected: GStorage.getSetting<String>(
-                                SettingsKeys.playbackMode) ==
+                        selected:
+                            GStorage.getSetting<String>(
+                              SettingsKeys.playbackMode,
+                            ) ==
                             'loop',
                       ),
                       AnikumoMenuItem(
                         onPressed: () => GStorage.putSetting<String>(
-                            SettingsKeys.playbackMode, 'stop'),
+                          SettingsKeys.playbackMode,
+                          'stop',
+                        ),
                         label: S.t('播完暂停'),
-                        selected: GStorage.getSetting<String>(
-                                SettingsKeys.playbackMode) ==
+                        selected:
+                            GStorage.getSetting<String>(
+                              SettingsKeys.playbackMode,
+                            ) ==
                             'stop',
                       ),
                     ],
@@ -1458,18 +1717,22 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                   stepper(
                     '片头',
                     lengths.opSeconds,
-                    (value) => setSheetState(() => lengths = (
-                          opSeconds: value,
-                          edSeconds: lengths.edSeconds,
-                        )),
+                    (value) => setSheetState(
+                      () => lengths = (
+                        opSeconds: value,
+                        edSeconds: lengths.edSeconds,
+                      ),
+                    ),
                   ),
                   stepper(
                     '片尾',
                     lengths.edSeconds,
-                    (value) => setSheetState(() => lengths = (
-                          opSeconds: lengths.opSeconds,
-                          edSeconds: value,
-                        )),
+                    (value) => setSheetState(
+                      () => lengths = (
+                        opSeconds: lengths.opSeconds,
+                        edSeconds: value,
+                      ),
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -1477,8 +1740,7 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       children: [
                         Expanded(
                           child: OutlinedButton(
-                            onPressed: () =>
-                                Navigator.of(sheetContext).pop(),
+                            onPressed: () => Navigator.of(sheetContext).pop(),
                             child: Text(S.t('取消')),
                           ),
                         ),
@@ -1486,13 +1748,21 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                         Expanded(
                           child: FilledButton(
                             onPressed: () async {
-                              await SkipSettings.saveOverride(
-                                  bangumiId, lengths);
+                              final item = videoPageController.bangumiItem;
+                              await SkipLibrary.upsert(
+                                bangumiId: bangumiId,
+                                title: item.nameCn.isNotEmpty
+                                    ? item.nameCn
+                                    : item.name,
+                                opSeconds: lengths.opSeconds,
+                                edSeconds: lengths.edSeconds,
+                              );
                               if (sheetContext.mounted) {
                                 Navigator.of(sheetContext).pop();
                               }
                               AnikumoDialog.showToast(
-                                  message: S.t('已保存本番跳过设置'));
+                                message: S.t('已保存本番跳过设置'),
+                              );
                             },
                             child: Text(S.t('保存')),
                           ),
@@ -1537,7 +1807,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                     : AnikumoIcons.lock_open,
                 color: Colors.white,
               ),
-              tooltip: playerController.panel.lockPanel ? S.t('解锁面板') : S.t('锁定面板'),
+              tooltip: playerController.panel.lockPanel
+                  ? S.t('解锁面板')
+                  : S.t('锁定面板'),
               onPressed: () {
                 playerController.panel.lockPanel =
                     !playerController.panel.lockPanel;
@@ -1548,5 +1820,106 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         ),
       ),
     );
+  }
+}
+
+/// Batch 313 (#26): web-remote sink over the live panel.
+class _PanelRemoteControls implements WebRemoteControls {
+  _PanelRemoteControls(this._state);
+
+  final _PlayerItemPanelState _state;
+
+  @override
+  Future<void> run(WebRemoteCommand command) async {
+    final player = _state.playerController;
+    switch (command.action) {
+      case WebRemoteAction.play:
+        await player.play();
+      case WebRemoteAction.pause:
+        await player.pause();
+      case WebRemoteAction.toggle:
+        await player.playOrPause();
+      case WebRemoteAction.seekForward:
+        await player.seekBy(Duration(seconds: command.seconds));
+      case WebRemoteAction.seekBack:
+        await player.seekBy(Duration(seconds: -command.seconds));
+      case WebRemoteAction.volumeUp:
+        await player.setVolume((player.playback.volume + 10).clamp(0.0, 100.0));
+      case WebRemoteAction.volumeDown:
+        await player.setVolume((player.playback.volume - 10).clamp(0.0, 100.0));
+      case WebRemoteAction.nextEpisode:
+        _state.widget.onNextEpisode();
+      case WebRemoteAction.previousEpisode:
+        final current = _state.videoPageController.selectedEpisode.episode;
+        if (current > 1) await _state.widget.changeEpisode(current - 1);
+      case WebRemoteAction.toggleDanmaku:
+        _state.widget.handleDanmaku();
+      case WebRemoteAction.status:
+        break;
+    }
+  }
+
+  @override
+  Map<String, Object?> status() {
+    final player = _state.playerController;
+    final item = _state.videoPageController.bangumiItem;
+    return {
+      'title': item.nameCn.isEmpty ? item.name : item.nameCn,
+      'playing': player.playback.playing,
+      'position': player.playback.currentPosition.inSeconds,
+      'duration': player.playback.duration.inSeconds,
+      'episode': _state.videoPageController.selectedEpisode.episode,
+    };
+  }
+}
+
+/// B335 (#34): applies watch-room sync commands to the
+/// live player. Episode changes reload playback, so a
+/// seek bundled with an episode switch is best-effort.
+class _PanelWatchRoomControls implements WatchRoomControls {
+  _PanelWatchRoomControls(this._state);
+
+  final _PlayerItemPanelState _state;
+
+  @override
+  Future<void> apply(WatchRoomEvent event) async {
+    final player = _state.playerController;
+    switch (event.kind) {
+      case WatchRoomEventKind.play:
+        await player.play();
+      case WatchRoomEventKind.pause:
+        await player.pause();
+      case WatchRoomEventKind.seek:
+        final episode = event.episode;
+        if (episode != null &&
+            episode != _state.videoPageController.selectedEpisode.episode) {
+          await _state.widget.changeEpisode(episode);
+        }
+        if (event.positionSeconds != null) {
+          await player.seek(Duration(seconds: event.positionSeconds!));
+        } else if (event.deltaSeconds != null) {
+          await player.seekBy(Duration(seconds: event.deltaSeconds!));
+        }
+      case WatchRoomEventKind.episode:
+        final episode = event.episode;
+        if (episode != null) await _state.widget.changeEpisode(episode);
+      case WatchRoomEventKind.chat:
+      case WatchRoomEventKind.join:
+      case WatchRoomEventKind.leave:
+        break;
+    }
+  }
+
+  @override
+  Map<String, Object?> status() {
+    final player = _state.playerController;
+    final item = _state.videoPageController.bangumiItem;
+    return {
+      'title': item.nameCn.isEmpty ? item.name : item.nameCn,
+      'playing': player.playback.playing,
+      'position': player.playback.currentPosition.inSeconds,
+      'duration': player.playback.duration.inSeconds,
+      'episode': _state.videoPageController.selectedEpisode.episode,
+    };
   }
 }

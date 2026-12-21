@@ -3,6 +3,8 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/pages/plugin_editor/plugin_editor_page.dart';
 import 'package:anikumo/pages/plugin_editor/plugin_test_page.dart';
 import 'package:anikumo/pages/plugin_editor/plugin_view_page.dart';
+import 'package:anikumo/pages/plugin_editor/rule_debugger_page.dart';
+import 'package:anikumo/pages/plugin_editor/rule_health_page.dart';
 import 'package:anikumo/pages/plugin_editor/rule_repository_page.dart';
 import 'package:anikumo/pages/route_error_page.dart';
 import 'package:anikumo/plugins/plugins.dart';
@@ -24,6 +26,18 @@ final pluginModule = createModule(
           controller: inject<PluginsController>(),
           initialAddress:
               state.arguments is String ? state.arguments as String : null,
+        ),
+      )
+      ..route(
+        '/health',
+        child: (context, state) => RuleHealthPage(
+          controller: inject<PluginsController>(),
+        ),
+      )
+      ..route(
+        '/debugger',
+        child: (context, state) => RuleDebuggerPage(
+          controller: inject<PluginsController>(),
         ),
       )
       ..route(

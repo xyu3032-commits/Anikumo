@@ -9,6 +9,8 @@ import 'package:anikumo/services/deep_links/app_deep_links.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/platform/platform_companions.dart';
+import 'package:anikumo/services/player/headset_keys.dart';
+import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/network/proxy_aware_image_cache_manager.dart';
@@ -16,6 +18,12 @@ import 'package:anikumo/utils/async_session.dart';
 
 typedef AudioCallback = Future<void> Function();
 typedef AudioSeekCallback = Future<void> Function(Duration position);
+
+/// Batch 314 (#30): headset press dispatch. The player
+/// page executes the mapped action (it owns episode
+/// switching, screenshots, danmaku, fullscreen).
+typedef HeadsetActionCallback =
+    void Function(HeadsetPress press, PlayerGestureAction action);
 
 class AudioController {
   AudioController();
@@ -33,6 +41,11 @@ class AudioController {
   final AsyncSessionOwner _sessions = AsyncSessionOwner();
   AsyncSession? _boundSession;
   bool _artworkPending = false;
+
+  /// Batch 314 (#29): current lock-screen subtitle line
+  /// (null = show the episode label as before).
+  String? _lockSubtitleLine;
+  MediaItem? _lastMediaItem;
   Uri? _artworkUri;
 
   Future<void> ensureInitialized() {
@@ -80,12 +93,12 @@ class AudioController {
 
       if (Platform.isAndroid || Platform.isIOS) {
         _becomingNoisySubscription?.cancel();
-        _becomingNoisySubscription =
-            _audioSession!.becomingNoisyEventStream.listen((_) {
-          if (_handler?.playbackState.value.playing ?? false) {
-            unawaited(_safePause());
-          }
-        });
+        _becomingNoisySubscription = _audioSession!.becomingNoisyEventStream
+            .listen((_) {
+              if (_handler?.playbackState.value.playing ?? false) {
+                unawaited(_safePause());
+              }
+            });
       }
     } catch (e) {
       AnikumoLogger().w('AudioController: audio_session init failed', error: e);
@@ -132,7 +145,10 @@ class AudioController {
         await _onPlay!();
       }
     } catch (e) {
-      AnikumoLogger().w('AudioController: interruption resume failed', error: e);
+      AnikumoLogger().w(
+        'AudioController: interruption resume failed',
+        error: e,
+      );
     }
   }
 
@@ -153,6 +169,7 @@ class AudioController {
     required AudioCallback onSkipToPrevious,
     required AudioSeekCallback onSeek,
     required String? artworkUrl,
+    HeadsetActionCallback? onHeadsetAction,
   }) async {
     final binding = _sessions.begin();
     _boundSession = null;
@@ -170,6 +187,7 @@ class AudioController {
       onSkipToNext: onSkipToNext,
       onSkipToPrevious: onSkipToPrevious,
       onSeek: onSeek,
+      onHeadsetAction: onHeadsetAction,
     );
     _boundSession = binding;
     if (artworkUrl != null && artworkUrl.isNotEmpty) {
@@ -210,26 +228,26 @@ class AudioController {
     final handler = _handler;
     if (handler == null) return;
 
+    final effectiveArtist = _lockSubtitleLine ?? artist;
     final mediaItemCacheKey = [
       mediaId,
       title,
       album ?? '',
-      artist ?? '',
+      effectiveArtist ?? '',
       (duration ?? Duration.zero).inMilliseconds.toString(),
     ].join('|');
 
     if (_lastMediaItemCacheKey != mediaItemCacheKey) {
       _lastMediaItemCacheKey = mediaItemCacheKey;
-      handler.publishMediaItem(
-        MediaItem(
-          id: mediaId,
-          title: title,
-          album: album,
-          artist: artist,
-          artUri: _artworkUri,
-          duration: duration,
-        ),
+      _lastMediaItem = MediaItem(
+        id: mediaId,
+        title: title,
+        album: album,
+        artist: effectiveArtist,
+        artUri: _artworkUri,
+        duration: duration,
       );
+      handler.publishMediaItem(_lastMediaItem!);
     }
 
     final controls = <MediaControl>[
@@ -248,21 +266,21 @@ class AudioController {
     final processingState = completed
         ? AudioProcessingState.completed
         : loading
-            ? AudioProcessingState.loading
-            : buffering
-                ? AudioProcessingState.buffering
-                : AudioProcessingState.ready;
+        ? AudioProcessingState.loading
+        : buffering
+        ? AudioProcessingState.buffering
+        : AudioProcessingState.ready;
 
     final normalizedPosition = duration == null
         ? updatePosition
         : updatePosition > duration
-            ? duration
-            : updatePosition;
+        ? duration
+        : updatePosition;
     final normalizedBufferedPosition = duration == null
         ? bufferedPosition
         : bufferedPosition > duration
-            ? duration
-            : bufferedPosition;
+        ? duration
+        : bufferedPosition;
 
     handler.updatePlaybackState(
       PlaybackState(
@@ -270,9 +288,7 @@ class AudioController {
         androidCompactActionIndices: compactActionIndices,
         systemActions: duration == null || duration == Duration.zero
             ? const {}
-            : const {
-                MediaAction.seek,
-              },
+            : const {MediaAction.seek},
         processingState: processingState,
         playing: playing,
         updatePosition: normalizedPosition,
@@ -281,6 +297,27 @@ class AudioController {
         queueIndex: queueIndex,
       ),
     );
+  }
+
+  /// Batch 314 (#29): publishes [line] as the media
+  /// item's artist line (what the lock screen shows
+  /// under the title), or restores the episode label
+  /// when [line] is null. Throttling/dedup lives in
+  /// LockScreenSubtitleGate; this only republishes
+  /// while a session is bound, so a late cue can never
+  /// resurrect a deactivated notification.
+  void setLockScreenSubtitle(String? line) {
+    if (line == _lockSubtitleLine) return;
+    _lockSubtitleLine = line;
+    final binding = _boundSession;
+    final handler = _handler;
+    final last = _lastMediaItem;
+    if (binding == null || binding.isStale || handler == null || last == null) {
+      return;
+    }
+    _lastMediaItemCacheKey = null;
+    _lastMediaItem = last.copyWith(artist: line);
+    handler.publishMediaItem(_lastMediaItem!);
   }
 
   void _resetArtwork() {
@@ -313,6 +350,8 @@ class AudioController {
   Future<void> deactivate() {
     final deactivation = _sessions.begin();
     _boundSession = null;
+    _lockSubtitleLine = null;
+    _lastMediaItem = null;
     _resetArtwork();
     _clearCallbacks();
     _playInterrupted = false;
@@ -366,6 +405,9 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
   AudioCallback? _onSkipToNext;
   AudioCallback? _onSkipToPrevious;
   AudioSeekCallback? _onSeek;
+  HeadsetActionCallback? _onHeadsetAction;
+  final HeadsetClickClassifier _headsetClassifier = HeadsetClickClassifier();
+  Timer? _headsetFlushTimer;
 
   void bindCallbacks({
     required AudioCallback onPlay,
@@ -373,12 +415,14 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
     required AudioCallback onSkipToNext,
     required AudioCallback onSkipToPrevious,
     required AudioSeekCallback onSeek,
+    HeadsetActionCallback? onHeadsetAction,
   }) {
     _onPlay = onPlay;
     _onPause = onPause;
     _onSkipToNext = onSkipToNext;
     _onSkipToPrevious = onSkipToPrevious;
     _onSeek = onSeek;
+    _onHeadsetAction = onHeadsetAction;
   }
 
   void clearCallbacks() {
@@ -387,6 +431,9 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
     _onSkipToNext = null;
     _onSkipToPrevious = null;
     _onSeek = null;
+    _onHeadsetAction = null;
+    _headsetFlushTimer?.cancel();
+    _headsetClassifier.reset();
   }
 
   void publishMediaItem(MediaItem item) {
@@ -432,6 +479,44 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
+  /// Batch 314 (#30): headset hook handling. Opt-in:
+  /// with the toggle off this is exact system behavior
+  /// (super.click). With it on, hook clicks are grouped
+  /// into single/double/triple and dispatched through
+  /// the user's map; next/previous buttons (how some
+  /// ROMs report double/triple hook presses) dispatch
+  /// the double/triple mapping directly.
+  @override
+  Future<void> click([MediaButton button = MediaButton.media]) async {
+    if (!HeadsetKeys.enabled || _onHeadsetAction == null) {
+      return super.click(button);
+    }
+    final map = HeadsetKeys.load();
+    void dispatch(HeadsetPress press) =>
+        _onHeadsetAction!(press, map.actionFor(press));
+    switch (button) {
+      case MediaButton.next:
+        dispatch(HeadsetPress.double);
+      case MediaButton.previous:
+        dispatch(HeadsetPress.triple);
+      case MediaButton.media:
+        final immediate = _headsetClassifier.addClick(DateTime.now());
+        if (immediate != null) {
+          _headsetFlushTimer?.cancel();
+          dispatch(immediate);
+          return;
+        }
+        _headsetFlushTimer?.cancel();
+        _headsetFlushTimer = Timer(
+          _headsetClassifier.window + const Duration(milliseconds: 30),
+          () {
+            final press = _headsetClassifier.flush(DateTime.now());
+            if (press != null) dispatch(press);
+          },
+        );
+    }
+  }
+
   // Batch 307 (#14): Android Auto browse tree. The car
   // sees continue-watching and favorites (audio-capable
   // zones only); picking one opens that work on the phone
@@ -464,10 +549,11 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
     } catch (_) {}
     final favorites = <CompanionEntry>[];
     try {
-      final collected = GStorage.collectibles.values
-          .where((c) => c.type == 1 || c.type == 2)
-          .toList()
-        ..sort((a, b) => b.time.compareTo(a.time));
+      final collected =
+          GStorage.collectibles.values
+              .where((c) => c.type == 1 || c.type == 2)
+              .toList()
+            ..sort((a, b) => b.time.compareTo(a.time));
       for (final c in collected.take(24)) {
         final item = c.bangumiItem;
         favorites.add(
@@ -506,9 +592,7 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
           id: node.id,
           title: node.title,
           album: node.subtitle.isEmpty ? null : node.subtitle,
-          artUri: node.coverUrl.isEmpty
-              ? null
-              : Uri.tryParse(node.coverUrl),
+          artUri: node.coverUrl.isEmpty ? null : Uri.tryParse(node.coverUrl),
           playable: node.playable,
           extras: {'browsable': node.browsable},
         ),

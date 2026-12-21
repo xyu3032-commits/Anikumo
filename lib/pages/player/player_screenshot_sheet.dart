@@ -9,6 +9,7 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:anikumo/bean/widget/anikumo_menu.dart';
 import 'package:anikumo/pages/player/controller/player_screenshot_controller.dart';
 import 'package:anikumo/pages/player/player_screenshot_image.dart';
+import 'package:anikumo/pages/player/quote_card_dialog.dart';
 import 'package:anikumo/services/player/screenshot_candidate.dart';
 import 'package:anikumo/services/player/screenshot_export_service.dart';
 import 'package:anikumo/services/player/screenshot_image_cache.dart';
@@ -632,6 +633,16 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
     },
   );
 
+  // B332 (#28): quote card from the current frame.
+  Widget _quoteButton() => FilledButton.tonalIcon(
+        style: _actionStyle(),
+        onPressed: collection.saving || current == null
+            ? null
+            : () => showQuoteCardDialog(context, item: current!),
+        icon: const Icon(Icons.format_quote_rounded, size: 20),
+        label: Text(S.t('台词卡')),
+      );
+
   Widget _thumbnails({required bool compact}) => _ScreenshotFilmstrip(
     controller: collection,
     activeIndex: _index,
@@ -752,13 +763,21 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                save,
+                Row(
+                  children: [
+                    Expanded(child: _quoteButton()),
+                    const SizedBox(width: 8),
+                    Expanded(child: save),
+                  ],
+                ),
               ],
             );
           }
           return Row(
             children: [
               pick,
+              const SizedBox(width: 8),
+              _quoteButton(),
               const Spacer(),
               selectAll,
               const SizedBox(width: 8),

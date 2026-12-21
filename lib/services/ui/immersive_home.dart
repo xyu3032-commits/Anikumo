@@ -136,14 +136,14 @@ double capsuleContentInset(double safeBottom) =>
 /// stretching the cover full-bleed crops it into a giant
 /// face (device report). The hero now paints a blurred
 /// backdrop plus a centered 2:3 poster of this size —
-/// never taller than 52% of the hero, never wider than
-/// 46% of the viewport. Pure.
+/// sized large enough to carry the visual on a phone while
+/// retaining a portrait aspect ratio. Pure.
 ({double width, double height}) immersiveHeroPosterSize(
   double viewportWidth,
   double heroHeight,
 ) {
-  final maxH = heroHeight * 0.52;
-  final maxW = viewportWidth * 0.46;
+  final maxH = heroHeight * 0.72;
+  final maxW = viewportWidth * 0.62;
   var h = maxH;
   var w = h * 2 / 3;
   if (w > maxW) {
@@ -250,10 +250,10 @@ ThemeData immersiveHomeTheme(ThemeData base) {
     highContrast = false;
   }
   final ink = highContrast ? Colors.white : ImmersivePalette.ink;
-  final muted =
-      highContrast ? const Color(0xFFD6D3E0) : ImmersivePalette.muted;
-  final accent =
-      highContrast ? const Color(0xFFF0D9B5) : ImmersivePalette.accent;
+  final muted = highContrast ? const Color(0xFFD6D3E0) : ImmersivePalette.muted;
+  final accent = highContrast
+      ? const Color(0xFFF0D9B5)
+      : ImmersivePalette.accent;
   final scheme = ColorScheme.dark(
     primary: accent,
     onPrimary: ImmersivePalette.onAccent,
@@ -284,8 +284,7 @@ ThemeData immersiveHomeTheme(ThemeData base) {
   // small/label styles muted. Font family, sizes and
   // weights come from the base theme untouched.
   TextStyle? inkStyle(TextStyle? s) => s?.copyWith(color: ink);
-  TextStyle? mutedStyle(TextStyle? s) =>
-      s?.copyWith(color: muted);
+  TextStyle? mutedStyle(TextStyle? s) => s?.copyWith(color: muted);
   final t = base.textTheme;
   final textTheme = t.copyWith(
     displayLarge: inkStyle(t.displayLarge),
@@ -316,9 +315,7 @@ ThemeData immersiveHomeTheme(ThemeData base) {
     hintColor: muted,
     disabledColor: muted.withValues(alpha: 0.5),
     iconTheme: base.iconTheme.copyWith(color: ink),
-    primaryIconTheme: base.primaryIconTheme.copyWith(
-      color: ink,
-    ),
+    primaryIconTheme: base.primaryIconTheme.copyWith(color: ink),
     appBarTheme: base.appBarTheme.copyWith(
       backgroundColor: ImmersivePalette.background,
       foregroundColor: ink,
@@ -398,9 +395,7 @@ ThemeData immersiveHomeTheme(ThemeData base) {
       enabledBorder: const OutlineInputBorder(
         borderSide: BorderSide(color: Color(0xFF2C2C36)),
       ),
-      focusedBorder: OutlineInputBorder(
-        borderSide: BorderSide(color: accent),
-      ),
+      focusedBorder: OutlineInputBorder(borderSide: BorderSide(color: accent)),
     ),
     textSelectionTheme: base.textSelectionTheme.copyWith(
       cursorColor: accent,
@@ -443,25 +438,20 @@ ThemeData immersiveHomeTheme(ThemeData base) {
             : muted,
       ),
       trackColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected)
-            ? accent
-            : const Color(0xFF2A2A34),
+        (s) =>
+            s.contains(WidgetState.selected) ? accent : const Color(0xFF2A2A34),
       ),
     ),
     checkboxTheme: base.checkboxTheme.copyWith(
       fillColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected)
-            ? accent
-            : Colors.transparent,
+        (s) => s.contains(WidgetState.selected) ? accent : Colors.transparent,
       ),
       checkColor: const WidgetStatePropertyAll(ImmersivePalette.onAccent),
       side: BorderSide(color: muted),
     ),
     radioTheme: base.radioTheme.copyWith(
       fillColor: WidgetStateProperty.resolveWith(
-        (s) => s.contains(WidgetState.selected)
-            ? accent
-            : muted,
+        (s) => s.contains(WidgetState.selected) ? accent : muted,
       ),
     ),
     sliderTheme: base.sliderTheme.copyWith(
@@ -492,28 +482,20 @@ ThemeData immersiveHomeTheme(ThemeData base) {
       indicatorColor: accent.withValues(alpha: 0.18),
       labelTextStyle: WidgetStateProperty.resolveWith(
         (s) => TextStyle(
-          color: s.contains(WidgetState.selected)
-              ? accent
-              : muted,
+          color: s.contains(WidgetState.selected) ? accent : muted,
           fontSize: 11,
         ),
       ),
       iconTheme: WidgetStateProperty.resolveWith(
         (s) => IconThemeData(
-          color: s.contains(WidgetState.selected)
-              ? accent
-              : muted,
+          color: s.contains(WidgetState.selected) ? accent : muted,
         ),
       ),
     ),
     searchBarTheme: base.searchBarTheme.copyWith(
       backgroundColor: const WidgetStatePropertyAll(ImmersivePalette.soft),
-      textStyle: WidgetStatePropertyAll(
-        TextStyle(color: ink),
-      ),
-      hintStyle: WidgetStatePropertyAll(
-        TextStyle(color: muted),
-      ),
+      textStyle: WidgetStatePropertyAll(TextStyle(color: ink)),
+      hintStyle: WidgetStatePropertyAll(TextStyle(color: muted)),
     ),
     dividerTheme: base.dividerTheme.copyWith(color: scheme.outlineVariant),
     tooltipTheme: base.tooltipTheme.copyWith(

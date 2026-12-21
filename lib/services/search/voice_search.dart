@@ -16,6 +16,38 @@ import 'package:anikumo/services/logging/logger.dart';
 /// locale ids: simplified Chinese first, then any other
 /// Chinese variant, then whatever the recognizer lists
 /// first. Pure, so the preference order is testable.
+/// Batch 334 (#31): how recognition will run, so the
+/// UI can disclose it instead of silently going online.
+enum VoiceRecognitionMode {
+  /// On-device recognition; speech never leaves the
+  /// device.
+  offline,
+
+  /// Platform recognizer may send speech to a server
+  /// (offline attempt failed or was not requested).
+  online,
+
+  /// No recognizer on this device/platform.
+  unavailable,
+
+  /// Recognizer exists but microphone permission was
+  /// denied.
+  permissionDenied,
+}
+
+/// Pure mode decision for the voice-control sheet.
+VoiceRecognitionMode decideVoiceMode({
+  required bool available,
+  required bool hasPermission,
+  required bool offlineFirst,
+  bool offlineFailed = false,
+}) {
+  if (!available) return VoiceRecognitionMode.unavailable;
+  if (!hasPermission) return VoiceRecognitionMode.permissionDenied;
+  if (offlineFirst && !offlineFailed) return VoiceRecognitionMode.offline;
+  return VoiceRecognitionMode.online;
+}
+
 String? pickVoiceLocale(List<String> localeIds) {
   if (localeIds.isEmpty) return null;
   String normalize(String id) => id.replaceAll('-', '_').toLowerCase();
@@ -42,6 +74,12 @@ class VoiceSearchService {
   /// timeout, error, or a finished utterance).
   void Function()? onListeningDone;
 
+  /// Pending offline-attempt failure handler (B334):
+  /// set while an on-device session has produced no
+  /// result yet, so its error can fall back to online
+  /// recognition exactly once.
+  void Function()? _onRecognitionError;
+
   /// True when this device can take voice input right
   /// now. The answer is probed once and cached; any
   /// failure along the way means "unavailable".
@@ -56,7 +94,7 @@ class VoiceSearchService {
             onListeningDone?.call();
           }
         },
-        onError: (_) {},
+        onError: (_) => _onRecognitionError?.call(),
       );
       if (!ok) return _available = false;
       try {
@@ -74,27 +112,88 @@ class VoiceSearchService {
 
   bool get isListening => _speech.isListening;
 
+  /// Microphone permission state (B334), so the UI can
+  /// tell "denied" apart from "no recognizer".
+  Future<bool> hasPermission() async {
+    try {
+      return await _speech.hasPermission;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Current recognition mode for disclosure (B334).
+  Future<VoiceRecognitionMode> probeMode({required bool offlineFirst}) async {
+    final available = await isAvailable();
+    return decideVoiceMode(
+      available: available,
+      hasPermission: available && await hasPermission(),
+      offlineFirst: offlineFirst,
+    );
+  }
+
   /// Starts a dictation session; [onResult] receives the
   /// live transcript and whether it is final.
+  ///
+  /// B334: with [preferOffline] the session first tries
+  /// on-device recognition; if that errors before any
+  /// result, it retries once online and reports the
+  /// switch through [onMode] so the UI discloses it.
   Future<void> startListening({
     required void Function(String words, bool isFinal) onResult,
+    bool preferOffline = false,
+    void Function(VoiceRecognitionMode mode)? onMode,
   }) async {
-    if (!await isAvailable()) return;
-    try {
+    if (!await isAvailable()) {
+      onMode?.call(VoiceRecognitionMode.unavailable);
+      return;
+    }
+    if (!await hasPermission()) {
+      onMode?.call(VoiceRecognitionMode.permissionDenied);
+      return;
+    }
+    var gotResult = false;
+    Future<void> attempt({required bool onDevice}) async {
       await _speech.listen(
-        onResult: (result) =>
-            onResult(result.recognizedWords, result.finalResult),
+        onResult: (result) {
+          gotResult = true;
+          _onRecognitionError = null;
+          onResult(result.recognizedWords, result.finalResult);
+        },
         listenOptions: SpeechListenOptions(
           partialResults: true,
           listenMode: ListenMode.dictation,
           localeId: _localeId,
           cancelOnError: true,
+          onDevice: onDevice,
           pauseFor: const Duration(seconds: 3),
           listenFor: const Duration(seconds: 30),
         ),
       );
+    }
+
+    try {
+      if (preferOffline) {
+        onMode?.call(VoiceRecognitionMode.offline);
+        _onRecognitionError = () {
+          _onRecognitionError = null;
+          if (gotResult) return;
+          onMode?.call(VoiceRecognitionMode.online);
+          unawaited(
+            attempt(onDevice: false).catchError((Object e) {
+              AnikumoLogger().w('VoiceSearch: online retry failed', error: e);
+              onListeningDone?.call();
+            }),
+          );
+        };
+        await attempt(onDevice: true);
+      } else {
+        onMode?.call(VoiceRecognitionMode.online);
+        await attempt(onDevice: false);
+      }
     } catch (e) {
       AnikumoLogger().w('VoiceSearch: listen failed', error: e);
+      _onRecognitionError = null;
       onListeningDone?.call();
     }
   }

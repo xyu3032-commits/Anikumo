@@ -29,7 +29,15 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.Handler
+import android.os.Looper
 import com.ryanheise.audioservice.AudioService
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 
@@ -163,6 +171,41 @@ class MainActivity: AudioServiceFragmentActivity() {
                 result.notImplemented()
             }
         }
+        // Batch 314 (#27/#31): gyroscope rotation rates
+        // for VR look-around / gyro parallax. Landscape
+        // playback: device Y axis is yaw, X axis pitch.
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.anikumo.app/gyro"
+        ).setStreamHandler(object : EventChannel.StreamHandler {
+            private var listener: SensorEventListener? = null
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                val sensor = manager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+                if (sensor == null) {
+                    events?.error("NO_GYRO", "No gyroscope on this device", null)
+                    return
+                }
+                val handler = Handler(Looper.getMainLooper())
+                listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        val payload = mapOf(
+                            "yaw" to event.values[1].toDouble(),
+                            "pitch" to event.values[0].toDouble(),
+                            "t" to (event.timestamp / 1_000_000L)
+                        )
+                        handler.post { events?.success(payload) }
+                    }
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+                }
+                manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
+            }
+            override fun onCancel(arguments: Any?) {
+                val manager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+                listener?.let { manager.unregisterListener(it) }
+                listener = null
+            }
+        })
         intentChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         intentChannel?.setMethodCallHandler { call, result ->
             if (call.method == "openWithMime") {

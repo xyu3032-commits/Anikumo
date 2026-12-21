@@ -13,6 +13,7 @@ import 'package:anikumo/modules/danmaku/danmaku_module.dart';
 import 'package:anikumo/pages/player/danmaku_word_cloud_sheet.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
@@ -258,6 +259,60 @@ class _DanmakuSettingsSheetState extends State<_DanmakuSettingsSheet> {
                     title: Text(S.t('跟随视频倍速')),
                     initialValue: GStorage.getSetting<bool>(
                         SettingsKeys.danmakuFollowSpeed),
+                  ),
+                ]),
+                const SizedBox(height: 24),
+                ContentSection.group(title: S.t('弹幕翻译'), children: [
+                  SettingsTile.switchTile(
+                    onToggle: (value) {
+                      GStorage.putSetting<bool>(
+                          SettingsKeys.danmakuTranslateEnabled,
+                          value ??
+                              !GStorage.getSetting<bool>(
+                                  SettingsKeys.danmakuTranslateEnabled));
+                      setState(() {});
+                    },
+                    title: Text(S.t('实时翻译弹幕')),
+                    description: Text(S.t('端侧机翻，失败显示原文')),
+                    initialValue: GStorage.getSetting<bool>(
+                        SettingsKeys.danmakuTranslateEnabled),
+                  ),
+                  SettingsTile.switchTile(
+                    onToggle: (value) {
+                      GStorage.putSetting<bool>(
+                          SettingsKeys.danmakuTranslateDual,
+                          value ??
+                              !GStorage.getSetting<bool>(
+                                  SettingsKeys.danmakuTranslateDual));
+                      setState(() {});
+                    },
+                    title: Text(S.t('双行显示')),
+                    description: Text(S.t('原文与译文同时显示')),
+                    initialValue: GStorage.getSetting<bool>(
+                        SettingsKeys.danmakuTranslateDual),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 8),
+                    child: Wrap(spacing: 8, children: [
+                      for (final (code, label) in const [
+                        ('zh', '中文'),
+                        ('en', 'English'),
+                        ('ja', '日本語'),
+                        ('ko', '한국어'),
+                      ])
+                        ChoiceChip(
+                          label: Text(S.t(label)),
+                          selected: GStorage.getSetting<String>(
+                                  SettingsKeys.danmakuTranslateTarget) ==
+                              code,
+                          onSelected: (_) {
+                            GStorage.putSetting<String>(
+                                SettingsKeys.danmakuTranslateTarget, code);
+                            setState(() {});
+                          },
+                        ),
+                    ]),
                   ),
                 ]),
                 const SizedBox(height: 24),

@@ -12,10 +12,10 @@ import 'package:anikumo/bean/card/rule_card.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/widget/anikumo_menu.dart';
-import 'package:anikumo/bean/widget/loading_indicator.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/pages/plugin_editor/rule_dialogs.dart';
+import 'package:anikumo/pages/plugin_editor/rule_health_widgets.dart';
 import 'package:anikumo/pages/plugin_editor/rule_management_widgets.dart';
 import 'package:anikumo/pages/plugin_editor/rule_update_prompt.dart';
 import 'package:anikumo/plugins/plugins.dart';
@@ -255,6 +255,24 @@ class _PluginViewPageState extends State<PluginViewPage> {
                                 icon: const Icon(
                                     AnikumoIcons.inventory_2_outlined),
                                 label: Text(S.t('规则仓库'))),
+                            // Batch 311 (#12): rule debugger.
+                            OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(120, 48)),
+                                onPressed: () => context.pushNamed(
+                                    '/settings/plugin/debugger'),
+                                icon: const Icon(
+                                    AnikumoIcons.bug_report),
+                                label: Text(S.t('规则源调试器'))),
+                            // Batch 321 (#3): rule health check.
+                            OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(120, 48)),
+                                onPressed: () => context.pushNamed(
+                                    '/settings/plugin/health'),
+                                icon: const Icon(
+                                    AnikumoIcons.sync_problem_rounded),
+                                label: Text(S.t('规则源检测'))),
                           ],
                         ),
                         const SizedBox(height: 20),
@@ -385,6 +403,9 @@ class _PluginViewPageState extends State<PluginViewPage> {
                                 label: S.t('搜索通过'),
                                 background: colors.tertiaryContainer,
                                 foreground: colors.onTertiaryContainer),
+                          // Batch 321 (#3): red 失效 tag from the
+                          // latest health probe.
+                          RuleHealthBadge(pluginName: plugin.name),
                         ],
                         trailing:
                             Row(mainAxisSize: MainAxisSize.min, children: [
@@ -435,6 +456,9 @@ class _PluginViewPageState extends State<PluginViewPage> {
               onPressed: () =>
                   context.pushNamed('/settings/plugin/test', arguments: plugin),
               label: S.t('测试规则')),
+          AnikumoMenuItem(
+              onPressed: () => context.pushNamed('/settings/plugin/health'),
+              label: S.t('规则源检测')),
           AnikumoMenuItem(
               onPressed: () => showRuleShareDialog(context, plugin),
               label: S.t('分享规则')),

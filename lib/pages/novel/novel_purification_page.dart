@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../../bean/dialog/dialog.dart';
 import '../../services/i18n/app_strings.dart';
 import '../../services/novel/novel_purification.dart';
+import '../../services/novel/novel_purification_subs.dart';
+import 'novel_purification_subs_section.dart';
 
 class NovelPurificationPage extends StatefulWidget {
   const NovelPurificationPage({super.key});
@@ -96,13 +98,23 @@ class _NovelPurificationPageState extends State<NovelPurificationPage> {
                   ),
           ),
         const Divider(),
+        NovelPurificationSubsSection(onChanged: () => setState(() {})),
+        const Divider(),
         TextField(
           controller: _preview,
           onChanged: (_) => setState(() {}),
           decoration: InputDecoration(labelText: S.t('测试预览一句')),
         ),
         const SizedBox(height: 12),
-        SelectableText(NovelPurification.apply(_preview.text, _rules).text),
+        SelectableText(
+          NovelPurification.apply(
+            _preview.text,
+            NovelPurificationSubs.mergeRules(
+              _rules,
+              NovelPurificationSubs.load(),
+            ),
+          ).text,
+        ),
       ],
     ),
   );

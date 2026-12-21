@@ -13,13 +13,16 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/pages/manga/manga_detail_page.dart';
 import 'package:anikumo/services/manga/manga_features.dart';
+import 'package:anikumo/services/manga/manga_auto_scroll.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/pages/manga/manga_translation_overlay.dart';
+import 'package:anikumo/services/manga/manga_colorize.dart';
 import 'package:anikumo/services/manga/manga_page_translation.dart';
 import 'package:anikumo/services/manga/reader_spread.dart';
 import 'package:anikumo/services/subtitle/subtitle_translator.dart';
+import 'package:anikumo/pages/manga/manga_panel_view.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/reader_chrome_prefs.dart';
@@ -104,6 +107,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   // Batch 279 (#8): auto-trim page borders.
   bool _autoTrim = false;
   bool _autoScrolling = false;
+  // B323 (#8): tap pauses (keeps the session), tap again resumes;
+  // the toolbar button still starts/stops outright.
+  bool _autoScrollPaused = false;
+  double _autoScrollResidual = 0;
   Timer? _autoScrollTimer;
 
   // Reading settings, (re)read when the settings page closes.
@@ -148,6 +155,8 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   final Map<int, MangaPageTranslation> _pageTranslations = {};
   bool _showOriginalText = false;
   bool _translatingPage = false;
+  // Batch 311 (#13): AI colorize in flight.
+  bool _colorizingPage = false;
   MlKitMangaPageOcr? _ownedOcr;
   MlKitSubtitleTranslator? _ownedTranslator;
 
@@ -165,7 +174,18 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   bool _landscape = false;
   bool _doublePage = false;
   bool get _spreadActive =>
-      _doublePage && !_isContinuous && _landscape && _pages.length > 1;
+      _doublePage &&
+      !_panelMode &&
+      !_isContinuous &&
+      _landscape &&
+      _pages.length > 1;
+
+  // Batch 315 (#34): panel-by-panel reading. Mutually
+  // exclusive with spreads and the continuous strip;
+  // the page (and progress) is shared, so switching
+  // modes never loses the place.
+  bool _panelMode = false;
+  bool get _panelActive => _panelMode && !_isContinuous;
 
   /// Gallery modes lay pages out in display order: RTL reverses
   /// it. In spread mode the unit is a spread, not a page: the
@@ -276,6 +296,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
 
   void _applySettings() {
     _doublePage = readSettingOrDefault(SettingsKeys.mangaDoublePage);
+    _panelMode = readSettingOrDefault(SettingsKeys.mangaPanelMode);
     // Batch 271: a mode remembered for this work wins
     // over the global mode.
     _mode =
@@ -452,6 +473,14 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       }
       _pageNotifier.value = target;
       _recordProgress();
+      return;
+    }
+    if (_panelActive) {
+      // No PageView is mounted in panel mode; the panel
+      // view rebuilds on the new page directly.
+      _pageNotifier.value = target;
+      _recordProgress();
+      _precacheAround(target);
       return;
     }
     final display = _displayIndexOf(target);
@@ -1134,12 +1163,21 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   /// position at the configured speed and stops at the
   /// end of the chapter.
   void _toggleAutoScroll() {
-    if (_autoScrolling) {
+    if (_autoScrolling || _autoScrollPaused) {
       _stopAutoScroll();
       return;
     }
+    _startAutoScroll();
+  }
+
+  void _startAutoScroll() {
     if (!_scrollController.hasClients) return;
-    _autoScrollTimer = Timer.periodic(const Duration(milliseconds: 50), (_) {
+    _autoScrollTimer?.cancel();
+    _autoScrollResidual = 0;
+    // B323 (#8): 16 ms ticks with fractional-pixel carry read as
+    // continuous motion; speed is still read per tick (Batch 251)
+    // so the sheet/settings retune a running scroll live.
+    _autoScrollTimer = Timer.periodic(MangaAutoScroll.tickInterval, (_) {
       if (!mounted || !_scrollController.hasClients) {
         _stopAutoScroll();
         return;
@@ -1147,25 +1185,47 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       final position = _scrollController.position;
       if (position.pixels >= position.maxScrollExtent - 1) {
         _stopAutoScroll();
+        // B323 (#8): reaching the chapter end by auto-scroll
+        // loads the next chapter (armed once, Batch 186 guard).
+        _maybeAutoNextChapter();
         return;
       }
-      // Batch 251: the speed is read per tick, so the
-      // in-reader speed control (and the settings page)
-      // retunes a RUNNING scroll immediately instead of
-      // only the next start.
-      final speed = GStorage.getSetting(
-        SettingsKeys.mangaAutoScrollSpeed,
-      ).toDouble();
-      _scrollController.jumpTo(
-        (position.pixels + speed * 0.05).clamp(0.0, position.maxScrollExtent),
+      final speed = MangaAutoScroll.clampSpeed(
+        GStorage.getSetting(SettingsKeys.mangaAutoScrollSpeed),
       );
+      final (pixels, residual) = MangaAutoScroll.step(
+        speed,
+        MangaAutoScroll.tickInterval.inMilliseconds.toDouble(),
+        _autoScrollResidual,
+      );
+      _autoScrollResidual = residual;
+      if (pixels > 0) {
+        _scrollController.jumpTo(
+          (position.pixels + pixels).clamp(0.0, position.maxScrollExtent),
+        );
+      }
     });
-    setState(() => _autoScrolling = true);
+    setState(() {
+      _autoScrolling = true;
+      _autoScrollPaused = false;
+    });
+  }
+
+  void _pauseAutoScroll() {
+    _autoScrollTimer?.cancel();
+    _autoScrollTimer = null;
+    if (mounted) {
+      setState(() {
+        _autoScrolling = false;
+        _autoScrollPaused = true;
+      });
+    }
   }
 
   void _stopAutoScroll() {
     _autoScrollTimer?.cancel();
     _autoScrollTimer = null;
+    _autoScrollPaused = false;
     if (_autoScrolling && mounted) {
       setState(() => _autoScrolling = false);
     } else {
@@ -1200,6 +1260,25 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.outline,
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final (tier, label) in MangaAutoScroll.tiers)
+                        ChoiceChip(
+                          label: Text(S.t(label)),
+                          selected:
+                              MangaAutoScroll.tierForSpeed(speed) == tier,
+                          onSelected: (_) {
+                            GStorage.putSetting(
+                              SettingsKeys.mangaAutoScrollSpeed,
+                              MangaAutoScroll.speedForTier(tier),
+                            );
+                            setSheetState(() {});
+                          },
+                        ),
+                    ],
                   ),
                   Slider(
                     value: speed.toDouble(),
@@ -1387,6 +1466,139 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                         setDialogState(() => showOriginal = !showOriginal),
                     child: Text(showOriginal ? S.t('看译文') : S.t('对照原文')),
                   ),
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: Text(S.t('关闭')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Batch 311 (#13): colorize the current page through
+  /// the user's AI endpoint (cached per page); without a
+  /// working channel the compare dialog shows a clearly
+  /// labelled colour filter, never fake AI.
+  Future<void> _colorizeCurrentPage() async {
+    if (_colorizingPage || _pages.isEmpty) return;
+    setState(() => _colorizingPage = true);
+    try {
+      final pageIndex = _page;
+      final page = _pages[pageIndex];
+      final spec = mangaPageLoadSpec(
+        manga: _manga,
+        chapter: _chapter,
+        page: page,
+      );
+      final bytes = await _loadPageBytes(page, spec);
+      final result = await MangaColorizeService.colorize(
+        cacheKey: colorizeCacheKey(
+          workKey: _manga.storageKey,
+          chapterKey: _chapter.id,
+          pageIndex: pageIndex,
+          pageUrl: page.url,
+        ),
+        pageBytes: bytes,
+      );
+      if (!mounted) return;
+      await _showColorizeDialog(bytes, result);
+    } catch (_) {
+      if (mounted) {
+        AnikumoDialog.showToast(message: S.t('上色失败，请重试'));
+      }
+    } finally {
+      if (mounted) setState(() => _colorizingPage = false);
+      _pokeChrome();
+    }
+  }
+
+  Future<void> _showColorizeDialog(
+    Uint8List original,
+    ColorizeResult result,
+  ) async {
+    var split = 0.5;
+    final aiBytes = result.hasImage ? result.bytes : null;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => Dialog(
+          backgroundColor: Colors.black,
+          insetPadding: const EdgeInsets.all(12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  aiBytes != null
+                      ? S.t('AI 上色（拖动对比原图）')
+                      : S.t('未配置可用的 AI 接口，下面是滤镜效果，不是 AI 上色'),
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ),
+              Flexible(
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final width = constraints.maxWidth;
+                    return Stack(
+                      children: [
+                        Image.memory(original, fit: BoxFit.contain),
+                        Positioned.fill(
+                          child: ClipRect(
+                            clipper: _SplitClipper(split),
+                            child: aiBytes != null
+                                ? Image.memory(aiBytes, fit: BoxFit.contain)
+                                : ColorFiltered(
+                                    // Warm duotone-ish filter lane,
+                                    // labelled as a filter above.
+                                    colorFilter: const ColorFilter.matrix([
+                                      1.1, 0.2, 0, 0, 18,
+                                      0.1, 0.95, 0.1, 0, 8,
+                                      0, 0.15, 0.85, 0, -6,
+                                      0, 0, 0, 1, 0,
+                                    ]),
+                                    child: Image.memory(
+                                      original,
+                                      fit: BoxFit.contain,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                        Positioned(
+                          left: width * split - 1,
+                          top: 0,
+                          bottom: 0,
+                          child: Container(width: 2, color: Colors.white70),
+                        ),
+                        Positioned.fill(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onHorizontalDragUpdate: (details) {
+                              setDialogState(() {
+                                split = (details.localPosition.dx / width)
+                                    .clamp(0.0, 1.0);
+                              });
+                            },
+                            onTapDown: (details) {
+                              setDialogState(() {
+                                split = (details.localPosition.dx / width)
+                                    .clamp(0.0, 1.0);
+                              });
+                            },
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
                   TextButton(
                     onPressed: () => Navigator.of(dialogContext).pop(),
                     child: Text(S.t('关闭')),
@@ -1632,6 +1844,47 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                                 ),
                           tooltip: S.t('翻译本页'),
                         ),
+                      // Batch 311 (#13): AI colorize compare.
+                      IconButton(
+                        onPressed:
+                            _colorizingPage ? null : _colorizeCurrentPage,
+                        icon: _colorizingPage
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                AnikumoIcons.palette_rounded,
+                                color: Colors.white,
+                              ),
+                        tooltip: S.t('AI 上色'),
+                      ),
+                      // Batch 315 (#34): panel-by-panel mode.
+                      IconButton(
+                        onPressed: () {
+                          setState(() => _panelMode = !_panelMode);
+                          GStorage.putSetting(
+                            SettingsKeys.mangaPanelMode,
+                            _panelMode,
+                          );
+                          if (!_panelMode && _pageController.hasClients) {
+                            _pageController.jumpToPage(
+                              _displayIndexOf(_page),
+                            );
+                          }
+                        },
+                        icon: Icon(
+                          AnikumoIcons.grid_view_rounded,
+                          color: _panelMode
+                              ? const Color(0xFFDCBFA0)
+                              : Colors.white,
+                        ),
+                        tooltip: S.t('分镜模式'),
+                      ),
                       IconButton(
                         onPressed: () =>
                             setState(() => _showDimPanel = !_showDimPanel),
@@ -1828,12 +2081,45 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         ),
       );
     }
+    if (_panelActive && _pages.isNotEmpty) {
+      return ValueListenableBuilder<int>(
+        valueListenable: _pageNotifier,
+        builder: (context, page, _) {
+          final index = page.clamp(0, _pages.length - 1);
+          final mangaPage = _pages[index];
+          return MangaPanelView(
+            key: ValueKey('panel-$index-${mangaPage.url}'),
+            url: mangaPage.url,
+            headers: mangaPage.headers,
+            rtl: _isRtl,
+            onNextPage: () {
+              if (index + 1 < _pages.length) {
+                _goToRealPage(index + 1);
+              } else {
+                _nextChapter();
+              }
+            },
+            onPrevPage: () {
+              if (index > 0) _goToRealPage(index - 1);
+            },
+            onTapMiddle: _toggleOverlay,
+          );
+        },
+      );
+    }
     if (_isContinuous) {
       return GestureDetector(
-        onTapDown: (_) {
-          if (_autoScrolling) _stopAutoScroll();
+        // B323 (#8): while auto-scrolling (or paused) a tap
+        // pauses/resumes instead of toggling the chrome.
+        onTap: () {
+          if (_autoScrolling) {
+            _pauseAutoScroll();
+          } else if (_autoScrollPaused) {
+            _startAutoScroll();
+          } else {
+            _toggleOverlay();
+          }
         },
-        onTap: _toggleOverlay,
         child: NotificationListener<ScrollNotification>(
           onNotification: (notification) {
             // Batch 186: pulling past the last page is a
@@ -2195,4 +2481,19 @@ int stripPageAtOffsetIn(
     if (line < acc) return i;
   }
   return urls.length - 1;
+}
+
+/// Batch 311 (#13): left-side clip for the colorize
+/// before/after compare slider.
+class _SplitClipper extends CustomClipper<Rect> {
+  const _SplitClipper(this.split);
+
+  final double split;
+
+  @override
+  Rect getClip(Size size) =>
+      Rect.fromLTWH(0, 0, size.width * split, size.height);
+
+  @override
+  bool shouldReclip(_SplitClipper oldClipper) => oldClipper.split != split;
 }

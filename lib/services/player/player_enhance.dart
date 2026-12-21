@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/player/display_enhance.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -317,6 +318,9 @@ class PlayerEnhance {
         baseline: 'scaletempo2=max-speed=8',
       );
       await _applyFilterChain(platform, 'vf', vfChain);
+      // B322 (#6/#7): frame interpolation tiers and HDR tone mapping
+      // run last so they win over the legacy profile flags above.
+      await DisplayEnhance.applyToPlayer(player);
       if (props.isNotEmpty) {
         AnikumoLogger().i(
           'PlayerEnhance: applied ${props.length} properties',

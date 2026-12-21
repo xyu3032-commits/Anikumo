@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:anikumo/services/novel/tts_presets.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
@@ -424,6 +425,66 @@ class TtsPlayer extends ChangeNotifier {
   /// Batch 280 (#14): toggle multi-voice reading. Takes
   /// effect from the next speakParagraphs call; a session
   /// already playing keeps the queue it started with.
+  /// Batch 315 (#35): the voice remembered for one book,
+  /// '' when the book follows the global voice.
+  static String voiceForBook(String storageKey) {
+    try {
+      final raw = GStorage.getSetting(SettingsKeys.novelTtsVoiceByBookJson);
+      return TtsVoiceByBookCodec.decode(raw)[storageKey] ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Remembers [name] as this book's voice (the global
+  /// voice is updated too, via [setVoice]).
+  Future<void> setVoiceForBook(String storageKey, String name) async {
+    await setVoice(name);
+    try {
+      final raw = GStorage.getSetting(SettingsKeys.novelTtsVoiceByBookJson);
+      final next = TtsVoiceByBookCodec.withVoice(
+        TtsVoiceByBookCodec.decode(raw),
+        storageKey,
+        name,
+      );
+      await GStorage.putSetting(
+        SettingsKeys.novelTtsVoiceByBookJson,
+        TtsVoiceByBookCodec.encode(next),
+      );
+    } catch (_) {}
+  }
+
+  /// Batch 315 (#35): applies a voice preset — rate and
+  /// pitch always, plus a matching engine voice when one
+  /// exists. Returns the matched voice name ('' = pitch
+  /// lane on the default voice) so the UI can say which.
+  Future<String> applyPreset(TtsVoicePreset preset) async {
+    await setRate(preset.rate);
+    await setPitch(preset.pitch);
+    final matched = matchPresetVoice(preset, await fetchVoices());
+    if (matched.isNotEmpty) await setVoice(matched);
+    try {
+      await GStorage.putSetting(SettingsKeys.novelTtsPreset, preset.id);
+    } catch (_) {}
+    notifyListeners();
+    return matched;
+  }
+
+  /// Batch 315 (#35): speaks one short preview line with
+  /// the current rate/pitch/voice, without disturbing a
+  /// reading queue (a live session is left alone — the
+  /// caller only previews while idle).
+  Future<void> preview(String text) async {
+    if (speaking) return;
+    try {
+      await applySettings();
+      await _channel.invokeMethod<void>('speak', {
+        'text': text,
+        'id': 'preview-${++_gen}',
+      });
+    } catch (_) {}
+  }
+
   Future<void> setMultiVoice(bool value) async {
     multiVoice = value;
     try {

@@ -10,10 +10,14 @@ import 'package:anikumo/pages/player/controller/player_aspect_ratio.dart';
 import 'package:anikumo/pages/player/pip_settings_sheet.dart';
 import 'package:anikumo/pages/settings/low_memory_mode_settings.dart';
 import 'package:anikumo/pages/settings/player_extras_settings.dart';
+import 'package:anikumo/pages/settings/display_enhance_settings_section.dart';
+import 'package:anikumo/pages/settings/tv_dlna_settings.dart';
+import 'package:anikumo/pages/settings/skip_library_page.dart';
 import 'package:anikumo/services/subtitle/subtitle_fonts.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/player/focus_mode.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
 import 'package:anikumo/services/subtitle/subtitle_style.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
@@ -55,6 +59,8 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
   late int defaultOpSkipSeconds;
   late int defaultEdSkipSeconds;
   late bool autoSwitchRoad;
+  late bool focusModeEnabled;
+  late int focusModeGoalMinutes;
   late String onlineSubtitleApiKey;
   late bool resumePromptEnabled;
   late int eyeCareLevel;
@@ -124,6 +130,12 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
       SettingsKeys.defaultEdSkipSeconds,
     );
     autoSwitchRoad = GStorage.getSetting<bool>(SettingsKeys.autoSwitchRoad);
+    focusModeEnabled = GStorage.getSetting<bool>(
+      SettingsKeys.focusModeEnabled,
+    );
+    focusModeGoalMinutes = GStorage.getSetting<int>(
+      SettingsKeys.focusModeGoalMinutes,
+    );
     onlineSubtitleApiKey = GStorage.getSetting<String>(
       SettingsKeys.onlineSubtitleApiKey,
     );
@@ -665,6 +677,16 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                   });
                 },
               ),
+              SettingsTile(
+                leading: AnikumoIcons.skip_next_rounded,
+                title: Text(S.t('片头片尾时间点库')),
+                description: Text(S.t('查看/编辑你标记的每部作品跳过时间点，可导出导入')),
+                onPressed: (_) => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const SkipLibraryPage(),
+                  ),
+                ),
+              ),
               SettingsTile.switchTile(
                 leading: AnikumoIcons.alt_route_rounded,
                 onToggle: (value) async {
@@ -678,6 +700,38 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                 title: Text(S.t('播放失败自动换线')),
                 description: Text(S.t('当前线路解析失败时，自动尝试同一来源的其他线路')),
                 initialValue: autoSwitchRoad,
+              ),
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.notifications_off_rounded,
+                onToggle: (value) async {
+                  focusModeEnabled = value ?? !focusModeEnabled;
+                  await FocusMode.setEnabled(focusModeEnabled);
+                  setState(() {});
+                },
+                title: Text(S.t('专注模式')),
+                description: Text(S.t('播放时隐藏弹幕、评论与推荐，屏蔽通知弹窗，只留播放控制')),
+                initialValue: focusModeEnabled,
+              ),
+              SettingsDropdownTile<int>(
+                leading: AnikumoIcons.timer_rounded,
+                title: Text(S.t('专注时长目标')),
+                description: Text(S.t('达成后在播放页提醒休息')),
+                value: focusModeGoalMinutes,
+                options: {
+                  0: S.t('不设目标'),
+                  15: S.f('{} 分钟', [15]),
+                  25: S.f('{} 分钟', [25]),
+                  45: S.f('{} 分钟', [45]),
+                  60: S.f('{} 分钟', [60]),
+                  90: S.f('{} 分钟', [90]),
+                },
+                fallbackLabel: S.t('不设目标'),
+                onChanged: (value) async {
+                  await FocusMode.setGoalMinutes(value);
+                  setState(() {
+                    focusModeGoalMinutes = value;
+                  });
+                },
               ),
             ],
           ),
@@ -954,7 +1008,15 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
           ),
           // Batch 305 (#19/#29): gesture map + watermark.
           const GestureMapSettingsSection(),
+          const GamepadSettingsSection(),
+          // B320 (#1/#2): TV big-screen mode + DLNA server.
+          const TvDlnaSettingsSection(),
+          // B322 (#6/#7): frame interpolation + HDR tone mapping.
+          const DisplayEnhanceSettingsSection(),
           const WatermarkSettingsSection(),
+          const VrGyroHeadsetSettingsSection(),
+          // B332 (#27): smart playback speed.
+          const SmartSpeedSettingsSection(),
           SettingsSection(
             tiles: [
               SettingsTile(

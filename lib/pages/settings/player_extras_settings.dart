@@ -8,6 +8,7 @@ import 'package:anikumo/bean/settings/settings_dropdown_tile.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/player/headset_keys.dart';
 import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/player/screenshot_watermark.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
@@ -316,6 +317,256 @@ class _SubtitleFontDialogState extends State<_SubtitleFontDialog> {
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(S.t('关闭')),
+        ),
+      ],
+    );
+  }
+}
+
+
+/// B310 #8 gamepad / TV remote toggle.
+class GamepadSettingsSection extends StatefulWidget {
+  const GamepadSettingsSection({super.key});
+  @override
+  State<GamepadSettingsSection> createState() =>
+      _GamepadSettingsSectionState();
+}
+
+class _GamepadSettingsSectionState extends State<GamepadSettingsSection> {
+  @override
+  Widget build(BuildContext context) {
+    return SettingsSection(
+      title: Text(S.t('手柄与遥控器')),
+      tiles: [
+        SettingsTile.switchTile(
+          leading: Icons.sports_esports_rounded,
+          title: Text(S.t('手柄控制播放')),
+          description:
+              Text(S.t('方向键移动焦点，A 确认、B 返回、肩键快进快退')),
+          initialValue: readSettingOrDefault(SettingsKeys.gamepadEnabled),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.gamepadEnabled,
+              value ?? !readSettingOrDefault(SettingsKeys.gamepadEnabled),
+            );
+            setState(() {});
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// Batch 314 (#27/#29/#30/#31): VR presets, gyro
+/// parallax, lock-screen subtitle and headset-button
+/// mapping. All opt-in; defaults keep current behavior.
+class VrGyroHeadsetSettingsSection extends StatefulWidget {
+  const VrGyroHeadsetSettingsSection({super.key});
+
+  @override
+  State<VrGyroHeadsetSettingsSection> createState() =>
+      _VrGyroHeadsetSettingsSectionState();
+}
+
+class _VrGyroHeadsetSettingsSectionState
+    extends State<VrGyroHeadsetSettingsSection> {
+  String _pressLabel(HeadsetPress press) => S.t(switch (press) {
+    HeadsetPress.single => '单击',
+    HeadsetPress.double => '双击',
+    HeadsetPress.triple => '三击',
+    HeadsetPress.long => '长按',
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final headsetMap = HeadsetKeys.load();
+    return SettingsSection(
+      title: Text(S.t('VR 与耳机按键')),
+      tiles: [
+        SettingsDropdownTile<double>(
+          leading: Icons.view_in_ar_rounded,
+          title: Text(S.t('VR 瞳距')),
+          description: Text(S.t('播放器菜单里进入 VR 模式；瞳距按头显调节')),
+          value: readSettingOrDefault(SettingsKeys.vrIpdOffset),
+          options: {
+            -0.5: S.t('窄'),
+            0.0: S.t('标准'),
+            0.5: S.t('宽'),
+          },
+          fallbackLabel: S.t('标准'),
+          onChanged: (value) async {
+            await GStorage.putSetting(SettingsKeys.vrIpdOffset, value);
+            setState(() {});
+          },
+        ),
+        SettingsDropdownTile<double>(
+          leading: Icons.aspect_ratio_rounded,
+          title: Text(S.t('VR 画面大小')),
+          value: readSettingOrDefault(SettingsKeys.vrScreenScale),
+          options: {
+            0.7: '70%',
+            0.85: '85%',
+            1.0: '100%',
+          },
+          fallbackLabel: '90%',
+          onChanged: (value) async {
+            await GStorage.putSetting(SettingsKeys.vrScreenScale, value);
+            setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
+          leading: Icons.lens_blur_rounded,
+          title: Text(S.t('桶形畸变校正')),
+          description: Text(S.t('廉价纸盒头显的近似校正')),
+          initialValue:
+              readSettingOrDefault(SettingsKeys.vrBarrelDistortion),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.vrBarrelDistortion,
+              value ??
+                  !readSettingOrDefault(SettingsKeys.vrBarrelDistortion),
+            );
+            setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
+          leading: Icons.screen_rotation_rounded,
+          title: Text(S.t('陀螺仪视角')),
+          description: Text(S.t('转动手机平移画面；播放器菜单可回正')),
+          initialValue:
+              readSettingOrDefault(SettingsKeys.gyroParallaxEnabled),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.gyroParallaxEnabled,
+              value ??
+                  !readSettingOrDefault(SettingsKeys.gyroParallaxEnabled),
+            );
+            setState(() {});
+          },
+        ),
+        SettingsDropdownTile<double>(
+          leading: Icons.speed_rounded,
+          title: Text(S.t('陀螺仪灵敏度')),
+          value: readSettingOrDefault(SettingsKeys.gyroSensitivity),
+          options: {
+            0.5: S.t('低'),
+            1.0: S.t('标准'),
+            2.0: S.t('高'),
+          },
+          fallbackLabel: S.t('标准'),
+          onChanged: (value) async {
+            await GStorage.putSetting(SettingsKeys.gyroSensitivity, value);
+            setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
+          leading: Icons.subtitles_rounded,
+          title: Text(S.t('锁屏显示字幕行')),
+          description: Text(S.t('锁屏媒体信息显示当前字幕，无字幕时显示集数')),
+          initialValue:
+              readSettingOrDefault(SettingsKeys.lockScreenSubtitleEnabled),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.lockScreenSubtitleEnabled,
+              value ??
+                  !readSettingOrDefault(
+                    SettingsKeys.lockScreenSubtitleEnabled,
+                  ),
+            );
+            setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
+          leading: Icons.headphones_rounded,
+          title: Text(S.t('耳机按键自定义')),
+          description: Text(
+            S.t('关闭时保持系统默认；开启后按下面映射执行（三击快退为上一集）'),
+          ),
+          initialValue: HeadsetKeys.enabled,
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.headsetKeysEnabled,
+              value ?? !HeadsetKeys.enabled,
+            );
+            setState(() {});
+          },
+        ),
+        for (final press in HeadsetPress.values)
+          SettingsDropdownTile<PlayerGestureAction>(
+            leading: Icons.headphones_rounded,
+            title: Text(_pressLabel(press)),
+            value: headsetMap.actionFor(press),
+            options: {
+              for (final action in headsetActions)
+                action: gestureActionLabel(action),
+            },
+            fallbackLabel: gestureActionLabel(headsetMap.actionFor(press)),
+            onChanged: (action) async {
+              await HeadsetKeys.save(headsetMap.withAction(press, action));
+              setState(() {});
+            },
+          ),
+        SettingsTile(
+          leading: AnikumoIcons.settings_backup_restore_rounded,
+          title: Text(S.t('恢复系统默认耳机按键')),
+          onPressed: (_) async {
+            await HeadsetKeys.resetToSystem();
+            setState(() {});
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// B332 (#27): smart speed switch + intensity. The
+/// player reads these live; manual speed pauses it.
+class SmartSpeedSettingsSection extends StatefulWidget {
+  const SmartSpeedSettingsSection({super.key});
+
+  @override
+  State<SmartSpeedSettingsSection> createState() =>
+      _SmartSpeedSettingsSectionState();
+}
+
+class _SmartSpeedSettingsSectionState
+    extends State<SmartSpeedSettingsSection> {
+  @override
+  Widget build(BuildContext context) {
+    final enabled = readSettingOrDefault(SettingsKeys.smartSpeedEnabled);
+    return SettingsSection(
+      title: Text(S.t('智能变速')),
+      tiles: [
+        SettingsTile.switchTile(
+          leading: Icons.speed_rounded,
+          title: Text(S.t('智能变速')),
+          description: Text(S.t('按弹幕密度判断：对话段降速、高潮段提速；手动设速后暂停，无弹幕数据时保持原速')),
+          initialValue: enabled,
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.smartSpeedEnabled,
+              value ?? !enabled,
+            );
+            setState(() {});
+          },
+        ),
+        SettingsDropdownTile<String>(
+          leading: Icons.tune_rounded,
+          title: Text(S.t('变速强度')),
+          value: readSettingOrDefault(SettingsKeys.smartSpeedIntensity),
+          options: {
+            'gentle': S.t('轻柔'),
+            'standard': S.t('标准'),
+            'strong': S.t('强力'),
+          },
+          fallbackLabel: S.t('标准'),
+          onChanged: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.smartSpeedIntensity,
+              value,
+            );
+            setState(() {});
+          },
         ),
       ],
     );

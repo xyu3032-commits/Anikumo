@@ -22,6 +22,7 @@ import 'package:anikumo/services/sync/lan_transfer.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/pages/discover/collections_export_section.dart';
 
 /// 本地备份/恢复 (hub 区三）: export the user's own data to one JSON
 /// file, or merge a previously exported file back in. Complements —
@@ -735,6 +736,9 @@ class _BackupPageState extends State<BackupPage> {
             icon: const Icon(AnikumoIcons.lan),
             label: Text(S.t('从局域网接收备份')),
           ),
+          const SizedBox(height: 10),
+          // Batch 324 (#11): four-zone collections export.
+          const CollectionsExportSection(),
           const SizedBox(height: StyleString.sectionSpace),
           // Batch 274 (#41): automatic backup schedule.
           GlassSurface(

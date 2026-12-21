@@ -77,6 +77,15 @@ class ToolboxPage extends StatelessWidget {
             subtitle: S.t('下载目录与并发选项'),
             onTap: () => context.pushNamed('/settings/download/'),
           ),
+          const EditorialHairline(),
+          EditorialIndexRow(
+            index: '08',
+            icon: AnikumoIcons.speed_rounded,
+            title: S.t('源站测速排行'),
+            subtitle: S.t('规则源与影视源响应时间与成功率排行'),
+            onTap: () =>
+                context.pushNamed('/settings/toolbox/source-speed'),
+          ),
         ],
       ),
     );
