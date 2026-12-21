@@ -144,67 +144,80 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
 
   Widget _batchBar(BuildContext context) {
     final theme = Theme.of(context);
+    final count = Text(
+      S.f('已选 {} 项', [_selectedIds.length]),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+    );
+    final actions = <Widget>[
+      TextButton(
+        onPressed: _batchBusy
+            ? null
+            : () => setState(() {
+                _selectedIds = BatchSelection.selectAll(
+                  collectController.collectibles.map((e) => e.bangumiItem.id),
+                );
+              }),
+        child: Text(S.t('全选')),
+      ),
+      MenuAnchor(
+        builder: (context, controller, _) => TextButton(
+          onPressed: _batchBusy || _selectedIds.isEmpty
+              ? null
+              : () =>
+                    controller.isOpen ? controller.close() : controller.open(),
+          child: Text(S.t('改状态')),
+        ),
+        menuChildren: [
+          for (final type in CollectType.values.where((t) => t.isCollected))
+            MenuItemButton(
+              onPressed: () => _batchSetType(type),
+              child: Text(S.t(type.label)),
+            ),
+        ],
+      ),
+      TextButton(
+        onPressed: _batchBusy || _selectedIds.isEmpty ? null : _batchRemove,
+        child: Text(
+          S.t('移除'),
+          style: TextStyle(color: theme.colorScheme.error),
+        ),
+      ),
+      IconButton(
+        tooltip: S.t('退出多选'),
+        onPressed: _batchBusy ? null : _exitSelection,
+        icon: const Icon(AnikumoIcons.close_rounded),
+      ),
+    ];
     return Material(
       color: theme.colorScheme.surfaceContainer,
       child: SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-          child: Row(
-            children: [
-              Text(
-                S.f('已选 {} 项', [_selectedIds.length]),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: _batchBusy
-                    ? null
-                    : () => setState(() {
-                        _selectedIds = BatchSelection.selectAll(
-                          collectController.collectibles.map(
-                            (e) => e.bangumiItem.id,
-                          ),
-                        );
-                      }),
-                child: Text(S.t('全选')),
-              ),
-              MenuAnchor(
-                builder: (context, controller, _) => TextButton(
-                  onPressed: _batchBusy || _selectedIds.isEmpty
-                      ? null
-                      : () => controller.isOpen
-                            ? controller.close()
-                            : controller.open(),
-                  child: Text(S.t('改状态')),
-                ),
-                menuChildren: [
-                  for (final type in CollectType.values.where(
-                    (t) => t.isCollected,
-                  ))
-                    MenuItemButton(
-                      onPressed: () => _batchSetType(type),
-                      child: Text(S.t(type.label)),
-                    ),
-                ],
-              ),
-              TextButton(
-                onPressed: _batchBusy || _selectedIds.isEmpty
-                    ? null
-                    : _batchRemove,
-                child: Text(
-                  S.t('移除'),
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-              ),
-              IconButton(
-                tooltip: S.t('退出多选'),
-                onPressed: _batchBusy ? null : _exitSelection,
-                icon: const Icon(AnikumoIcons.close_rounded),
-              ),
-            ],
+          // B346: count + three buttons + close overflow
+          // 320dp (and English labels at 1.3x) — stack
+          // the actions on their own row when narrow.
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth < 480
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      count,
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: actions,
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: count),
+                      ...actions,
+                    ],
+                  ),
           ),
         ),
       ),
@@ -333,21 +346,27 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                   const SizedBox(height: 4),
                   Row(
                     children: [
-                      Text(
-                        S.t('追番'),
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
+                      // B346: title shrinks before the fixed
+                      // action buttons overflow at 320dp/1.3x.
+                      Expanded(
+                        child: Text(
+                          S.t('追番'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.headlineMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                          ),
                         ),
                       ),
-                      const Spacer(),
                       IconButton(
                         tooltip: S.t('收藏分组'),
                         icon: const Icon(Icons.folder_outlined),
                         onPressed: () async {
                           await Navigator.of(context).push(
-                              MaterialPageRoute(
-                                  builder: (_) =>
-                                      const CollectGroupsPage()));
+                            MaterialPageRoute(
+                              builder: (_) => const CollectGroupsPage(),
+                            ),
+                          );
                           if (mounted) setState(() {});
                         },
                       ),
@@ -394,57 +413,63 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                 ],
               ),
             ),
-            Builder(builder: (context) {
-              final gs = CollectGroupsState.load();
-              if (gs.groups.isEmpty && gs.allTags.isEmpty) {
-                return const SizedBox.shrink();
-              }
-              return SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
-                child: Row(children: [
-                  ChoiceChip(
-                    label: Text(S.t('全部')),
-                    selected: _groupFilter == null && _tagFilter == null,
-                    onSelected: (_) => setState(() {
-                      _groupFilter = null;
-                      _tagFilter = null;
-                    }),
+            Builder(
+              builder: (context) {
+                final gs = CollectGroupsState.load();
+                if (gs.groups.isEmpty && gs.allTags.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                  child: Row(
+                    children: [
+                      ChoiceChip(
+                        label: Text(S.t('全部')),
+                        selected: _groupFilter == null && _tagFilter == null,
+                        onSelected: (_) => setState(() {
+                          _groupFilter = null;
+                          _tagFilter = null;
+                        }),
+                      ),
+                      for (final g in gs.groups) ...[
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: Text(g.name),
+                          selected: _groupFilter == g.id,
+                          onSelected: (on) => setState(() {
+                            _groupFilter = on ? g.id : null;
+                            _tagFilter = null;
+                          }),
+                        ),
+                      ],
+                      for (final t in gs.allTags) ...[
+                        const SizedBox(width: 8),
+                        ChoiceChip(
+                          label: Text('#$t'),
+                          selected: _tagFilter == t,
+                          onSelected: (on) => setState(() {
+                            _tagFilter = on ? t : null;
+                            _groupFilter = null;
+                          }),
+                        ),
+                      ],
+                    ],
                   ),
-                  for (final g in gs.groups) ...[
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text(g.name),
-                      selected: _groupFilter == g.id,
-                      onSelected: (on) => setState(() {
-                        _groupFilter = on ? g.id : null;
-                        _tagFilter = null;
-                      }),
-                    ),
-                  ],
-                  for (final t in gs.allTags) ...[
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: Text('#$t'),
-                      selected: _tagFilter == t,
-                      onSelected: (on) => setState(() {
-                        _tagFilter = on ? t : null;
-                        _groupFilter = null;
-                      }),
-                    ),
-                  ],
-                ]),
-              );
-            }),
+                );
+              },
+            ),
             Expanded(
               child: Observer(
                 builder: (context) => CollectLibraryView(
                   entries: collectController.collectibles
-                      .where((c) => CollectGroupsState.load().matches(
-                          CollectGroupsState.itemKey(
-                              'anime', c.bangumiItem.id),
+                      .where(
+                        (c) => CollectGroupsState.load().matches(
+                          CollectGroupsState.itemKey('anime', c.bangumiItem.id),
                           groupId: _groupFilter,
-                          tag: _tagFilter))
+                          tag: _tagFilter,
+                        ),
+                      )
                       .toList(),
                   // Batch 286 (#22): per-title watched
                   // episode counts for the progress line.

@@ -144,6 +144,10 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   bool get _pausedByDanmakuEdit =>
       _danmakuPauseTick == TimedShutdownService().expiryTicks.value;
   bool _holdResumeForDestinationSheet = false;
+  // B347: one danmaku submission at a time — a second tap
+  // (or Enter) while the destination sheet is up used to
+  // stack a second sheet and record/send the text twice.
+  bool _danmakuSubmitting = false;
 
   String? _cachedDanmakuColorHex;
   late Widget _cachedDanmakuOnIcon;
@@ -164,6 +168,22 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   }
 
   Future<void> _submitDanmakuText(String message) async {
+    if (_danmakuSubmitting) return;
+    // The send button sits in the field's suffix, which stays
+    // tappable while the field itself is disabled.
+    if (!playerController.danmaku.danmakuOn) {
+      AnikumoDialog.showToast(message: S.t('已关闭弹幕'));
+      return;
+    }
+    _danmakuSubmitting = true;
+    try {
+      await _submitDanmakuTextOnce(message);
+    } finally {
+      _danmakuSubmitting = false;
+    }
+  }
+
+  Future<void> _submitDanmakuTextOnce(String message) async {
     _holdResumeForDestinationSheet = true;
     textFieldFocus.unfocus();
 
@@ -269,9 +289,14 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         return PlayerPanelHoldFocusRegion(
           acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
           child: Container(
-            constraints: isDesktop()
-                ? const BoxConstraints(maxWidth: 500, maxHeight: 33)
-                : const BoxConstraints(maxHeight: 33),
+            constraints: BoxConstraints(
+              maxWidth: isDesktop() ? 500 : double.infinity,
+              // Batch 346: grow with font scale instead of
+              // clipping the text at 1.3x.
+              maxHeight:
+                  33 *
+                  MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.6),
+            ),
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: TextField(
               focusNode: textFieldFocus,
@@ -284,14 +309,16 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
               decoration: InputDecoration(
                 enabled: playerController.danmaku.danmakuOn,
                 filled: true,
-                fillColor: Colors.white38,
+                // Batch 346: dark fill — white38 under white
+                // text disappeared on bright frames.
+                fillColor: Colors.black38,
                 floatingLabelBehavior: FloatingLabelBehavior.never,
                 hintText: playerController.danmaku.danmakuOn
                     ? S.t('发个友善的弹幕见证当下')
                     : S.t('已关闭弹幕'),
                 hintStyle: TextStyle(
                   fontSize: isDesktop() ? 15 : 13,
-                  color: Colors.white60,
+                  color: Colors.white70,
                 ),
                 alignLabelWithHint: true,
                 contentPadding: EdgeInsets.symmetric(
@@ -299,6 +326,20 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                   horizontal: isDesktop() ? 8 : 12,
                 ),
                 border: OutlineInputBorder(
+                  borderSide: BorderSide.none,
+                  borderRadius: BorderRadius.all(
+                    Radius.circular(isDesktop() ? 8 : 20),
+                  ),
+                ),
+                // Keep the theme's input borders (now the
+                // dark immersive ones) off this pill field.
+                enabledBorder: OutlineInputBorder(
+                  borderSide: BorderSide.none,
+                  borderRadius: BorderRadius.all(
+                    Radius.circular(isDesktop() ? 8 : 20),
+                  ),
+                ),
+                focusedBorder: OutlineInputBorder(
                   borderSide: BorderSide.none,
                   borderRadius: BorderRadius.all(
                     Radius.circular(isDesktop() ? 8 : 20),
@@ -346,6 +387,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
 
   void _showForwardChange() {
     AnikumoDialog.show(
+      // Batch 346: without a context this captured the
+      // root (light app) theme over the dark player.
+      context: context,
       builder: (context) {
         var input = '';
         return AlertDialog(
@@ -495,8 +539,10 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
           left: 0,
           right: 0,
           child: _buildScrim(
-            height: 50,
-            colors: const [Colors.black45, Colors.transparent],
+            // Batch 346: black45 over a bright frame left
+            // the white top icons near 3:1 contrast.
+            height: 64,
+            colors: const [Color(0xA6000000), Colors.transparent],
             offset: _topOffsetAnimation,
           ),
         ),
@@ -505,8 +551,8 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
           left: 0,
           right: 0,
           child: _buildScrim(
-            height: 100,
-            colors: const [Colors.transparent, Colors.black45],
+            height: 120,
+            colors: const [Colors.transparent, Color(0xA6000000)],
             offset: _bottomOffsetAnimation,
           ),
         ),
@@ -991,6 +1037,13 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
               color: Colors.white,
               fontSize: !compact && isDesktop() ? 16 : 12,
               fontFeatures: [FontFeature.tabularFigures()],
+              shadows: const [
+                Shadow(
+                  color: Color(0x99000000),
+                  blurRadius: 6,
+                  offset: Offset(0, 1),
+                ),
+              ],
             ),
           ),
         ),
@@ -1036,629 +1089,660 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                   !playerController.panel.showVideoController)
               ? SystemMouseCursors.none
               : SystemMouseCursors.basic,
-          child: Row(
-            children: [
-              IconButton(
-                color: Colors.white,
-                icon: const Icon(AnikumoIcons.arrow_back_rounded),
-                tooltip: S.t('返回'),
-                onPressed: widget.onBackPressed,
-              ),
-              Expanded(
-                child: dtb.DragToMoveArea(
-                  child: compact
-                      ? const SizedBox(height: 40)
-                      : Text(
-                          ' ${videoPageController.title} [${videoPageController.roadList[videoPageController.selectedEpisode.road].identifier[videoPageController.selectedEpisode.episode - 1]}]',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: Theme.of(
-                              context,
-                            ).textTheme.titleMedium!.fontSize,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                ),
-              ),
-              _forwardButton(),
-              if (isDesktop())
-                PlayerScreenshotControls(
-                  controller: playerController.screenshots,
-                  onCapture: widget.handleScreenShot,
-                  onReview: widget.showScreenshotCandidates,
-                ),
-              if ((isDesktop() &&
-                      (compact || !videoPageController.isFullscreen)) ||
-                  Platform.isAndroid)
-                // Batch 113: long-press opens the PiP settings (mode,
-                // zone hiding, mute) without leaving the player.
-                // Batch 116: the long-press lives on the button
-                // itself — a GestureDetector wrapped around it lost
-                // the gesture arena to the player's own recognizers,
-                // so the settings often never opened.
-                IconButton(
-                  onLongPress: () => showPipSettingsSheet(context),
-                  onPressed: () async {
-                    if (isDesktop()) {
-                      if (videoPageController.isPip) {
-                        await PipUtils.exitDesktopPIPWindow();
-                      } else {
-                        await PipUtils.enterDesktopPIPWindow(
-                          width: playerController.debug.playerWidth,
-                          height: playerController.debug.playerHeight,
-                        );
-                      }
-                      videoPageController.isPip = !videoPageController.isPip;
-                      return;
-                    }
-                    if (GStorage.getSetting(SettingsKeys.pipInAppMode)) {
-                      // In-app mini player: leaving the page parks
-                      // playback in the floating window (the page's
-                      // exit path performs the handover).
-                      widget.onBackPressed();
-                      return;
-                    }
-                    await widget.enterAndroidPictureInPicture();
-                  },
-                  // Batch 297 (#27): on desktop this is
-                  // the mini window mode.
-                  tooltip: isDesktop()
-                      ? (videoPageController.isPip
-                            ? S.t('退出迷你模式')
-                            : S.t('迷你模式'))
-                      : S.t('画中画'),
-                  icon: const Icon(
-                    AnikumoIcons.picture_in_picture,
-                    color: Colors.white,
-                  ),
-                ),
-              if (compact) _buildDanmakuToggleButton(context),
-              // Batch 277 (#1): play queue. Online anime
-              // sessions only — queue entries resolve
-              // through the anime source/history path.
-              if (!videoPageController.isExternalPlayback &&
-                  !videoPageController.isOfflineMode)
+          // Batch 346: compact top row holds up to eight
+          // icon buttons; at the default 48dp that is
+          // 384dp and overflows a 360dp portrait player.
+          child: IconButtonTheme(
+            data: IconButtonThemeData(
+              style: compact
+                  ? IconButton.styleFrom(
+                      minimumSize: const Size(40, 48),
+                      padding: EdgeInsets.zero,
+                      // Without this the padded tap target
+                      // still enforces 48dp wide.
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    )
+                  : null,
+            ),
+            child: Row(
+              children: [
                 IconButton(
                   color: Colors.white,
-                  icon: const Icon(AnikumoIcons.playlist_play_rounded),
-                  tooltip: S.t('播放队列'),
-                  onPressed: () => showPlayQueueSheet(
-                    context,
-                    currentBangumiId: videoPageController.bangumiItem.id,
-                    currentAdapterName: videoPageController.currentPlugin.name,
-                    changeEpisode: widget.changeEpisode,
+                  icon: const Icon(AnikumoIcons.arrow_back_rounded),
+                  tooltip: S.t('返回'),
+                  onPressed: widget.onBackPressed,
+                ),
+                Expanded(
+                  child: dtb.DragToMoveArea(
+                    child: compact
+                        ? const SizedBox(height: 40)
+                        : Text(
+                            ' ${videoPageController.title} [${videoPageController.roadList[videoPageController.selectedEpisode.road].identifier[videoPageController.selectedEpisode.episode - 1]}]',
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: Theme.of(
+                                context,
+                              ).textTheme.titleMedium!.fontSize,
+                              overflow: TextOverflow.ellipsis,
+                              shadows: const [
+                                Shadow(
+                                  color: Color(0x99000000),
+                                  blurRadius: 6,
+                                  offset: Offset(0, 1),
+                                ),
+                              ],
+                            ),
+                          ),
                   ),
                 ),
-              // Batch 285 (#5): audio-only mode toggle.
-              // Highlighted while the video track is off.
-              Observer(
-                builder: (context) {
-                  final audioMode = playerController.panel.audioMode;
-                  return IconButton(
-                    color: audioMode
-                        ? Theme.of(context).colorScheme.primary
-                        : Colors.white,
-                    icon: const Icon(AnikumoIcons.headphones_rounded),
-                    tooltip: S.t('音频模式'),
-                    onPressed: () => playerController.setAudioMode(!audioMode),
-                  );
-                },
-              ),
-              PlayerPanelHoldCollectButton(
-                acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
-                bangumiItem: videoPageController.bangumiItem,
-              ),
-              PlayerPanelHoldMenuAnchor(
-                acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
-                onVisibilityChanged: widget.onMenuVisibilityChanged,
-                builder: (context, toggle) {
-                  return IconButton(
-                    onPressed: toggle,
-                    tooltip: S.t('更多选项'),
+                _forwardButton(),
+                if (isDesktop())
+                  PlayerScreenshotControls(
+                    controller: playerController.screenshots,
+                    onCapture: widget.handleScreenShot,
+                    onReview: widget.showScreenshotCandidates,
+                  ),
+                if ((isDesktop() &&
+                        (compact || !videoPageController.isFullscreen)) ||
+                    Platform.isAndroid)
+                  // Batch 113: long-press opens the PiP settings (mode,
+                  // zone hiding, mute) without leaving the player.
+                  // Batch 116: the long-press lives on the button
+                  // itself — a GestureDetector wrapped around it lost
+                  // the gesture arena to the player's own recognizers,
+                  // so the settings often never opened.
+                  IconButton(
+                    onLongPress: () => showPipSettingsSheet(context),
+                    onPressed: () async {
+                      if (isDesktop()) {
+                        if (videoPageController.isPip) {
+                          await PipUtils.exitDesktopPIPWindow();
+                        } else {
+                          await PipUtils.enterDesktopPIPWindow(
+                            width: playerController.debug.playerWidth,
+                            height: playerController.debug.playerHeight,
+                          );
+                        }
+                        videoPageController.isPip = !videoPageController.isPip;
+                        return;
+                      }
+                      if (GStorage.getSetting(SettingsKeys.pipInAppMode)) {
+                        // In-app mini player: leaving the page parks
+                        // playback in the floating window (the page's
+                        // exit path performs the handover).
+                        widget.onBackPressed();
+                        return;
+                      }
+                      await widget.enterAndroidPictureInPicture();
+                    },
+                    // Batch 297 (#27): on desktop this is
+                    // the mini window mode.
+                    tooltip: isDesktop()
+                        ? (videoPageController.isPip
+                              ? S.t('退出迷你模式')
+                              : S.t('迷你模式'))
+                        : S.t('画中画'),
                     icon: const Icon(
-                      AnikumoIcons.more_vert,
+                      AnikumoIcons.picture_in_picture,
                       color: Colors.white,
                     ),
-                  );
-                },
-                menuChildren: [
-                  if (compact) ...[
-                    SubmenuButton(
-                      menuChildren: _aspectRatioItems,
-                      child: Text(S.t('视频比例')),
-                    ),
-                    SubmenuButton(
-                      menuChildren: _speedItems,
-                      child: Text(S.t('倍速')),
-                    ),
-                    SubmenuButton(
-                      menuChildren: _superResolutionItems,
-                      child: Text(S.t('超分辨率')),
-                    ),
-                    _syncPlayMenuItem,
-                  ],
-                  AnikumoMenuItem(
-                    onPressed: widget.showDanmakuSwitch,
-                    label: S.t('弹幕切换'),
                   ),
-                  if (widget.showSourceSwitch != null)
-                    AnikumoMenuItem(
-                      onPressed: widget.showSourceSwitch!,
-                      label: S.t('切换片源'),
-                    ),
-                  _playerEnhanceMenuItem,
-                  if (compact) _danmakuSettingsMenuItem,
-                  AnikumoMenuItem(
-                    onPressed: widget.showVideoInfo,
-                    label: S.t('视频详情'),
-                  ),
-                  // Batch 321 (#4): AI episode summary.
-                  AnikumoMenuItem(
-                    onPressed: () => EpisodeSummarySheet.show(
+                if (compact) _buildDanmakuToggleButton(context),
+                // Batch 277 (#1): play queue. Online anime
+                // sessions only — queue entries resolve
+                // through the anime source/history path.
+                if (!videoPageController.isExternalPlayback &&
+                    !videoPageController.isOfflineMode)
+                  IconButton(
+                    color: Colors.white,
+                    icon: const Icon(AnikumoIcons.playlist_play_rounded),
+                    tooltip: S.t('播放队列'),
+                    onPressed: () => showPlayQueueSheet(
                       context,
-                      title: videoPageController.bangumiItem.nameCn.isEmpty
-                          ? videoPageController.bangumiItem.name
-                          : videoPageController.bangumiItem.nameCn,
-                      episodeLabel: S.f('第{}集', [
-                        videoPageController.selectedEpisode.episode,
-                      ]),
-                      summary: videoPageController.bangumiItem.summary,
-                      danmakuEntries: [
-                        for (final list
-                            in playerController.danmaku.danDanmakus.values)
-                          ...list,
-                      ],
-                      subtitleFilePath: playerController.subtitleFilePath,
+                      currentBangumiId: videoPageController.bangumiItem.id,
+                      currentAdapterName:
+                          videoPageController.currentPlugin.name,
+                      changeEpisode: widget.changeEpisode,
                     ),
-                    label: S.t('AI 总结本集'),
                   ),
-                  if (!playerController.isPrivateStream)
+                // Batch 285 (#5): audio-only mode toggle.
+                // Highlighted while the video track is off.
+                Observer(
+                  builder: (context) {
+                    final audioMode = playerController.panel.audioMode;
+                    return IconButton(
+                      color: audioMode
+                          ? Theme.of(context).colorScheme.primary
+                          : Colors.white,
+                      icon: const Icon(AnikumoIcons.headphones_rounded),
+                      tooltip: S.t('音频模式'),
+                      onPressed: () =>
+                          playerController.setAudioMode(!audioMode),
+                    );
+                  },
+                ),
+                PlayerPanelHoldCollectButton(
+                  acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
+                  bangumiItem: videoPageController.bangumiItem,
+                ),
+                PlayerPanelHoldMenuAnchor(
+                  acquirePlayerPanelHold: widget.acquirePlayerPanelHold,
+                  onVisibilityChanged: widget.onMenuVisibilityChanged,
+                  builder: (context, toggle) {
+                    return IconButton(
+                      onPressed: toggle,
+                      tooltip: S.t('更多选项'),
+                      icon: const Icon(
+                        AnikumoIcons.more_vert,
+                        color: Colors.white,
+                      ),
+                    );
+                  },
+                  menuChildren: [
+                    if (compact) ...[
+                      SubmenuButton(
+                        menuChildren: _aspectRatioItems,
+                        child: Text(S.t('视频比例')),
+                      ),
+                      SubmenuButton(
+                        menuChildren: _speedItems,
+                        child: Text(S.t('倍速')),
+                      ),
+                      SubmenuButton(
+                        menuChildren: _superResolutionItems,
+                        child: Text(S.t('超分辨率')),
+                      ),
+                      _syncPlayMenuItem,
+                    ],
                     AnikumoMenuItem(
-                      onPressed: () {
-                        // Batch 309 (#1): renderers fetch the
-                        // URL themselves — local files, private
-                        // streams and Referer-gated sources
-                        // cannot cast, and say why.
-                        final blocker = castBlocker(
-                          videoUrl: playerController.videoUrl,
-                          isLocalPlayback: playerController.isLocalPlayback,
-                          isPrivateStream: playerController.isPrivateStream,
-                          referer: playerController.referer,
-                        );
-                        if (blocker != null) {
-                          AnikumoDialog.showToast(
-                            message: switch (blocker) {
-                              CastBlocker.localFile => S.t(
-                                '本地文件无法投屏，电视读不到手机里的文件',
-                              ),
-                              CastBlocker.privateStream => S.t('该线路无法投屏'),
-                              CastBlocker.needsReferer => S.t(
-                                '该线路需要来源验证，电视无法直接播放，不能投屏',
-                              ),
-                              CastBlocker.notHttp => S.t('该线路不是可投屏的网络地址'),
-                            },
+                      onPressed: widget.showDanmakuSwitch,
+                      label: S.t('弹幕切换'),
+                    ),
+                    if (widget.showSourceSwitch != null)
+                      AnikumoMenuItem(
+                        onPressed: widget.showSourceSwitch!,
+                        label: S.t('切换片源'),
+                      ),
+                    _playerEnhanceMenuItem,
+                    if (compact) _danmakuSettingsMenuItem,
+                    AnikumoMenuItem(
+                      onPressed: widget.showVideoInfo,
+                      label: S.t('视频详情'),
+                    ),
+                    // Batch 321 (#4): AI episode summary.
+                    AnikumoMenuItem(
+                      onPressed: () => EpisodeSummarySheet.show(
+                        context,
+                        title: videoPageController.bangumiItem.nameCn.isEmpty
+                            ? videoPageController.bangumiItem.name
+                            : videoPageController.bangumiItem.nameCn,
+                        episodeLabel: S.f('第{}集', [
+                          videoPageController.selectedEpisode.episode,
+                        ]),
+                        summary: videoPageController.bangumiItem.summary,
+                        danmakuEntries: [
+                          for (final list
+                              in playerController.danmaku.danDanmakus.values)
+                            ...list,
+                        ],
+                        subtitleFilePath: playerController.subtitleFilePath,
+                      ),
+                      label: S.t('AI 总结本集'),
+                    ),
+                    if (!playerController.isPrivateStream)
+                      AnikumoMenuItem(
+                        onPressed: () {
+                          // Batch 309 (#1): renderers fetch the
+                          // URL themselves — local files, private
+                          // streams and Referer-gated sources
+                          // cannot cast, and say why.
+                          final blocker = castBlocker(
+                            videoUrl: playerController.videoUrl,
+                            isLocalPlayback: playerController.isLocalPlayback,
+                            isPrivateStream: playerController.isPrivateStream,
+                            referer: playerController.referer,
                           );
-                          return;
-                        }
-                        final needRestart = playerController.playback.playing;
-                        final position =
-                            playerController.playback.currentPosition;
-                        playerController.pause();
-                        showCastSheet(
-                          context,
-                          videoUrl: playerController.videoUrl,
-                          title: playerController.mediaTitle,
-                          startPosition: position,
-                        ).whenComplete(() {
-                          if (mounted && needRestart) {
-                            playerController.play();
+                          if (blocker != null) {
+                            AnikumoDialog.showToast(
+                              message: switch (blocker) {
+                                CastBlocker.localFile => S.t(
+                                  '本地文件无法投屏，电视读不到手机里的文件',
+                                ),
+                                CastBlocker.privateStream => S.t('该线路无法投屏'),
+                                CastBlocker.needsReferer => S.t(
+                                  '该线路需要来源验证，电视无法直接播放，不能投屏',
+                                ),
+                                CastBlocker.notHttp => S.t('该线路不是可投屏的网络地址'),
+                              },
+                            );
+                            return;
                           }
-                        });
-                      },
-                      label: S.t('远程投屏'),
-                    ),
-                  if (!playerController.isPrivateStream)
+                          final needRestart = playerController.playback.playing;
+                          final position =
+                              playerController.playback.currentPosition;
+                          playerController.pause();
+                          showCastSheet(
+                            context,
+                            videoUrl: playerController.videoUrl,
+                            title: playerController.mediaTitle,
+                            startPosition: position,
+                          ).whenComplete(() {
+                            if (mounted && needRestart) {
+                              playerController.play();
+                            }
+                          });
+                        },
+                        label: S.t('远程投屏'),
+                      ),
+                    if (!playerController.isPrivateStream)
+                      AnikumoMenuItem(
+                        onPressed: playerController.launchExternalPlayer,
+                        label: S.t('外部播放'),
+                      ),
+                    // Batch 273 (#8, #51): subtitle tracks.
                     AnikumoMenuItem(
-                      onPressed: playerController.launchExternalPlayer,
-                      label: S.t('外部播放'),
-                    ),
-                  // Batch 273 (#8, #51): subtitle tracks.
-                  AnikumoMenuItem(
-                    onPressed: () => showSubtitleSheet(
-                      context,
-                      playerController: playerController,
-                    ),
-                    label: S.t('字幕'),
-                  ),
-                  // Batch 273 (#52): audio equalizer.
-                  AnikumoMenuItem(
-                    onPressed: () => showAudioEqSheet(
-                      context,
-                      playerController: playerController,
-                    ),
-                    label: S.t('音频均衡器'),
-                  ),
-                  // Batch 299 (#22): clarity selection.
-                  AnikumoMenuItem(
-                    onPressed: () => showVideoQualitySheet(
-                      context,
-                      playerController: playerController,
-                    ),
-                    label: S.t('清晰度'),
-                  ),
-                  // Batch 273 (#12): timestamp bookmarks.
-                  AnikumoMenuItem(
-                    onPressed: () {
-                      final selection = videoPageController.playbackEpisode;
-                      final episodeRef = videoPageController.resolveEpisode(
-                        selection,
-                      );
-                      final label =
-                          episodeRef?.displayTitle ??
-                          S.f('第 {} 集', [selection.episode]);
-                      final workId = videoPageController.bangumiItem.id > 0
-                          ? 'anime:${videoPageController.bangumiItem.id}'
-                          : 'ext:${videoPageController.title}';
-                      showVideoBookmarksSheet(
+                      onPressed: () => showSubtitleSheet(
                         context,
                         playerController: playerController,
-                        episodeKey: '$workId:$label',
-                        episodeLabel: label,
-                      );
-                    },
-                    label: S.t('时间点书签'),
-                  ),
-                  // Batch 273 (#10): GIF recording.
-                  AnikumoMenuItem(
-                    onPressed: widget.handleRecordGif,
-                    label: S.t('录制 GIF'),
-                  ),
-                  // Batch 277 (#2): A-B segment loop. The
-                  // submenu label mirrors the armed points
-                  // so the state is visible before opening.
-                  SubmenuButton(
-                    menuChildren: [
-                      AnikumoMenuItem(
-                        onPressed: playerController.playback.setAbLoopA,
-                        label: S.t('设为 A 点'),
                       ),
-                      AnikumoMenuItem(
-                        onPressed: playerController.playback.setAbLoopB,
-                        label: S.t('设为 B 点'),
-                      ),
-                      AnikumoMenuItem(
-                        onPressed: playerController.playback.clearAbLoop,
-                        label: S.t('清除 AB 点'),
-                      ),
-                    ],
-                    child: Observer(
-                      builder: (_) {
-                        final a = playerController.playback.abLoopA;
-                        final b = playerController.playback.abLoopB;
-                        return Text(
-                          a == null
-                              ? S.t('AB 循环')
-                              : b == null
-                              ? S.f('AB 循环 · A {}', [durationToString(a)])
-                              : S.f('AB 循环 · {} - {}', [
-                                  durationToString(a),
-                                  durationToString(b),
-                                ]),
-                        );
-                      },
+                      label: S.t('字幕'),
                     ),
-                  ),
-                  // Batch 309 (#3): AB sentence loop （精听）.
-                  AnikumoMenuItem(
-                    onPressed: () => showSentenceLoopSheet(
-                      context,
-                      playerController: playerController,
+                    // Batch 273 (#52): audio equalizer.
+                    AnikumoMenuItem(
+                      onPressed: () => showAudioEqSheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('音频均衡器'),
                     ),
-                    label: S.t('AB 精听'),
-                  ),
-                  // Batch 277 (#4): accidental-touch lock.
-                  // The unlock path is the hold chip on the
-                  // touch-lock overlay, not this menu.
-                  AnikumoMenuItem(
-                    onPressed: () {
-                      playerController.panel.touchLocked = true;
-                    },
-                    label: S.t('锁定触控'),
-                  ),
-                  // Batch 289 (#7): hand the current
-                  // stopping point to another device on
-                  // the LAN. Online anime sessions only —
-                  // offline records send from the history
-                  // list, where the record is authoritative.
-                  if (!videoPageController.isExternalPlayback &&
-                      !videoPageController.isOfflineMode &&
-                      videoPageController.bangumiItem.id > 0)
+                    // Batch 299 (#22): clarity selection.
+                    AnikumoMenuItem(
+                      onPressed: () => showVideoQualitySheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('清晰度'),
+                    ),
+                    // Batch 273 (#12): timestamp bookmarks.
                     AnikumoMenuItem(
                       onPressed: () {
                         final selection = videoPageController.playbackEpisode;
                         final episodeRef = videoPageController.resolveEpisode(
                           selection,
                         );
-                        showLanHandoffSendDialog(
+                        final label =
+                            episodeRef?.displayTitle ??
+                            S.f('第 {} 集', [selection.episode]);
+                        final workId = videoPageController.bangumiItem.id > 0
+                            ? 'anime:${videoPageController.bangumiItem.id}'
+                            : 'ext:${videoPageController.title}';
+                        showVideoBookmarksSheet(
                           context,
-                          LanHandoffPayload(
-                            bangumiId: videoPageController.bangumiItem.id,
-                            name: videoPageController.bangumiItem.name,
-                            nameCn: videoPageController.bangumiItem.nameCn,
-                            image:
-                                videoPageController
-                                    .bangumiItem
-                                    .images['large'] ??
-                                '',
-                            adapterName: videoPageController.currentPlugin.name,
-                            lastSrc: videoPageController.src,
-                            entryKind: HistoryEntryKind.online,
-                            episodePageUrl:
-                                videoPageController
-                                    .currentHistoryIdentity
-                                    ?.episodePageUrl ??
-                                '',
-                            episode: selection.episode,
-                            episodeName: episodeRef?.displayTitle ?? '',
-                            positionSeconds: playerController
-                                .playback
-                                .playerPosition
-                                .inSeconds,
-                          ),
+                          playerController: playerController,
+                          episodeKey: '$workId:$label',
+                          episodeLabel: label,
                         );
                       },
-                      label: S.t('发送到设备'),
+                      label: S.t('时间点书签'),
                     ),
-                  // Batch 285 (#13): eye-care warm filter
-                  // quick switch; the choice persists as
-                  // the default level in settings.
-                  SubmenuButton(
-                    menuChildren: [
-                      for (final level in [0, 1, 2, 3])
-                        AnikumoMenuItem(
-                          onPressed: () =>
-                              playerController.setEyeCareLevel(level),
-                          label: switch (level) {
-                            1 => S.t('弱'),
-                            2 => S.t('中'),
-                            3 => S.t('强'),
-                            _ => S.t('关闭'),
-                          },
-                          selected:
-                              playerController.panel.eyeCareLevel == level,
-                        ),
-                    ],
-                    child: Observer(
-                      builder: (_) => Text(
-                        playerController.panel.eyeCareLevel == 0
-                            ? S.t('护眼滤镜')
-                            : S.f('护眼滤镜 · {}', [
-                                switch (playerController.panel.eyeCareLevel) {
-                                  1 => S.t('弱'),
-                                  2 => S.t('中'),
-                                  _ => S.t('强'),
-                                },
-                              ]),
-                      ),
+                    // Batch 273 (#10): GIF recording.
+                    AnikumoMenuItem(
+                      onPressed: widget.handleRecordGif,
+                      label: S.t('录制 GIF'),
                     ),
-                  ),
-                  // Batch 314 (#27): VR split-screen mode.
-                  // IPD / picture scale / barrel are
-                  // persisted presets; the mode itself is
-                  // per-session and starts off.
-                  SubmenuButton(
-                    menuChildren: [
-                      AnikumoMenuItem(
-                        onPressed: () => playerController.vrEnabled.value =
-                            !playerController.vrEnabled.value,
-                        label: playerController.vrEnabled.value
-                            ? S.t('退出 VR 模式')
-                            : S.t('进入 VR 模式'),
-                        selected: playerController.vrEnabled.value,
-                      ),
-                      for (final ipd in [-0.5, 0.0, 0.5])
+                    // Batch 277 (#2): A-B segment loop. The
+                    // submenu label mirrors the armed points
+                    // so the state is visible before opening.
+                    SubmenuButton(
+                      menuChildren: [
                         AnikumoMenuItem(
-                          onPressed: () => GStorage.putSetting(
-                            SettingsKeys.vrIpdOffset,
-                            ipd,
-                          ),
-                          label: S.f('瞳距 {}', [
-                            ipd == 0
-                                ? S.t('标准')
-                                : ipd < 0
-                                ? S.t('窄')
-                                : S.t('宽'),
-                          ]),
-                          selected:
-                              GStorage.getSetting(SettingsKeys.vrIpdOffset) ==
-                              ipd,
+                          onPressed: playerController.playback.setAbLoopA,
+                          label: S.t('设为 A 点'),
                         ),
-                      for (final scale in [0.7, 0.85, 1.0])
                         AnikumoMenuItem(
-                          onPressed: () => GStorage.putSetting(
-                            SettingsKeys.vrScreenScale,
-                            scale,
-                          ),
-                          label: S.f('画面大小 {}%', [(scale * 100).round()]),
-                          selected:
-                              GStorage.getSetting(SettingsKeys.vrScreenScale) ==
-                              scale,
+                          onPressed: playerController.playback.setAbLoopB,
+                          label: S.t('设为 B 点'),
                         ),
-                      AnikumoMenuItem(
-                        onPressed: () => GStorage.putSetting(
-                          SettingsKeys.vrBarrelDistortion,
-                          !GStorage.getSetting(SettingsKeys.vrBarrelDistortion),
+                        AnikumoMenuItem(
+                          onPressed: playerController.playback.clearAbLoop,
+                          label: S.t('清除 AB 点'),
                         ),
-                        label: S.t('桶形畸变校正'),
-                        selected: GStorage.getSetting(
-                          SettingsKeys.vrBarrelDistortion,
-                        ),
-                      ),
-                    ],
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: playerController.vrEnabled,
-                      builder: (_, vr, _) =>
-                          Text(vr ? S.t('VR 模式 · 开') : S.t('VR 模式')),
-                    ),
-                  ),
-                  // Batch 314 (#31): gyro parallax.
-                  SubmenuButton(
-                    menuChildren: [
-                      AnikumoMenuItem(
-                        onPressed: () {
-                          final next =
-                              !playerController.gyroParallaxEnabled.value;
-                          playerController.gyroParallaxEnabled.value = next;
-                          GStorage.putSetting(
-                            SettingsKeys.gyroParallaxEnabled,
-                            next,
+                      ],
+                      child: Observer(
+                        builder: (_) {
+                          final a = playerController.playback.abLoopA;
+                          final b = playerController.playback.abLoopB;
+                          return Text(
+                            a == null
+                                ? S.t('AB 循环')
+                                : b == null
+                                ? S.f('AB 循环 · A {}', [durationToString(a)])
+                                : S.f('AB 循环 · {} - {}', [
+                                    durationToString(a),
+                                    durationToString(b),
+                                  ]),
                           );
                         },
-                        label: playerController.gyroParallaxEnabled.value
-                            ? S.t('关闭陀螺仪视角')
-                            : S.t('开启陀螺仪视角'),
-                        selected: playerController.gyroParallaxEnabled.value,
                       ),
-                      for (final sensitivity in [0.5, 1.0, 2.0])
+                    ),
+                    // Batch 309 (#3): AB sentence loop （精听）.
+                    AnikumoMenuItem(
+                      onPressed: () => showSentenceLoopSheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('AB 精听'),
+                    ),
+                    // Batch 277 (#4): accidental-touch lock.
+                    // The unlock path is the hold chip on the
+                    // touch-lock overlay, not this menu.
+                    AnikumoMenuItem(
+                      onPressed: () {
+                        playerController.panel.touchLocked = true;
+                      },
+                      label: S.t('锁定触控'),
+                    ),
+                    // Batch 289 (#7): hand the current
+                    // stopping point to another device on
+                    // the LAN. Online anime sessions only —
+                    // offline records send from the history
+                    // list, where the record is authoritative.
+                    if (!videoPageController.isExternalPlayback &&
+                        !videoPageController.isOfflineMode &&
+                        videoPageController.bangumiItem.id > 0)
+                      AnikumoMenuItem(
+                        onPressed: () {
+                          final selection = videoPageController.playbackEpisode;
+                          final episodeRef = videoPageController.resolveEpisode(
+                            selection,
+                          );
+                          showLanHandoffSendDialog(
+                            context,
+                            LanHandoffPayload(
+                              bangumiId: videoPageController.bangumiItem.id,
+                              name: videoPageController.bangumiItem.name,
+                              nameCn: videoPageController.bangumiItem.nameCn,
+                              image:
+                                  videoPageController
+                                      .bangumiItem
+                                      .images['large'] ??
+                                  '',
+                              adapterName:
+                                  videoPageController.currentPlugin.name,
+                              lastSrc: videoPageController.src,
+                              entryKind: HistoryEntryKind.online,
+                              episodePageUrl:
+                                  videoPageController
+                                      .currentHistoryIdentity
+                                      ?.episodePageUrl ??
+                                  '',
+                              episode: selection.episode,
+                              episodeName: episodeRef?.displayTitle ?? '',
+                              positionSeconds: playerController
+                                  .playback
+                                  .playerPosition
+                                  .inSeconds,
+                            ),
+                          );
+                        },
+                        label: S.t('发送到设备'),
+                      ),
+                    // Batch 285 (#13): eye-care warm filter
+                    // quick switch; the choice persists as
+                    // the default level in settings.
+                    SubmenuButton(
+                      menuChildren: [
+                        for (final level in [0, 1, 2, 3])
+                          AnikumoMenuItem(
+                            onPressed: () =>
+                                playerController.setEyeCareLevel(level),
+                            label: switch (level) {
+                              1 => S.t('弱'),
+                              2 => S.t('中'),
+                              3 => S.t('强'),
+                              _ => S.t('关闭'),
+                            },
+                            selected:
+                                playerController.panel.eyeCareLevel == level,
+                          ),
+                      ],
+                      child: Observer(
+                        builder: (_) => Text(
+                          playerController.panel.eyeCareLevel == 0
+                              ? S.t('护眼滤镜')
+                              : S.f('护眼滤镜 · {}', [
+                                  switch (playerController.panel.eyeCareLevel) {
+                                    1 => S.t('弱'),
+                                    2 => S.t('中'),
+                                    _ => S.t('强'),
+                                  },
+                                ]),
+                        ),
+                      ),
+                    ),
+                    // Batch 314 (#27): VR split-screen mode.
+                    // IPD / picture scale / barrel are
+                    // persisted presets; the mode itself is
+                    // per-session and starts off.
+                    SubmenuButton(
+                      menuChildren: [
+                        AnikumoMenuItem(
+                          onPressed: () => playerController.vrEnabled.value =
+                              !playerController.vrEnabled.value,
+                          label: playerController.vrEnabled.value
+                              ? S.t('退出 VR 模式')
+                              : S.t('进入 VR 模式'),
+                          selected: playerController.vrEnabled.value,
+                        ),
+                        for (final ipd in [-0.5, 0.0, 0.5])
+                          AnikumoMenuItem(
+                            onPressed: () => GStorage.putSetting(
+                              SettingsKeys.vrIpdOffset,
+                              ipd,
+                            ),
+                            label: S.f('瞳距 {}', [
+                              ipd == 0
+                                  ? S.t('标准')
+                                  : ipd < 0
+                                  ? S.t('窄')
+                                  : S.t('宽'),
+                            ]),
+                            selected:
+                                GStorage.getSetting(SettingsKeys.vrIpdOffset) ==
+                                ipd,
+                          ),
+                        for (final scale in [0.7, 0.85, 1.0])
+                          AnikumoMenuItem(
+                            onPressed: () => GStorage.putSetting(
+                              SettingsKeys.vrScreenScale,
+                              scale,
+                            ),
+                            label: S.f('画面大小 {}%', [(scale * 100).round()]),
+                            selected:
+                                GStorage.getSetting(
+                                  SettingsKeys.vrScreenScale,
+                                ) ==
+                                scale,
+                          ),
                         AnikumoMenuItem(
                           onPressed: () => GStorage.putSetting(
-                            SettingsKeys.gyroSensitivity,
-                            sensitivity,
+                            SettingsKeys.vrBarrelDistortion,
+                            !GStorage.getSetting(
+                              SettingsKeys.vrBarrelDistortion,
+                            ),
                           ),
-                          label: S.f('灵敏度 {}', [
-                            sensitivity == 1
-                                ? S.t('标准')
-                                : sensitivity < 1
-                                ? S.t('低')
-                                : S.t('高'),
-                          ]),
-                          selected:
-                              GStorage.getSetting(
-                                SettingsKeys.gyroSensitivity,
-                              ) ==
-                              sensitivity,
+                          label: S.t('桶形畸变校正'),
+                          selected: GStorage.getSetting(
+                            SettingsKeys.vrBarrelDistortion,
+                          ),
                         ),
-                      AnikumoMenuItem(
-                        onPressed: () =>
-                            playerController.gyroRecenterTick.value++,
-                        label: S.t('视角回正'),
+                      ],
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: playerController.vrEnabled,
+                        builder: (_, vr, _) =>
+                            Text(vr ? S.t('VR 模式 · 开') : S.t('VR 模式')),
                       ),
-                    ],
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: playerController.gyroParallaxEnabled,
-                      builder: (_, gyro, _) =>
-                          Text(gyro ? S.t('陀螺仪视角 · 开') : S.t('陀螺仪视角')),
                     ),
-                  ),
-                  // Batch 314 (#29): lock-screen subtitle.
-                  AnikumoMenuItem(
-                    onPressed: () => GStorage.putSetting(
-                      SettingsKeys.lockScreenSubtitleEnabled,
-                      !GStorage.getSetting(
+                    // Batch 314 (#31): gyro parallax.
+                    SubmenuButton(
+                      menuChildren: [
+                        AnikumoMenuItem(
+                          onPressed: () {
+                            final next =
+                                !playerController.gyroParallaxEnabled.value;
+                            playerController.gyroParallaxEnabled.value = next;
+                            GStorage.putSetting(
+                              SettingsKeys.gyroParallaxEnabled,
+                              next,
+                            );
+                          },
+                          label: playerController.gyroParallaxEnabled.value
+                              ? S.t('关闭陀螺仪视角')
+                              : S.t('开启陀螺仪视角'),
+                          selected: playerController.gyroParallaxEnabled.value,
+                        ),
+                        for (final sensitivity in [0.5, 1.0, 2.0])
+                          AnikumoMenuItem(
+                            onPressed: () => GStorage.putSetting(
+                              SettingsKeys.gyroSensitivity,
+                              sensitivity,
+                            ),
+                            label: S.f('灵敏度 {}', [
+                              sensitivity == 1
+                                  ? S.t('标准')
+                                  : sensitivity < 1
+                                  ? S.t('低')
+                                  : S.t('高'),
+                            ]),
+                            selected:
+                                GStorage.getSetting(
+                                  SettingsKeys.gyroSensitivity,
+                                ) ==
+                                sensitivity,
+                          ),
+                        AnikumoMenuItem(
+                          onPressed: () =>
+                              playerController.gyroRecenterTick.value++,
+                          label: S.t('视角回正'),
+                        ),
+                      ],
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: playerController.gyroParallaxEnabled,
+                        builder: (_, gyro, _) =>
+                            Text(gyro ? S.t('陀螺仪视角 · 开') : S.t('陀螺仪视角')),
+                      ),
+                    ),
+                    // Batch 314 (#29): lock-screen subtitle.
+                    AnikumoMenuItem(
+                      onPressed: () => GStorage.putSetting(
+                        SettingsKeys.lockScreenSubtitleEnabled,
+                        !GStorage.getSetting(
+                          SettingsKeys.lockScreenSubtitleEnabled,
+                        ),
+                      ),
+                      label: S.t('锁屏显示字幕行'),
+                      selected: GStorage.getSetting(
                         SettingsKeys.lockScreenSubtitleEnabled,
                       ),
                     ),
-                    label: S.t('锁屏显示字幕行'),
-                    selected: GStorage.getSetting(
-                      SettingsKeys.lockScreenSubtitleEnabled,
-                    ),
-                  ),
-                  SubmenuButton(
-                    menuChildren: [
-                      AnikumoMenuItem(
-                        onPressed: TimedShutdownService().cancel,
-                        label: S.t('不开启'),
-                        selected: !TimedShutdownService().isActive,
-                      ),
-                      for (final int minutes in [15, 30, 60])
+                    SubmenuButton(
+                      menuChildren: [
+                        AnikumoMenuItem(
+                          onPressed: TimedShutdownService().cancel,
+                          label: S.t('不开启'),
+                          selected: !TimedShutdownService().isActive,
+                        ),
+                        for (final int minutes in [15, 30, 60])
+                          AnikumoMenuItem(
+                            onPressed: () {
+                              TimedShutdownService().start(
+                                minutes,
+                                onExpired: widget.pauseForTimedShutdown,
+                              );
+                              AnikumoDialog.showToast(
+                                message: S.f('已设置 {} 后定时关闭', [
+                                  TimedShutdownService().formatMinutesToDisplay(
+                                    minutes,
+                                  ),
+                                ]),
+                              );
+                            },
+                            label: S.f('{} 分钟', [minutes]),
+                            selected:
+                                TimedShutdownService().setMinutes == minutes,
+                          ),
                         AnikumoMenuItem(
                           onPressed: () {
-                            TimedShutdownService().start(
-                              minutes,
+                            TimedShutdownService.showCustomTimerDialog(
                               onExpired: widget.pauseForTimedShutdown,
                             );
-                            AnikumoDialog.showToast(
-                              message: S.f('已设置 {} 后定时关闭', [
-                                TimedShutdownService().formatMinutesToDisplay(
-                                  minutes,
-                                ),
-                              ]),
-                            );
                           },
-                          label: S.f('{} 分钟', [minutes]),
-                          selected:
-                              TimedShutdownService().setMinutes == minutes,
+                          label: S.t('自定义'),
                         ),
-                      AnikumoMenuItem(
-                        onPressed: () {
-                          TimedShutdownService.showCustomTimerDialog(
-                            onExpired: widget.pauseForTimedShutdown,
-                          );
-                        },
-                        label: S.t('自定义'),
-                      ),
-                    ],
-                    child: ValueListenableBuilder<int>(
-                      valueListenable:
-                          TimedShutdownService().remainingSecondsNotifier,
-                      builder: (context, remainingSeconds, _) => Text(
-                        remainingSeconds > 0
-                            ? S.f('定时关闭 ({})', [
-                                TimedShutdownService().formatRemainingTime(),
-                              ])
-                            : S.t('定时关闭'),
+                      ],
+                      child: ValueListenableBuilder<int>(
+                        valueListenable:
+                            TimedShutdownService().remainingSecondsNotifier,
+                        builder: (context, remainingSeconds, _) => Text(
+                          remainingSeconds > 0
+                              ? S.f('定时关闭 ({})', [
+                                  TimedShutdownService().formatRemainingTime(),
+                                ])
+                              : S.t('定时关闭'),
+                        ),
                       ),
                     ),
-                  ),
-                  SubmenuButton(
-                    menuChildren: [
-                      AnikumoMenuItem(
-                        onPressed: () => GStorage.putSetting<String>(
-                          SettingsKeys.playbackMode,
-                          'next',
-                        ),
-                        label: S.t('顺序连播'),
-                        selected:
-                            GStorage.getSetting<String>(
-                              SettingsKeys.playbackMode,
-                            ) ==
+                    SubmenuButton(
+                      menuChildren: [
+                        AnikumoMenuItem(
+                          onPressed: () => GStorage.putSetting<String>(
+                            SettingsKeys.playbackMode,
                             'next',
-                      ),
-                      AnikumoMenuItem(
-                        onPressed: () => GStorage.putSetting<String>(
-                          SettingsKeys.playbackMode,
-                          'loop',
+                          ),
+                          label: S.t('顺序连播'),
+                          selected:
+                              GStorage.getSetting<String>(
+                                SettingsKeys.playbackMode,
+                              ) ==
+                              'next',
                         ),
-                        label: S.t('单集循环'),
-                        selected:
-                            GStorage.getSetting<String>(
-                              SettingsKeys.playbackMode,
-                            ) ==
+                        AnikumoMenuItem(
+                          onPressed: () => GStorage.putSetting<String>(
+                            SettingsKeys.playbackMode,
                             'loop',
-                      ),
-                      AnikumoMenuItem(
-                        onPressed: () => GStorage.putSetting<String>(
-                          SettingsKeys.playbackMode,
-                          'stop',
+                          ),
+                          label: S.t('单集循环'),
+                          selected:
+                              GStorage.getSetting<String>(
+                                SettingsKeys.playbackMode,
+                              ) ==
+                              'loop',
                         ),
-                        label: S.t('播完暂停'),
-                        selected:
-                            GStorage.getSetting<String>(
-                              SettingsKeys.playbackMode,
-                            ) ==
+                        AnikumoMenuItem(
+                          onPressed: () => GStorage.putSetting<String>(
+                            SettingsKeys.playbackMode,
                             'stop',
-                      ),
-                    ],
-                    child: Text(S.t('播放模式')),
-                  ),
-                  AnikumoMenuItem(
-                    onPressed: _showSkipSettingsSheet,
-                    label: S.t('跳过片头片尾'),
-                  ),
-                  if (!compact) _syncPlayMenuItem,
-                ],
-              ),
-            ],
+                          ),
+                          label: S.t('播完暂停'),
+                          selected:
+                              GStorage.getSetting<String>(
+                                SettingsKeys.playbackMode,
+                              ) ==
+                              'stop',
+                        ),
+                      ],
+                      child: Text(S.t('播放模式')),
+                    ),
+                    AnikumoMenuItem(
+                      onPressed: _showSkipSettingsSheet,
+                      label: S.t('跳过片头片尾'),
+                    ),
+                    if (!compact) _syncPlayMenuItem,
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1793,6 +1877,12 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
             const Spacer(),
             if (!playerController.panel.lockPanel)
               IconButton(
+                // Batch 346: no scrim runs down the right
+                // edge, so these white icons need their
+                // own dark backdrop over bright frames.
+                style: IconButton.styleFrom(
+                  backgroundColor: const Color(0x59000000),
+                ),
                 icon: const Icon(
                   AnikumoIcons.photo_camera_outlined,
                   color: Colors.white,
@@ -1801,6 +1891,9 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                 onPressed: widget.handleScreenShot,
               ),
             IconButton(
+              style: IconButton.styleFrom(
+                backgroundColor: const Color(0x59000000),
+              ),
               icon: Icon(
                 playerController.panel.lockPanel
                     ? AnikumoIcons.lock_outline

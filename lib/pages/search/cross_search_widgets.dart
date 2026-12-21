@@ -383,7 +383,7 @@ class CrossSectionHeader extends StatelessWidget {
           Text(
             '$count',
             style: theme.textTheme.bodyMedium?.copyWith(
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           if (busy) ...[

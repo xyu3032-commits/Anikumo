@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/manga/manga_features.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 234: the manga zone's feature repository —
 /// same pattern as the novel (Batch 158), film
@@ -115,7 +116,7 @@ class _MangaFeatureRepoPageState extends State<MangaFeatureRepoPage> {
       await MangaFeatures.fetchCatalog(url);
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [friendlyError(e)]));
       }
       return;
     }
@@ -262,6 +263,7 @@ class _MangaFeatureRepoPageState extends State<MangaFeatureRepoPage> {
               leading: const Icon(AnikumoIcons.link, size: 20),
               title: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
+                tooltip: S.t('删除'),
                 icon: const Icon(AnikumoIcons.delete_outline, size: 20),
                 onPressed: () async {
                   await MangaFeatures.removeRepo(url);

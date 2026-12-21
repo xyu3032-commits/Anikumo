@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/navigation.dart';
+import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
 /// Batch 74: the UI half of the Venera bridge. Sources call
@@ -132,17 +133,17 @@ class MangaUiGateway {
       AnikumoDialog.show<void>(
         handle: handle,
         clickMaskDismiss: false,
-        builder: (dialogContext) => const AlertDialog(
+        builder: (dialogContext) => AlertDialog(
           content: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SizedBox(
+              const SizedBox(
                 width: 20,
                 height: 20,
                 child: CircularProgressIndicator(strokeWidth: 2.5),
               ),
-              SizedBox(width: 16),
-              Text('加载中…'),
+              const SizedBox(width: 16),
+              Text(S.t('加载中…')),
             ],
           ),
         ),
@@ -182,6 +183,17 @@ class MangaUiGateway {
                   image,
                   height: 96,
                   fit: BoxFit.contain,
+                  // B347: reserve the 96px slot while loading
+                  // so the dialog doesn't jump/collapse.
+                  loadingBuilder: (context, child, progress) =>
+                      progress == null
+                          ? child
+                          : Container(
+                              height: 96,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest,
+                            ),
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),
@@ -199,11 +211,11 @@ class MangaUiGateway {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('取消'),
+            child: Text(S.t('取消')),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(dialogContext, controller.text),
-            child: const Text('确定'),
+            child: Text(S.t('确定')),
           ),
         ],
       ),
@@ -250,7 +262,7 @@ class MangaUiGateway {
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('取消'),
+            child: Text(S.t('取消')),
           ),
         ],
       ),

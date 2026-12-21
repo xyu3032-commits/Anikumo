@@ -109,7 +109,7 @@ class _TodayPageState extends State<TodayPage> {
                                         CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        S.f('{}月{}日 · 星期{}', [now.month, now.day, S.t('一二三四五六日'[now.weekday - 1])]),
+                                        S.f('{}月{}日 · 星期{}', [now.month, now.day, S.t('周${'一二三四五六日'[now.weekday - 1]}')]),
                                         style: Theme.of(context)
                                             .textTheme
                                             .titleMedium

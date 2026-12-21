@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/download/download_manager.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 
@@ -34,7 +35,10 @@ class _DownloadQueuePageState extends State<DownloadQueuePage> {
         ],
       ),
       body: queued.isEmpty
-          ? Center(child: Text(S.t('暂无排队中的下载')))
+          ? GeneralEmptyState(
+              icon: AnikumoIcons.downloading_rounded,
+              title: S.t('暂无排队中的下载'),
+            )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

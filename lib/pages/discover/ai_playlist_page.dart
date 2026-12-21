@@ -87,6 +87,8 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
           e.quotaMessageKey ?? kAiQuotaMessageKey,
         ),
         AiAssistantErrorKind.notConfigured => S.t('AI 助手还没配置好，去设置里填自己的 key'),
+        AiAssistantErrorKind.timeout => S.t('AI 响应超时，请重试'),
+        AiAssistantErrorKind.http => S.f('AI 服务返回错误（{}），请稍后再试', [e.detail]),
         _ => S.t('连不上 AI 服务，请检查网络后重试'),
       });
     } catch (_) {
@@ -122,16 +124,31 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
       case AiZone.anime:
         if (card.bangumiItem != null) {
           context.pushNamed('/info/', arguments: card.bangumiItem);
+        } else {
+          context.pushNamed(
+            '/search/',
+            arguments: Uri(path: '/search/', queryParameters: {
+              'query': card.title,
+            }).toString(),
+          );
         }
       case AiZone.manga:
         if (card.mangaItem != null) {
           context.pushNamed('/manga/detail', arguments: card.mangaItem);
+        } else {
+          context.pushNamed('/manga/search', arguments: card.title);
         }
       case AiZone.novel:
         if (card.novelItem != null) {
           context.pushNamed('/novel/detail', arguments: card.novelItem);
+        } else {
+          context.pushNamed('/novel/search', arguments: card.title);
         }
       case AiZone.film:
+        if (card.filmItem == null && card.tmdbWork == null) {
+          context.pushNamed('/film/search', arguments: card.title);
+          return;
+        }
         final item = await AiAssistantService.resolveFilmCard(card);
         if (!mounted) return;
         if (item != null) {

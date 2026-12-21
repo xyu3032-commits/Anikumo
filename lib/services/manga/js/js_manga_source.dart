@@ -251,28 +251,27 @@ class JsMangaSource extends JsBackedMangaSource {
     int page = 1,
     String? replyTo,
   }) async {
-    try {
-      final result = await engine.call('loadComments', {
-        'id': manga.id,
-        'subId': subId ?? manga.id,
-        'page': page,
-        'replyTo': replyTo,
-      });
-      if (result is! Map) return null;
-      final raw = result['comments'];
-      if (raw is! List) return null;
-      return MangaCommentsPage(
-        comments: [
-          for (final entry in raw)
-            if (entry is Map)
-              MangaComment.fromMap(entry.cast<String, dynamic>()),
-        ],
-        maxPage:
-            result['maxPage'] is num ? (result['maxPage'] as num).toInt() : 1,
-      );
-    } catch (_) {
-      return null;
-    }
+    // B347: failures throw (the page shows error + retry);
+    // null means only "this source has no comments" — the
+    // old catch-all conflated a network failure with that.
+    final result = await engine.call('loadComments', {
+      'id': manga.id,
+      'subId': subId ?? manga.id,
+      'page': page,
+      'replyTo': replyTo,
+    });
+    if (result is! Map) return null;
+    final raw = result['comments'];
+    if (raw is! List) return null;
+    return MangaCommentsPage(
+      comments: [
+        for (final entry in raw)
+          if (entry is Map)
+            MangaComment.fromMap(entry.cast<String, dynamic>()),
+      ],
+      maxPage:
+          result['maxPage'] is num ? (result['maxPage'] as num).toInt() : 1,
+    );
   }
 
   @override

@@ -244,6 +244,9 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
   /// source's page size, not the end of the listing).
   int _nextPage = 2;
 
+  // Batch 348a: refresh/load-more race guard (see _loadMore).
+  int _loadGen = 0;
+
   @override
   void initState() {
     super.initState();
@@ -258,15 +261,20 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
   // otherwise spins for minutes on some tags. A timeout
   // lands in the same error state as a throw, with retry.
   Future<void> _loadFirst() async {
+    final gen = ++_loadGen;
     try {
       final items = await widget.args.source
           .byTag(widget.tag.id, limit: _pageSize)
           .timeout(const Duration(seconds: 30));
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
+        final seen = <String>{};
         _items
           ..clear()
-          ..addAll(items);
+          ..addAll([
+            for (final item in items)
+              if (seen.add(item.storageKey)) item,
+          ]);
         _loading = false;
         _errorText = null;
         _nextPage = 2;
@@ -275,7 +283,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
         _hasMore = items.isNotEmpty;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _loading = false;
         if (_items.isEmpty) _errorText = friendlyError(e);
@@ -284,7 +292,10 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore) return;
+    if (_loading || _loadingMore || !_hasMore) return;
+    // Batch 348a: discard a page fetched before a refresh reset
+    // _nextPage (appending it skipped the refreshed page 2).
+    final gen = _loadGen;
     setState(() {
       _loadingMore = true;
       _loadMoreFailed = false;
@@ -297,7 +308,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
             page: _nextPage,
           )
           .timeout(const Duration(seconds: 30));
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       final batch = nextMangaPageBatch(
         [for (final item in _items) item.storageKey],
         items,

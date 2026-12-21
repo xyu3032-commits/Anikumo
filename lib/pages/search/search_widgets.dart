@@ -19,7 +19,7 @@ String _filterSummary(SearchFilterState state) => [
       if (state.rankRange?.isValid == true)
         S.f('排名 {}', [state.rankRange!.toToken()]),
       if (state.weekdays.isNotEmpty)
-        S.f('周{}', [state.weekdays.map((day) => '一二三四五六日'[day - 1]).join('、')]),
+        state.weekdays.map((day) => S.t('周${'一二三四五六日'[day - 1]}')).join(S.t('、')),
     ].join(' · ');
 
 String _readableQuery(String query) {

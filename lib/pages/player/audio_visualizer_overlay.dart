@@ -24,8 +24,7 @@ class AudioVisualizerOverlay extends StatefulWidget {
   final AudioVisualizerStyle style;
 
   @override
-  State<AudioVisualizerOverlay> createState() =>
-      _AudioVisualizerOverlayState();
+  State<AudioVisualizerOverlay> createState() => _AudioVisualizerOverlayState();
 }
 
 class _AudioVisualizerOverlayState extends State<AudioVisualizerOverlay> {
@@ -88,8 +87,17 @@ class _AudioVisualizerOverlayState extends State<AudioVisualizerOverlay> {
               Text(
                 S.t('电平可视化（非频谱）'),
                 style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55),
+                  // Batch 346: white55 with no shadow was
+                  // unreadable over bright frames.
+                  color: Colors.white.withValues(alpha: 0.85),
                   fontSize: 11,
+                  shadows: const [
+                    Shadow(
+                      color: Color(0x99000000),
+                      blurRadius: 6,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
                 ),
               ),
             ],

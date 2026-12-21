@@ -12,6 +12,7 @@ import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/utils/date_time.dart';
 import 'package:anikumo/utils/tap_debouncer.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 
 /// Batch 80: one row of the history page's cross-media
@@ -211,7 +212,10 @@ class _CrossHistoryListView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (entries.isEmpty) {
-      return Center(child: Text(S.t(emptyText)));
+      return GeneralEmptyState(
+        icon: AnikumoIcons.history_rounded,
+        title: S.t(emptyText),
+      );
     }
     final theme = Theme.of(context);
     return ListView.builder(

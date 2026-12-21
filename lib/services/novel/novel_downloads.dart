@@ -39,16 +39,16 @@ class NovelDownloadEntry {
   String get key => '$source::$bookUrl::$chapterUrl';
 
   Map<String, dynamic> toJson() => {
-        'source': source,
-        'bookUrl': bookUrl,
-        'bookTitle': bookTitle,
-        'coverUrl': coverUrl,
-        'chapterUrl': chapterUrl,
-        'chapterTitle': chapterTitle,
-        'chapterIndex': chapterIndex,
-        'blockCount': blockCount,
-        'downloadedAtMs': downloadedAtMs,
-      };
+    'source': source,
+    'bookUrl': bookUrl,
+    'bookTitle': bookTitle,
+    'coverUrl': coverUrl,
+    'chapterUrl': chapterUrl,
+    'chapterTitle': chapterTitle,
+    'chapterIndex': chapterIndex,
+    'blockCount': blockCount,
+    'downloadedAtMs': downloadedAtMs,
+  };
 
   static NovelDownloadEntry? fromJson(Map<dynamic, dynamic> json) {
     final bookUrl = json['bookUrl']?.toString() ?? '';
@@ -119,9 +119,7 @@ class NovelDownloadStore {
 
   static Future<void> _saveIndex(List<NovelDownloadEntry> entries) async {
     final file = await _indexFile();
-    await file.writeAsString(
-      jsonEncode([for (final e in entries) e.toJson()]),
-    );
+    await file.writeAsString(jsonEncode([for (final e in entries) e.toJson()]));
   }
 
   static String keyFor(NovelItem item, NovelChapter chapter) =>
@@ -208,6 +206,10 @@ class NovelDownloadStore {
                 // a bare fetch stored the CDN's refusal
                 // page as the image.
                 options: Options(
+                  // B348: no timeouts — a stalled image hung
+                  // the whole chapter download forever.
+                  connectTimeout: const Duration(seconds: 15),
+                  receiveTimeout: const Duration(seconds: 60),
                   headers: novelImageRequestHeaders(
                     blockHeaders: headers,
                     sourceHeaders: NovelApi.headersFor(item),
@@ -223,8 +225,9 @@ class NovelDownloadStore {
         done++;
         onProgress?.call(done, blocks.length);
       }
-      await File('${dir.path}/content.json')
-          .writeAsString(jsonEncode(serialized));
+      await File(
+        '${dir.path}/content.json',
+      ).writeAsString(jsonEncode(serialized));
     } catch (_) {
       return null;
     }

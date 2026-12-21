@@ -8,6 +8,7 @@ import 'package:anikumo/bean/card/network_img_layer.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:skeletonizer/skeletonizer.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 // 视频卡片 - 水平布局
 class BangumiInfoCardV extends StatefulWidget {
@@ -140,7 +141,10 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                 : (widget.bangumiItem.nameCn),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.headlineSmall,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              color: ImmersivePalette.ink,
+              shadows: kImmersiveTextShadows,
+            ),
           ),
           SizedBox(height: 16),
           Expanded(
@@ -192,7 +196,13 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(S.t('放送开始:')),
+                                  Text(
+                                    S.t('放送开始:'),
+                                    style: const TextStyle(
+                                      color: ImmersivePalette.ink,
+                                      shadows: kImmersiveTextShadows,
+                                    ),
+                                  ),
                                   Text(
                                     widget.bangumiItem.airDate == ''
                                         ? '2000-11-11' // Skeleton Loader 占位符
@@ -200,9 +210,8 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                                     style: TextStyle(
                                       fontSize: 20,
                                       fontWeight: FontWeight.bold,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
+                                      color: ImmersivePalette.accent,
+                                      shadows: kImmersiveTextShadows,
                                     ),
                                   ),
                                   SizedBox(height: 8),
@@ -212,6 +221,10 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                                             widget.bangumiItem.votes,
                                           ])
                                         : S.t('*** 人评分:'),
+                                    style: const TextStyle(
+                                      color: ImmersivePalette.ink,
+                                      shadows: kImmersiveTextShadows,
+                                    ),
                                   ),
                                   if (widget.isLoading)
                                     // Skeleton Loader 占位符
@@ -235,9 +248,8 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                                           style: TextStyle(
                                             fontSize: 16,
                                             fontWeight: FontWeight.bold,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
+                                            color: ImmersivePalette.accent,
+                                            shadows: kImmersiveTextShadows,
                                           ),
                                         ),
                                         const SizedBox(width: 8),
@@ -250,16 +262,21 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                                               : 0,
                                           itemBuilder: (context, index) => Icon(
                                             AnikumoIcons.star_rounded,
-                                            color: Theme.of(
-                                              context,
-                                            ).colorScheme.primary,
+                                            color: ImmersivePalette.accent,
+                                            shadows: kImmersiveTextShadows,
                                           ),
                                           itemSize: 20.0,
                                         ),
                                       ],
                                     ),
                                   SizedBox(height: 8),
-                                  Text('Bangumi Ranked:'),
+                                  Text(
+                                    'Bangumi Ranked:',
+                                    style: const TextStyle(
+                                      color: ImmersivePalette.ink,
+                                      shadows: kImmersiveTextShadows,
+                                    ),
+                                  ),
                                   Text(
                                     widget.showRating
                                         ? '#${widget.bangumiItem.rank}'
@@ -267,9 +284,8 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                                     style: TextStyle(
                                       fontSize: 20,
                                       fontWeight: FontWeight.bold,
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
+                                      color: ImmersivePalette.accent,
+                                      shadows: kImmersiveTextShadows,
                                     ),
                                   ),
                                 ],
@@ -277,31 +293,44 @@ class _BangumiInfoCardVState extends State<BangumiInfoCardV> {
                             ),
                           ),
                         ),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            SizedBox(
-                              width: 120,
-                              height: 40,
-                              child: CollectButton.extend(
-                                bangumiItem: widget.bangumiItem,
-                              ),
-                            ),
-                            if (widget.onRate != null) ...[
-                              const SizedBox(width: 8),
-                              SizedBox(
-                                height: 40,
-                                child: OutlinedButton.icon(
-                                  onPressed: widget.onRate,
-                                  icon: const Icon(
-                                    AnikumoIcons.star_rounded,
-                                    size: 18,
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: SizedBox(
+                                  height: 40,
+                                  child: CollectButton.extend(
+                                    bangumiItem: widget.bangumiItem,
                                   ),
-                                  label: Text(S.t('评分')),
                                 ),
                               ),
+                              if (widget.onRate != null) ...[
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  height: 40,
+                                  child: OutlinedButton.icon(
+                                    onPressed: widget.onRate,
+                                    style: OutlinedButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      foregroundColor: ImmersivePalette.ink,
+                                      side: const BorderSide(
+                                        color: Color(0x66FFFFFF),
+                                      ),
+                                      backgroundColor: const Color(0x660B0B10),
+                                    ),
+                                    icon: const Icon(
+                                      AnikumoIcons.star_rounded,
+                                      size: 18,
+                                    ),
+                                    label: Text(S.t('评分')),
+                                  ),
+                                ),
+                              ],
                             ],
-                          ],
+                          ),
                         ),
                       ],
                     ),

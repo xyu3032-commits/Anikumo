@@ -22,10 +22,9 @@ class PlayerScreenshotControls extends StatelessWidget {
       children: [
         IconButton(
           tooltip: S.t('截取当前画面'),
-          style: IconButton.styleFrom(
-            foregroundColor: Colors.white,
-            minimumSize: const Size(48, 48),
-          ),
+          // Batch 346: no forced 48dp minimum, so the
+          // compact top row can shrink these too.
+          style: IconButton.styleFrom(foregroundColor: Colors.white),
           onPressed: controller.busy ? null : onCapture,
           icon: controller.capturing
               ? const SizedBox.square(

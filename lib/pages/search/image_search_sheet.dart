@@ -159,7 +159,7 @@ class _ImageSearchSheetState extends State<_ImageSearchSheet> {
             Text(
               S.t('选择一张动漫截图，识别它出自哪部作品的哪一集。图片会上传到识别服务进行匹配，请勿上传隐私图片。'),
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
             const SizedBox(height: 12),
@@ -173,7 +173,7 @@ class _ImageSearchSheetState extends State<_ImageSearchSheet> {
               Text(
                 S.t('已选择截图，可直接全图搜索，或画圈只搜选中区域。'),
                 style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.outline,
+                  color: theme.colorScheme.onSurfaceVariant,
                 ),
               ),
               const SizedBox(height: 8),
@@ -217,6 +217,13 @@ class _ImageSearchSheetState extends State<_ImageSearchSheet> {
                                 ? const ColoredBox(color: Color(0xFF26222E))
                                 : CachedNetworkImage(
                                     imageUrl: hit.previewImageUrl,
+                                    // B348b: 72dp preview, display decode.
+                                    memCacheWidth:
+                                        (72 *
+                                                MediaQuery.devicePixelRatioOf(
+                                                  context,
+                                                ))
+                                            .round(),
                                     fit: BoxFit.cover,
                                     errorWidget: (context, _, _) =>
                                         const ColoredBox(

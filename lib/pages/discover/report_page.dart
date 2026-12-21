@@ -222,6 +222,7 @@ class _ReportPageState extends State<ReportPage> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               IconButton(
+                tooltip: S.t(_yearMode ? '上一年' : '上个月'),
                 onPressed: _yearMode
                     ? (yearStep(-1) == null
                           ? null
@@ -238,6 +239,7 @@ class _ReportPageState extends State<ReportPage> {
                 ),
               ),
               IconButton(
+                tooltip: S.t(_yearMode ? '下一年' : '下个月'),
                 onPressed: _yearMode
                     ? (yearStep(1) == null
                           ? null

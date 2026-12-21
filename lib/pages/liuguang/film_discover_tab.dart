@@ -7,6 +7,7 @@ import 'package:anikumo/services/liuguang/film_prefs.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/i18n/film_vocab_i18n.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 205: 发现 — the five-dimension filter wall the
 /// user specified, all combinable:
@@ -439,7 +440,7 @@ class _FilmDiscoverTabState extends State<FilmDiscoverTab> {
       _totalPages = totalPages;
       _error = null;
     } catch (e) {
-      if (gen == _loadGen && page == 1) _error = S.f('加载失败：{}', [e]);
+      if (gen == _loadGen && page == 1) _error = S.f('加载失败：{}', [friendlyError(e)]);
     } finally {
       if (gen == _loadGen) {
         _loading = false;
@@ -669,6 +670,7 @@ class _FilmDiscoverTabState extends State<FilmDiscoverTab> {
               Padding(
                 padding: const EdgeInsets.only(left: 4, top: 10),
                 child: IconButton(
+                  tooltip: S.t('返回'),
                   icon: const Icon(AnikumoIcons.arrow_back_rounded),
                   onPressed: () => Navigator.of(context).maybePop(),
                 ),

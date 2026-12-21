@@ -24,10 +24,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 
 class DownloadPage extends StatefulWidget {
-  const DownloadPage({
-    super.key,
-    required this.controller,
-  });
+  const DownloadPage({super.key, required this.controller});
 
   final DownloadController controller;
 
@@ -41,6 +38,11 @@ class _DownloadPageState extends State<DownloadPage> {
   // Keep expansion state across controller snapshot replacements.
   final Map<String, bool> _expanded = {};
 
+  // B347: one offline-pack import/export at a time — a
+  // second tap opened another picker and could write the
+  // same zip from two exports at once.
+  bool _packBusy = false;
+
   @override
   void initState() {
     super.initState();
@@ -50,8 +52,9 @@ class _DownloadPageState extends State<DownloadPage> {
   bool _isExpanded(String recordKey, DownloadRecord record) {
     return _expanded.putIfAbsent(
       recordKey,
-      () => record.episodes.values
-          .any((e) => e.status != DownloadStatus.completed),
+      () => record.episodes.values.any(
+        (e) => e.status != DownloadStatus.completed,
+      ),
     );
   }
 
@@ -75,8 +78,9 @@ class _DownloadPageState extends State<DownloadPage> {
           Expanded(
             child: Text(
               S.t('仅 Wi-Fi 下载已开启：当前是移动网络，排队中的下载将在 Wi-Fi 下继续'),
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSecondaryContainer),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSecondaryContainer,
+              ),
             ),
           ),
         ],
@@ -94,7 +98,7 @@ class _DownloadPageState extends State<DownloadPage> {
           IconButton(
             icon: const Icon(Icons.archive_outlined),
             tooltip: S.t('导入离线包'),
-            onPressed: _importPack,
+            onPressed: _packBusy ? null : _importPack,
           ),
           // Batch 300 (#21): pending queue reorder/priority.
           IconButton(
@@ -110,107 +114,125 @@ class _DownloadPageState extends State<DownloadPage> {
       ),
       body: ValueListenableBuilder<bool>(
         valueListenable: MeteredNetworkService.listenable,
-        builder: (context, _, _) => Observer(builder: (context) {
-          final recordKeys = downloadController.recordKeys.toList();
-          _expanded.removeWhere((key, _) => !recordKeys.contains(key));
-          if (recordKeys.isEmpty) {
-            return GeneralEmptyState(
-              icon: AnikumoIcons.download_rounded,
-              title: S.t('还没有下载记录'),
-            );
-          }
-          final hasPending = recordKeys.any((key) =>
-              downloadController
-                  .getRecordSnapshot(key)
-                  ?.episodes
-                  .values
-                  .any((e) => e.status == DownloadStatus.pending) ??
-              false);
-          final list = ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: recordKeys.length,
-            itemBuilder: (context, index) {
-              return Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1000),
-                  child: _buildRecordCard(recordKeys[index]),
-                ),
+        builder: (context, _, _) => Observer(
+          builder: (context) {
+            final recordKeys = downloadController.recordKeys.toList();
+            _expanded.removeWhere((key, _) => !recordKeys.contains(key));
+            if (recordKeys.isEmpty) {
+              return GeneralEmptyState(
+                icon: AnikumoIcons.download_rounded,
+                title: S.t('还没有下载记录'),
               );
-            },
-          );
-          if (hasPending && DownloadGate.blockedNow()) {
-            return Column(
-              children: [
-                _wifiGateBanner(context),
-                Expanded(child: list),
-              ],
+            }
+            final hasPending = recordKeys.any(
+              (key) =>
+                  downloadController
+                      .getRecordSnapshot(key)
+                      ?.episodes
+                      .values
+                      .any((e) => e.status == DownloadStatus.pending) ??
+                  false,
             );
-          }
-          return list;
-        }),
+            final list = ListView.builder(
+              padding: const EdgeInsets.all(16),
+              itemCount: recordKeys.length,
+              itemBuilder: (context, index) {
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1000),
+                    child: _buildRecordCard(recordKeys[index]),
+                  ),
+                );
+              },
+            );
+            if (hasPending && DownloadGate.blockedNow()) {
+              return Column(
+                children: [
+                  _wifiGateBanner(context),
+                  Expanded(child: list),
+                ],
+              );
+            }
+            return list;
+          },
+        ),
       ),
     );
   }
 
   Widget _buildRecordCard(String recordKey) {
-    return Observer(builder: (context) {
-      final record = downloadController.getRecordSnapshot(recordKey);
-      if (record == null) {
-        return const SizedBox.shrink();
-      }
-
-      var totalSpeed = 0.0;
-      for (final e in record.episodes.values) {
-        if (e.status == DownloadStatus.downloading) {
-          totalSpeed += downloadController.getSpeed(
-            record.bangumiId,
-            record.pluginName,
-            e.episodeNumber,
-          );
+    return Observer(
+      builder: (context) {
+        final record = downloadController.getRecordSnapshot(recordKey);
+        if (record == null) {
+          return const SizedBox.shrink();
         }
-      }
-      final expanded = _isExpanded(recordKey, record);
 
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          DownloadRecordCard(
-        record: record,
-        expanded: expanded,
-        onToggle: () {
-          setState(() => _expanded[recordKey] = !expanded);
-        },
-        onResumeAll: () {
-          downloadController.resumeAllDownloads(
-            record.bangumiId,
-            record.pluginName,
-          );
-          AnikumoDialog.showToast(message: S.t('已开始恢复下载'));
-        },
-        onDeleteAll: () => _confirmDeleteRecord(record),
-        totalSpeed: totalSpeed,
-        episodeTileBuilder: () {
-          final episodes = record.episodes.values.toList()
-            ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
-          return episodes.map((ep) => _buildEpisodeTile(record, ep)).toList();
-        },
-          ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: TextButton.icon(
-              onPressed: () => _exportPack(record),
-              icon: const Icon(Icons.ios_share_rounded, size: 18),
-              label: Text(S.t('导出离线包')),
+        var totalSpeed = 0.0;
+        for (final e in record.episodes.values) {
+          if (e.status == DownloadStatus.downloading) {
+            totalSpeed += downloadController.getSpeed(
+              record.bangumiId,
+              record.pluginName,
+              e.episodeNumber,
+            );
+          }
+        }
+        final expanded = _isExpanded(recordKey, record);
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            DownloadRecordCard(
+              record: record,
+              expanded: expanded,
+              onToggle: () {
+                setState(() => _expanded[recordKey] = !expanded);
+              },
+              onResumeAll: () {
+                downloadController.resumeAllDownloads(
+                  record.bangumiId,
+                  record.pluginName,
+                );
+                AnikumoDialog.showToast(message: S.t('已开始恢复下载'));
+              },
+              onDeleteAll: () => _confirmDeleteRecord(record),
+              totalSpeed: totalSpeed,
+              episodeTileBuilder: () {
+                final episodes = record.episodes.values.toList()
+                  ..sort((a, b) => a.episodeNumber.compareTo(b.episodeNumber));
+                return episodes
+                    .map((ep) => _buildEpisodeTile(record, ep))
+                    .toList();
+              },
             ),
-          ),
-        ],
-      );
-    });
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: _packBusy ? null : () => _exportPack(record),
+                icon: const Icon(Icons.ios_share_rounded, size: 18),
+                label: Text(S.t('导出离线包')),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   /// Batch 312 (#19): export this work's completed
   /// episodes as one offline pack zip.
   Future<void> _exportPack(DownloadRecord record) async {
+    if (_packBusy) return;
+    setState(() => _packBusy = true);
+    try {
+      await _exportPackOnce(record);
+    } finally {
+      if (mounted) setState(() => _packBusy = false);
+    }
+  }
+
+  Future<void> _exportPackOnce(DownloadRecord record) async {
     final resume = <int, int>{};
     for (final history in GStorage.histories.values) {
       if (history.bangumiItem.id != record.bangumiId) continue;
@@ -252,9 +274,7 @@ class _DownloadPageState extends State<DownloadPage> {
       if (!mounted) return;
       if (!cancelled) Navigator.of(context, rootNavigator: true).pop();
       AnikumoDialog.showToast(
-        message: manifest == null
-            ? S.t('没有可打包的已完成下载')
-            : S.t('离线包已导出'),
+        message: manifest == null ? S.t('没有可打包的已完成下载') : S.t('离线包已导出'),
       );
     } catch (e) {
       if (!mounted) return;
@@ -264,6 +284,16 @@ class _DownloadPageState extends State<DownloadPage> {
   }
 
   Future<void> _importPack() async {
+    if (_packBusy) return;
+    setState(() => _packBusy = true);
+    try {
+      await _importPackOnce();
+    } finally {
+      if (mounted) setState(() => _packBusy = false);
+    }
+  }
+
+  Future<void> _importPackOnce() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['zip'],
@@ -280,8 +310,10 @@ class _DownloadPageState extends State<DownloadPage> {
       }
       downloadController.refreshRecords();
       AnikumoDialog.showToast(
-        message: S.f('已导入《{}》{} 集',
-            [manifest.bangumiName, manifest.episodes.length]),
+        message: S.f('已导入《{}》{} 集', [
+          manifest.bangumiName,
+          manifest.episodes.length,
+        ]),
       );
     } catch (e) {
       AnikumoDialog.showToast(message: S.t('导入失败，请检查存储空间'));
@@ -317,9 +349,13 @@ class _DownloadPageState extends State<DownloadPage> {
           speedText,
         ]);
       case DownloadStatus.failed:
-        return episode.errorMessage.isNotEmpty ? episode.errorMessage : S.t('下载失败');
+        return episode.errorMessage.isNotEmpty
+            ? episode.errorMessage
+            : S.t('下载失败');
       case DownloadStatus.paused:
-        return S.f('已暂停 · {}%', [(episode.progressPercent * 100).toStringAsFixed(0)]);
+        return S.f('已暂停 · {}%', [
+          (episode.progressPercent * 100).toStringAsFixed(0),
+        ]);
       case DownloadStatus.pending:
         return S.t('排队中');
       case DownloadStatus.resolving:
@@ -330,82 +366,106 @@ class _DownloadPageState extends State<DownloadPage> {
   }
 
   List<Widget> _getActionButtons(
-      DownloadRecord record, DownloadEpisode episode) {
+    DownloadRecord record,
+    DownloadEpisode episode,
+  ) {
     final colorScheme = Theme.of(context).colorScheme;
     final buttons = <Widget>[];
 
     switch (episode.status) {
       case DownloadStatus.completed:
-        buttons.add(IconButton(
-          icon: Icon(AnikumoIcons.play_circle_outline,
-              size: 20, color: colorScheme.primary),
-          onPressed: () => _playEpisode(record, episode),
-          tooltip: S.t('播放'),
-          visualDensity: VisualDensity.compact,
-        ));
+        buttons.add(
+          IconButton(
+            icon: Icon(
+              AnikumoIcons.play_circle_outline,
+              size: 20,
+              color: colorScheme.primary,
+            ),
+            onPressed: () => _playEpisode(record, episode),
+            tooltip: S.t('播放'),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
         break;
       case DownloadStatus.downloading:
-        buttons.add(IconButton(
-          icon: const Icon(AnikumoIcons.pause_rounded, size: 20),
-          onPressed: () => downloadController.pauseDownload(
-            record.bangumiId,
-            record.pluginName,
-            episode.episodeNumber,
+        buttons.add(
+          IconButton(
+            icon: const Icon(AnikumoIcons.pause_rounded, size: 20),
+            onPressed: () => downloadController.pauseDownload(
+              record.bangumiId,
+              record.pluginName,
+              episode.episodeNumber,
+            ),
+            tooltip: S.t('暂停'),
+            visualDensity: VisualDensity.compact,
           ),
-          tooltip: S.t('暂停'),
-          visualDensity: VisualDensity.compact,
-        ));
+        );
         break;
       case DownloadStatus.paused:
-        buttons.add(IconButton(
-          icon: const Icon(AnikumoIcons.play_arrow_rounded, size: 20),
-          onPressed: () => downloadController.retryDownload(
-            bangumiId: record.bangumiId,
-            pluginName: record.pluginName,
-            episodeNumber: episode.episodeNumber,
-          ),
-          tooltip: S.t('继续'),
-          visualDensity: VisualDensity.compact,
-        ));
-        break;
-      case DownloadStatus.failed:
-        buttons.add(IconButton(
-          icon: const Icon(AnikumoIcons.refresh_rounded, size: 20),
-          onPressed: () => downloadController.retryDownload(
-            bangumiId: record.bangumiId,
-            pluginName: record.pluginName,
-            episodeNumber: episode.episodeNumber,
-          ),
-          tooltip: S.t('重试'),
-          visualDensity: VisualDensity.compact,
-        ));
-        break;
-      case DownloadStatus.pending:
-        buttons.add(IconButton(
-          icon: Icon(AnikumoIcons.priority_high, size: 20, color: colorScheme.primary),
-          onPressed: () {
-            downloadController.priorityDownload(
+        buttons.add(
+          IconButton(
+            icon: const Icon(AnikumoIcons.play_arrow_rounded, size: 20),
+            onPressed: () => downloadController.retryDownload(
               bangumiId: record.bangumiId,
               pluginName: record.pluginName,
               episodeNumber: episode.episodeNumber,
-            );
-            AnikumoDialog.showToast(message: S.t('已插队优先下载'));
-          },
-          tooltip: S.t('优先下载'),
-          visualDensity: VisualDensity.compact,
-        ));
+            ),
+            tooltip: S.t('继续'),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
+        break;
+      case DownloadStatus.failed:
+        buttons.add(
+          IconButton(
+            icon: const Icon(AnikumoIcons.refresh_rounded, size: 20),
+            onPressed: () => downloadController.retryDownload(
+              bangumiId: record.bangumiId,
+              pluginName: record.pluginName,
+              episodeNumber: episode.episodeNumber,
+            ),
+            tooltip: S.t('重试'),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
+        break;
+      case DownloadStatus.pending:
+        buttons.add(
+          IconButton(
+            icon: Icon(
+              AnikumoIcons.priority_high,
+              size: 20,
+              color: colorScheme.primary,
+            ),
+            onPressed: () {
+              downloadController.priorityDownload(
+                bangumiId: record.bangumiId,
+                pluginName: record.pluginName,
+                episodeNumber: episode.episodeNumber,
+              );
+              AnikumoDialog.showToast(message: S.t('已插队优先下载'));
+            },
+            tooltip: S.t('优先下载'),
+            visualDensity: VisualDensity.compact,
+          ),
+        );
         break;
       default:
         break;
     }
 
-    buttons.add(IconButton(
-      icon: Icon(AnikumoIcons.delete_outline,
-          size: 20, color: colorScheme.onSurfaceVariant),
-      onPressed: () => _confirmDeleteEpisode(record, episode),
-      tooltip: S.t('删除'),
-      visualDensity: VisualDensity.compact,
-    ));
+    buttons.add(
+      IconButton(
+        icon: Icon(
+          AnikumoIcons.delete_outline,
+          size: 20,
+          color: colorScheme.onSurfaceVariant,
+        ),
+        onPressed: () => _confirmDeleteEpisode(record, episode),
+        tooltip: S.t('删除'),
+        visualDensity: VisualDensity.compact,
+      ),
+    );
 
     return buttons;
   }
@@ -460,11 +520,13 @@ class _DownloadPageState extends State<DownloadPage> {
     AnikumoDialog.show(
       builder: (context) => AlertDialog(
         title: Text(S.t('删除下载')),
-        content: Text(S.f('确定要删除「{}」的下载文件吗？', [
-          episode.episodeName.isNotEmpty
-              ? episode.episodeName
-              : S.f('第{}集', [episode.episodeNumber])
-        ])),
+        content: Text(
+          S.f('确定要删除「{}」的下载文件吗？', [
+            episode.episodeName.isNotEmpty
+                ? episode.episodeName
+                : S.f('第{}集', [episode.episodeNumber]),
+          ]),
+        ),
         actions: [
           TextButton(
             onPressed: () => AnikumoDialog.dismiss(),

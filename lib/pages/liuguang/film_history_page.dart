@@ -5,6 +5,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 224: the film zone's watch history — the user
 /// asked for it twice over: a 历史记录 entry at the top
@@ -95,7 +96,7 @@ class FilmHistoryListState extends State<FilmHistoryList> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = S.f('历史记录读取失败：{}', [e]);
+        _error = S.f('历史记录读取失败：{}', [friendlyError(e)]);
         _loading = false;
       });
     }

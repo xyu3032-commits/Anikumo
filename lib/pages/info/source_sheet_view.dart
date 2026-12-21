@@ -18,16 +18,15 @@ class _SourceSearchGroup {
       status == PluginSearchStatus.success && results.isNotEmpty;
 
   String get statusLabel => switch (status) {
-        PluginSearchStatus.pending => S.t('检索中…'),
-        PluginSearchStatus.success => results.isEmpty
-            ? S.t('无结果')
-            : S.f('{} 个结果', [results.length]),
-        PluginSearchStatus.noResult => S.t('无结果'),
-        PluginSearchStatus.error => S.t('检索失败'),
-        PluginSearchStatus.captcha => S.t('需要验证'),
-        PluginSearchStatus.circuitOpen => S.t('暂时熔断'),
-        PluginSearchStatus.timeout => S.t('检索超时'),
-      };
+    PluginSearchStatus.pending => S.t('检索中…'),
+    PluginSearchStatus.success =>
+      results.isEmpty ? S.t('无结果') : S.f('{} 个结果', [results.length]),
+    PluginSearchStatus.noResult => S.t('无结果'),
+    PluginSearchStatus.error => S.t('检索失败'),
+    PluginSearchStatus.captcha => S.t('需要验证'),
+    PluginSearchStatus.circuitOpen => S.t('暂时熔断'),
+    PluginSearchStatus.timeout => S.t('检索超时'),
+  };
 }
 
 enum _SourceDisplay { preview, expanded, collapsed }
@@ -49,6 +48,7 @@ class _SourceSheetView extends StatefulWidget {
   });
 
   final String keyword;
+
   /// Batch 137: in the episode-first flow, the episode the
   /// viewer already picked (the list below chooses its
   /// source/line); null in the classic source-first mode.
@@ -160,8 +160,9 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
                       S.f('已选第{}集 · 下面选来源和线路', [widget.pickedEpisode]),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.bodyMedium
-                          ?.copyWith(fontWeight: FontWeight.w600),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -170,8 +171,11 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
           MaterialBottomSheetHeader(
             title: S.t('播放来源'),
             description: pending > 0
-                ? S.f('检索中 {}/{} · {} 个结果',
-                    [widget.groups.length - pending, widget.groups.length, resultCount])
+                ? S.f('检索中 {}/{} · {} 个结果', [
+                    widget.groups.length - pending,
+                    widget.groups.length,
+                    resultCount,
+                  ])
                 : S.f('{} 个来源 · {} 个结果', [widget.groups.length, resultCount]),
             compact: true,
             onClose: widget.onClose,
@@ -187,8 +191,9 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
                     sliver: SliverList.builder(
                       itemCount: widget.groups.length,
                       findChildIndexCallback: (key) {
-                        final index = widget.groups
-                            .indexWhere((group) => ValueKey(group.name) == key);
+                        final index = widget.groups.indexWhere(
+                          (group) => ValueKey(group.name) == key,
+                        );
                         return index < 0 ? null : index;
                       },
                       itemBuilder: (context, index) {
@@ -222,8 +227,10 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
         ? Duration.zero
         : splitListMotionDuration;
 
-    void toggle() => _setDisplay(group.name,
-        collapsed ? _SourceDisplay.preview : _SourceDisplay.collapsed);
+    void toggle() => _setDisplay(
+      group.name,
+      collapsed ? _SourceDisplay.preview : _SourceDisplay.collapsed,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -252,12 +259,13 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
                           child: Row(
                             children: [
                               Expanded(
-                                  child: Text(
-                                group.name,
-                                style: theme.textTheme.labelLarge?.copyWith(
-                                  color: colors.onSurfaceVariant,
+                                child: Text(
+                                  group.name,
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: colors.onSurfaceVariant,
+                                  ),
                                 ),
-                              )),
+                              ),
                               const SizedBox(width: 8),
                               Text(
                                 group.statusLabel,
@@ -270,8 +278,11 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
                                 turns: collapsed ? 0 : 0.5,
                                 duration: duration,
                                 curve: splitListMotionCurve,
-                                child: Icon(AnikumoIcons.expand_more_rounded,
-                                    size: 20, color: colors.onSurfaceVariant),
+                                child: Icon(
+                                  AnikumoIcons.expand_more_rounded,
+                                  size: 20,
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ],
                           ),
@@ -290,15 +301,18 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
             child: Text(
               S.f('检索词：{}', [group.keyword]),
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: colors.onSurfaceVariant),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
             ),
           ),
         _animateSize(
           collapsed
               ? const SizedBox.shrink()
-              : _buildSourceBody(group,
-                  showAll: display == _SourceDisplay.expanded),
+              : _buildSourceBody(
+                  group,
+                  showAll: display == _SourceDisplay.expanded,
+                ),
         ),
       ],
     );
@@ -312,28 +326,31 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
         child: switch (group.status) {
           PluginSearchStatus.pending => _buildSearching(),
           PluginSearchStatus.success ||
-          PluginSearchStatus.noResult =>
-            GeneralEmptyState(
-              icon: AnikumoIcons.search_off_rounded,
-              title: S.t('没有找到匹配结果'),
-              compact: true,
-              actions: [
-                StateActionButton.tonal(
-                  onPressed: () => widget.onSourceSearch(group.name),
-                  text: S.t('修改检索词'),
-                ),
-                TextButton(
-                  onPressed: () => widget.onSourceAliasSearch(group.name),
-                  child: Text(S.t('使用别名')),
-                ),
-              ],
-            ),
-          PluginSearchStatus.captcha =>
-            _buildSourceIssue(group.name, requiresVerification: true),
+          PluginSearchStatus.noResult => GeneralEmptyState(
+            icon: AnikumoIcons.search_off_rounded,
+            title: S.t('没有找到匹配结果'),
+            compact: true,
+            actions: [
+              StateActionButton.tonal(
+                onPressed: () => widget.onSourceSearch(group.name),
+                text: S.t('修改检索词'),
+              ),
+              TextButton(
+                onPressed: () => widget.onSourceAliasSearch(group.name),
+                child: Text(S.t('使用别名')),
+              ),
+            ],
+          ),
+          PluginSearchStatus.captcha => _buildSourceIssue(
+            group.name,
+            requiresVerification: true,
+          ),
           PluginSearchStatus.error ||
           PluginSearchStatus.circuitOpen ||
-          PluginSearchStatus.timeout =>
-            _buildSourceIssue(group.name, requiresVerification: false),
+          PluginSearchStatus.timeout => _buildSourceIssue(
+            group.name,
+            requiresVerification: false,
+          ),
         },
       );
     }
@@ -358,17 +375,22 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Flexible(
                       child: Text(
-                        showAll ? S.t('收起全部条目') : S.f('展开全部 {} 个结果', [group.results.length]),
+                        showAll
+                            ? S.t('收起全部条目')
+                            : S.f('展开全部 {} 个结果', [group.results.length]),
                         textAlign: TextAlign.center,
-                        style: theme.textTheme.labelLarge
-                            ?.copyWith(color: primary),
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: primary,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -390,34 +412,34 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
   }
 
   Widget _buildSourceMenu(_SourceSearchGroup group) => TooltipVisibility(
-        visible: false,
-        child: AnikumoMenuButton(
-          animated: true,
-          builder: (context, toggle) => IconButton(
-            tooltip: S.f('{} 的更多操作', [group.name]),
-            icon: const Icon(AnikumoIcons.more_horiz_rounded, size: 20),
-            onPressed: toggle,
-          ),
-          menuChildren: [
-            AnikumoMenuItem(
-              label: S.t('修改此来源的检索词'),
-              onPressed: () => widget.onSourceSearch(group.name),
-            ),
-            AnikumoMenuItem(
-              label: S.t('使用别名检索此来源'),
-              onPressed: () => widget.onSourceAliasSearch(group.name),
-            ),
-            AnikumoMenuItem(
-              label: S.t('重新检索此来源'),
-              onPressed: () => widget.onRetry(group.name),
-            ),
-            AnikumoMenuItem(
-              label: S.t('在浏览器中打开'),
-              onPressed: () => widget.onOpenBrowser(group.name),
-            ),
-          ],
+    visible: false,
+    child: AnikumoMenuButton(
+      animated: true,
+      builder: (context, toggle) => IconButton(
+        tooltip: S.f('{} 的更多操作', [group.name]),
+        icon: const Icon(AnikumoIcons.more_horiz_rounded, size: 20),
+        onPressed: toggle,
+      ),
+      menuChildren: [
+        AnikumoMenuItem(
+          label: S.t('修改此来源的检索词'),
+          onPressed: () => widget.onSourceSearch(group.name),
         ),
-      );
+        AnikumoMenuItem(
+          label: S.t('使用别名检索此来源'),
+          onPressed: () => widget.onSourceAliasSearch(group.name),
+        ),
+        AnikumoMenuItem(
+          label: S.t('重新检索此来源'),
+          onPressed: () => widget.onRetry(group.name),
+        ),
+        AnikumoMenuItem(
+          label: S.t('在浏览器中打开'),
+          onPressed: () => widget.onOpenBrowser(group.name),
+        ),
+      ],
+    ),
+  );
 
   Widget _buildResult(_SourceSearchGroup group, int index) {
     final theme = Theme.of(context);
@@ -439,14 +461,18 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(result.name,
-                      style: theme.textTheme.bodyLarge?.copyWith(
-                        color: theme.colorScheme.onSurface,
-                      )),
+                  child: Text(
+                    result.name,
+                    style: theme.textTheme.bodyLarge?.copyWith(
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
                 ),
                 const SizedBox(width: 16),
-                Icon(AnikumoIcons.play_arrow_rounded,
-                    color: theme.colorScheme.primary),
+                Icon(
+                  AnikumoIcons.play_arrow_rounded,
+                  color: theme.colorScheme.primary,
+                ),
               ],
             ),
           ),
@@ -456,23 +482,28 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
   }
 
   Widget _buildSearching() => ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 64),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-          child: Row(
-            children: [
-              LoadingIndicator(size: 20, semanticsLabel: S.t('正在检索')),
-              const SizedBox(width: 12),
-              Expanded(
-                  child: Text(S.t('正在检索…'),
-                      style: Theme.of(context).textTheme.bodyMedium)),
-            ],
+    constraints: const BoxConstraints(minHeight: 64),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: [
+          LoadingIndicator(size: 20, semanticsLabel: S.t('正在检索')),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              S.t('正在检索…'),
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
-  Widget _buildSourceIssue(String sourceName,
-      {required bool requiresVerification}) {
+  Widget _buildSourceIssue(
+    String sourceName, {
+    required bool requiresVerification,
+  }) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final (icon, title, hint, action, onAction) = requiresVerification
@@ -513,15 +544,19 @@ class _SourceSheetViewState extends State<_SourceSheetView> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title,
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          fontWeight: FontWeight.w500,
-                        )),
+                    Text(
+                      title,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text(hint,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        )),
+                    Text(
+                      hint,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -590,10 +625,7 @@ class _EpisodeAutoLoadView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            TextButton(
-              onPressed: onManual,
-              child: Text(S.t('手动选择来源')),
-            ),
+            TextButton(onPressed: onManual, child: Text(S.t('手动选择来源'))),
           ],
         ),
       ),
@@ -675,8 +707,9 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                         widget.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       Text(
                         S.f('共 {} 集 · 先选集，再选线路', [widget.episodeCount]),
@@ -743,9 +776,9 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                 final subtitle = masked
                     ? S.t('防剧透已隐藏')
                     : widget.episodeTitles[episode] ??
-                        (still != null && still.name.isNotEmpty
-                            ? still.name
-                            : '');
+                          (still != null && still.name.isNotEmpty
+                              ? still.name
+                              : '');
                 // Batch 134: the runtime sits beside the
                 // episode number (with the widget.watched position);
                 // the meta line keeps only the air date.
@@ -761,8 +794,9 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                 );
                 final isWatched = watchedDuration != null;
                 return Material(
-                  color: theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: 0.55),
+                  color: theme.colorScheme.surfaceContainerHighest.withValues(
+                    alpha: 0.55,
+                  ),
                   borderRadius: BorderRadius.circular(12),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(12),
@@ -783,6 +817,9 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                               ),
                               child: CachedNetworkImage(
                                 imageUrl: cardImage,
+                                // B348b: blurred backdrop — a small
+                                // decode blurs identically.
+                                memCacheWidth: 240,
                                 fit: BoxFit.cover,
                                 fadeInDuration: Duration.zero,
                                 fadeOutDuration: Duration.zero,
@@ -793,6 +830,9 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                           else if (cardImage.isNotEmpty)
                             CachedNetworkImage(
                               imageUrl: cardImage,
+                              // B348b: 2-col grid card background,
+                              // not a full-size still decode.
+                              memCacheWidth: 600,
                               fit: BoxFit.cover,
                               fadeInDuration: Duration.zero,
                               fadeOutDuration: Duration.zero,
@@ -843,11 +883,11 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                                       S.f('第{}集', [episode]),
                                       style: theme.textTheme.titleSmall
                                           ?.copyWith(
-                                        fontWeight: FontWeight.w700,
-                                        color: isWatched
-                                            ? Colors.white70
-                                            : Colors.white,
-                                      ),
+                                            fontWeight: FontWeight.w700,
+                                            color: isWatched
+                                                ? Colors.white70
+                                                : Colors.white,
+                                          ),
                                     ),
                                     const Spacer(),
                                     if (durationLabel.isNotEmpty)
@@ -874,8 +914,9 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                                     meta,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: theme.textTheme.labelSmall
-                                        ?.copyWith(color: Colors.white60),
+                                    style: theme.textTheme.labelSmall?.copyWith(
+                                      color: Colors.white60,
+                                    ),
                                   ),
                               ],
                             ),
@@ -941,8 +982,9 @@ class _LineRoadsView extends StatelessWidget {
                         S.f('第{}集', [episode]),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       Text(
                         S.f('{} · 选择线路', [pluginName]),

@@ -325,6 +325,7 @@ class _InfoTabViewState extends State<InfoTabView> {
                     height: 204,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(right: 16),
                       itemCount: _relatedRecommendations.length,
                       separatorBuilder: (context, index) =>
                           const SizedBox(width: 10),
@@ -460,6 +461,7 @@ class _InfoTabViewState extends State<InfoTabView> {
                     height: 208,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(right: 16),
                       itemCount: _pairedManga.length,
                       separatorBuilder: (context, index) =>
                           const SizedBox(width: 10),
@@ -498,6 +500,7 @@ class _InfoTabViewState extends State<InfoTabView> {
                     height: 218,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.only(right: 16),
                       itemCount: _pairedNovels.length,
                       separatorBuilder: (context, index) =>
                           const SizedBox(width: 10),

@@ -12,6 +12,7 @@ import 'package:anikumo/services/liuguang/film_favorites_io.dart';
 import 'package:anikumo/services/liuguang/film_prefs.dart';
 import 'package:anikumo/services/liuguang/film_auto_update.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 205: 收藏 — the engine favorites repository's
 /// snapshots, as a poster grid. Long-press removes.
@@ -89,7 +90,7 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
       }
       if (path != null) _toast(S.f('已导出 {} 部', [snapshots.length]));
     } catch (e) {
-      _toast(S.f('导出失败：{}', [e]));
+      _toast(S.f('导出失败：{}', [friendlyError(e)]));
     }
   }
 
@@ -154,7 +155,7 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
       _toast(S.f('导入完成：新增 {} 部，跳过 {} 条', [added, skipped]));
       await _reload();
     } catch (e) {
-      _toast(S.f('导入失败：{}', [e]));
+      _toast(S.f('导入失败：{}', [friendlyError(e)]));
     } finally {
       if (mounted) setState(() => _importing = false);
     }
@@ -219,7 +220,7 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(S.f('检查失败：{}', [e]))));
+        ).showSnackBar(SnackBar(content: Text(S.f('检查失败：{}', [friendlyError(e)]))));
       }
     } finally {
       if (mounted) setState(() => _checking = false);

@@ -18,6 +18,14 @@ sealed class AnikumoDeepLink {
         final query = uri.queryParameters['query']?.trim() ?? '';
         if (query.isNotEmpty) return SearchDeepLink(query);
       }
+      // B348b: the manga / novel / film zones had no deep
+      // link at all — anikumo://manga (optionally
+      // ?query=title for that zone's search) now lands in
+      // the zone like bangumi/search land in the anime zone.
+      if (uri.host == 'manga' || uri.host == 'novel' || uri.host == 'film') {
+        final query = uri.queryParameters['query']?.trim() ?? '';
+        return ZoneDeepLink(uri.host, query: query);
+      }
     } on FormatException {
       // Malformed percent-encoding.
     }
@@ -44,4 +52,15 @@ final class ContinueDeepLink extends AnikumoDeepLink {
 /// Opens the following / collect page (Siri intent).
 final class FollowingDeepLink extends AnikumoDeepLink {
   const FollowingDeepLink();
+}
+
+/// Opens a non-anime zone ('manga' / 'novel' / 'film'),
+/// or its search page when [query] is non-empty.
+final class ZoneDeepLink extends AnikumoDeepLink {
+  const ZoneDeepLink(this.zone, {this.query = ''});
+  final String zone;
+  final String query;
+
+  /// The in-app route this link lands on.
+  String get route => query.isEmpty ? '/$zone/' : '/$zone/search';
 }

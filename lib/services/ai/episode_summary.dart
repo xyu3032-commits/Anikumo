@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 
 import 'package:anikumo/modules/danmaku/danmaku_module.dart';
-import 'package:anikumo/services/ai/ai_assistant.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/danmaku/danmaku_word_cloud.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -11,8 +10,8 @@ import 'package:anikumo/services/subtitle/subtitle_document.dart'
     show SubtitleCue, stripSubtitleMarkup;
 
 /// Batch 321 (#4): AI 一集总结 — pure prompt/local logic plus
-/// the service that rides the existing assistant rotation
-/// (user key → relay 6.1 → FreeAI → vireonix direct).
+/// the service that rides the existing assistant channel
+/// (user key → app relay, Slexer DeepSeek only).
 ///
 /// Evidence is only what is actually on hand this episode:
 /// the work synopsis, the episode's high-frequency danmaku
@@ -164,7 +163,7 @@ String buildLocalEpisodeSummary(EpisodeSummaryInput input) {
 }
 
 abstract final class EpisodeSummaryService {
-  /// AI first (through the assistant's existing rotation),
+  /// AI first (through the assistant's channel),
   /// then honest degradation:
   /// - no evidence → insufficient notice, zero network calls;
   /// - AI failed → local labelled composition (`degradedFromAi`);

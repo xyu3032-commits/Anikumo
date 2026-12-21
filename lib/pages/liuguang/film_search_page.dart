@@ -11,6 +11,7 @@ import 'package:anikumo/services/liuguang/cms_api_source.dart';
 import 'package:anikumo/services/liuguang/tmdb_enrich.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/tmdb/tmdb_episodes.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 205: 搜索 — the engine's aggregated search across
 /// every enabled source, presented grouped by source (the
@@ -80,7 +81,7 @@ class _FilmSearchPageState extends State<FilmSearchPage> {
       _results = page.items;
       _searched = true;
     } catch (e) {
-      _error = S.f('搜索失败：{}', [e]);
+      _error = S.f('搜索失败：{}', [friendlyError(e)]);
     } finally {
       if (mounted) setState(() => _searching = false);
     }
@@ -171,11 +172,7 @@ class _FilmSearchPageState extends State<FilmSearchPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            S.f('已装的源里还没找到《{}》，转到源内搜索看看', [work.title]),
-          ),
-        ),
+        SnackBar(content: Text(S.f('已装的源里还没找到《{}》，转到源内搜索看看', [work.title]))),
       );
       _controller.text = work.title;
       _setMode(false);
@@ -517,6 +514,9 @@ class _FilmSearchPageState extends State<FilmSearchPage> {
                     CachedNetworkImage(
                       imageUrl: work.posterUrl!,
                       cacheManager: filmCoverCacheManager,
+                      // B348b: grid poster — same decode cap as
+                      // FilmCoverImage's default.
+                      memCacheWidth: 360,
                       fit: BoxFit.cover,
                       errorWidget: (_, _, _) =>
                           ColoredBox(color: scheme.surfaceContainerHighest),

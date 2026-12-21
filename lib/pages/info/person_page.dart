@@ -35,16 +35,11 @@ class PersonPage extends StatefulWidget {
   final int personId;
   final String personName;
 
-  static void show(
-    BuildContext context, {
-    required ActorItem actor,
-  }) {
+  static void show(BuildContext context, {required ActorItem actor}) {
     showAdaptiveBottomSheet<void>(
       context: context,
-      builder: (context) => PersonPage(
-        personId: actor.id,
-        personName: actor.name,
-      ),
+      builder: (context) =>
+          PersonPage(personId: actor.id, personName: actor.name),
     );
   }
 
@@ -58,6 +53,7 @@ class _PersonPageState extends State<PersonPage> {
   List<PersonSubjectEntry>? _subjects;
   bool _charactersError = false;
   bool _subjectsError = false;
+  bool _followBusy = false; // B347 in-flight guard
 
   @override
   void initState() {
@@ -77,20 +73,20 @@ class _PersonPageState extends State<PersonPage> {
       _subjectsError = false;
     });
     final personFuture = BangumiApi.getPersonByID(widget.personId);
-    final charactersFuture = BangumiApi.getPersonCharactersByID(
-      widget.personId,
-    ).then((list) {
-      if (mounted) setState(() => _characters = list);
-    }).catchError((_) {
-      if (mounted) setState(() => _charactersError = true);
-    });
-    final subjectsFuture = BangumiApi.getPersonSubjectsByID(
-      widget.personId,
-    ).then((list) {
-      if (mounted) setState(() => _subjects = list);
-    }).catchError((_) {
-      if (mounted) setState(() => _subjectsError = true);
-    });
+    final charactersFuture = BangumiApi.getPersonCharactersByID(widget.personId)
+        .then((list) {
+          if (mounted) setState(() => _characters = list);
+        })
+        .catchError((_) {
+          if (mounted) setState(() => _charactersError = true);
+        });
+    final subjectsFuture = BangumiApi.getPersonSubjectsByID(widget.personId)
+        .then((list) {
+          if (mounted) setState(() => _subjects = list);
+        })
+        .catchError((_) {
+          if (mounted) setState(() => _subjectsError = true);
+        });
     final person = await personFuture;
     if (mounted) setState(() => _person = person);
     await Future.wait([charactersFuture, subjectsFuture]);
@@ -144,9 +140,9 @@ class _PersonPageState extends State<PersonPage> {
               title: S.t('人物简介'),
               child: SelectableText(
                 person.summary,
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      height: 1.65,
-                    ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodyLarge?.copyWith(height: 1.65),
               ),
             ),
           ],
@@ -169,6 +165,24 @@ class _PersonPageState extends State<PersonPage> {
         ],
       ),
     );
+  }
+
+  Future<void> _toggleFollow(bool following, PersonFullItem person) async {
+    if (following) {
+      await PersonFollowStore.unfollow(widget.personId);
+    } else {
+      var subjects = _subjects;
+      subjects ??= await BangumiApi.getPersonSubjectsByID(
+        widget.personId,
+      ).catchError((_) => const <PersonSubjectEntry>[]);
+      await PersonFollowStore.follow(
+        personId: widget.personId,
+        name: _displayName,
+        image: person.image,
+        subjects: subjects,
+      );
+    }
+    if (mounted) setState(() {});
   }
 
   Widget _profileCard(PersonFullItem person) {
@@ -235,34 +249,26 @@ class _PersonPageState extends State<PersonPage> {
                       widget.personId,
                     );
                     return FilledButton.tonalIcon(
-                      onPressed: () async {
-                        if (following) {
-                          await PersonFollowStore.unfollow(widget.personId);
-                        } else {
-                          var subjects = _subjects;
-                          subjects ??= await BangumiApi
-                              .getPersonSubjectsByID(widget.personId)
-                              .catchError(
-                                (_) => const <PersonSubjectEntry>[],
-                              );
-                          await PersonFollowStore.follow(
-                            personId: widget.personId,
-                            name: _displayName,
-                            image: person.image,
-                            subjects: subjects,
-                          );
-                        }
-                        if (mounted) setState(() {});
-                      },
+                      onPressed: _followBusy
+                          ? null
+                          : () async {
+                              if (_followBusy) return;
+                              setState(() => _followBusy = true);
+                              try {
+                                await _toggleFollow(following, person);
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _followBusy = false);
+                                }
+                              }
+                            },
                       icon: Icon(
                         following
                             ? AnikumoIcons.favorite_rounded
                             : AnikumoIcons.favorite_border_rounded,
                         size: 18,
                       ),
-                      label: Text(
-                        following ? S.t('已关注') : S.t('关注'),
-                      ),
+                      label: Text(following ? S.t('已关注') : S.t('关注')),
                     );
                   },
                 ),
@@ -316,26 +322,26 @@ class _PersonPageState extends State<PersonPage> {
                     onTap: entry.characterId == 0
                         ? null
                         : () => showAdaptiveBottomSheet<void>(
-                              context: context,
-                              builder: (context) => CharacterPage(
-                                characterID: entry.characterId,
-                                characterName: entry.characterName,
-                                characterRelation: entry.role,
-                                actors: [
-                                  ActorItem(
-                                    id: widget.personId,
-                                    type: 1,
-                                    name: _displayName,
-                                    avator: ActorAvator(
-                                      small: person.image,
-                                      medium: person.image,
-                                      grid: person.image,
-                                      large: person.image,
-                                    ),
+                            context: context,
+                            builder: (context) => CharacterPage(
+                              characterID: entry.characterId,
+                              characterName: entry.characterName,
+                              characterRelation: entry.role,
+                              actors: [
+                                ActorItem(
+                                  id: widget.personId,
+                                  type: 1,
+                                  name: _displayName,
+                                  avator: ActorAvator(
+                                    small: person.image,
+                                    medium: person.image,
+                                    grid: person.image,
+                                    large: person.image,
                                   ),
-                                ],
-                              ),
+                                ),
+                              ],
                             ),
+                          ),
                   ),
               ],
             ),
@@ -391,21 +397,21 @@ class _PersonPageState extends State<PersonPage> {
                     onTap: entry.id == 0
                         ? null
                         : () => context.pushNamed(
-                              '/info/',
-                              arguments: BangumiItem.fromJson({
-                                'id': entry.id,
-                                'type': entry.type == 0 ? 2 : entry.type,
-                                'name': entry.name,
-                                'name_cn': entry.nameCn,
-                                'image': entry.image,
-                                'rating': {
-                                  'rank': 0,
-                                  'score': 0.0,
-                                  'total': 0,
-                                  'count': <String, dynamic>{},
-                                },
-                              }),
-                            ),
+                            '/info/',
+                            arguments: BangumiItem.fromJson({
+                              'id': entry.id,
+                              'type': entry.type == 0 ? 2 : entry.type,
+                              'name': entry.name,
+                              'name_cn': entry.nameCn,
+                              'image': entry.image,
+                              'rating': {
+                                'rank': 0,
+                                'score': 0.0,
+                                'total': 0,
+                                'count': <String, dynamic>{},
+                              },
+                            }),
+                          ),
                   ),
               ],
             ),

@@ -25,12 +25,8 @@ Map<String, dynamic> verificationSessionHeaders({
   required String pageUrl,
   required String cookie,
 }) {
-  final headers = <String, dynamic>{
-    ...sourceHeaders,
-    'Referer': pageUrl,
-  };
-  final hasUa =
-      sourceHeaders.keys.any((k) => k.toLowerCase() == 'user-agent');
+  final headers = <String, dynamic>{...sourceHeaders, 'Referer': pageUrl};
+  final hasUa = sourceHeaders.keys.any((k) => k.toLowerCase() == 'user-agent');
   if (!hasUa) headers['User-Agent'] = LegadoHttp.defaultUa;
   if (cookie.isNotEmpty) headers['Cookie'] = cookie;
   return headers;
@@ -70,18 +66,15 @@ class NovelVerificationDialog extends StatefulWidget {
       _NovelVerificationDialogState();
 }
 
-class _NovelVerificationDialogState
-    extends State<NovelVerificationDialog> {
+class _NovelVerificationDialogState extends State<NovelVerificationDialog> {
   final _codeController = TextEditingController();
   Uint8List? _imageBytes;
   bool _loadingImage = true;
   bool _submitting = false;
   String? _errorText;
 
-  String get _imageUrl =>
-      widget.verification['imageUrl']?.toString() ?? '';
-  String get _submitUrl =>
-      widget.verification['submitUrl']?.toString() ?? '';
+  String get _imageUrl => widget.verification['imageUrl']?.toString() ?? '';
+  String get _submitUrl => widget.verification['submitUrl']?.toString() ?? '';
   String get _field => widget.verification['field']?.toString() ?? '';
   String get _pageUrl =>
       widget.verification['pageUrl']?.toString() ?? _submitUrl;
@@ -90,8 +83,7 @@ class _NovelVerificationDialogState
     final raw = widget.verification['fields'];
     if (raw is! Map) return const {};
     return {
-      for (final e in raw.entries)
-        e.key.toString(): e.value?.toString() ?? '',
+      for (final e in raw.entries) e.key.toString(): e.value?.toString() ?? '',
     };
   }
 
@@ -126,6 +118,10 @@ class _NovelVerificationDialogState
         options: Options(
           responseType: ResponseType.bytes,
           headers: _sessionHeaders(_imageUrl),
+          // B348: captcha fetch had no timeout — the dialog
+          // spun forever on a stalled connection.
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 20),
         ),
       );
       // The image response may rotate the session the
@@ -161,6 +157,8 @@ class _NovelVerificationDialogState
         _submitUrl,
         data: {_field: code, ..._fields},
         options: Options(
+          connectTimeout: const Duration(seconds: 10),
+          receiveTimeout: const Duration(seconds: 30),
           contentType: Headers.formUrlEncodedContentType,
           headers: _sessionHeaders(_submitUrl),
           // Any HTTP answer — even a refusal — closes the
@@ -185,9 +183,7 @@ class _NovelVerificationDialogState
       if (status >= 400) {
         setState(() {
           _submitting = false;
-          _errorText = S.f(
-              '站点没有接受这次提交（{}）——可能正在限流，稍后再试，或改用网页中打开本章',
-              [status]);
+          _errorText = S.f('站点没有接受这次提交（{}）——可能正在限流，稍后再试，或改用网页中打开本章', [status]);
         });
         return;
       }
@@ -219,14 +215,12 @@ class _NovelVerificationDialogState
                         child: SizedBox(
                           width: 24,
                           height: 24,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                          ),
+                          child: CircularProgressIndicator(strokeWidth: 2),
                         ),
                       )
                     : _imageBytes != null && _imageBytes!.isNotEmpty
-                        ? Image.memory(_imageBytes!, height: 56)
-                        : Center(child: Text(S.t('（图片不可用）'))),
+                    ? Image.memory(_imageBytes!, height: 56)
+                    : Center(child: Text(S.t('（图片不可用）'))),
               ),
               IconButton(
                 onPressed: _loadingImage ? null : _loadImage,
@@ -250,22 +244,23 @@ class _NovelVerificationDialogState
             const SizedBox(height: 8),
             Text(
               _errorText!,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.error),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
             ),
           ],
           const SizedBox(height: 8),
           Text(
             S.t('输入图中字符后点确认，本章会重新加载'),
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.outline),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
           ),
         ],
       ),
       actions: [
         TextButton(
-          onPressed:
-              _submitting ? null : () => Navigator.pop(context, false),
+          onPressed: _submitting ? null : () => Navigator.pop(context, false),
           child: Text(S.t('取消')),
         ),
         FilledButton(

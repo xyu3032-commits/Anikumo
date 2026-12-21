@@ -79,10 +79,14 @@ class NovelLibraryStore {
     if (index >= 0) {
       favorites.removeAt(index);
       await saveFavorites(favorites);
+      // Batch 348a: the manga store bumps on toggle; without this
+      // the cabinets/history lists kept showing the old state.
+      _bump();
       return false;
     }
     favorites.insert(0, item);
     await saveFavorites(favorites);
+    _bump();
     return true;
   }
 
@@ -149,8 +153,9 @@ class NovelLibraryStore {
     _bump();
   }
 
-  /// Batch 83: backup restore merge — backup records win
-  /// per key, local-only records are kept.
+  /// Batch 83: backup restore merge — local-only records are
+  /// kept. Batch 348a: progress is newer-wins per key, and a
+  /// favorites-only merge bumps the revision too.
   static Future<void> mergeBackup({
     required List<NovelItem> favorites,
     required List<NovelProgress> progress,
@@ -163,11 +168,15 @@ class NovelLibraryStore {
         merged[f.storageKey] = f;
       }
       await saveFavorites(merged.values.toList());
+      _bump();
     }
     if (progress.isNotEmpty) {
       final map = loadProgressMap();
       for (final p in progress) {
-        map[p.item.storageKey] = p;
+        final local = map[p.item.storageKey];
+        if (local == null || p.updatedAt >= local.updatedAt) {
+          map[p.item.storageKey] = p;
+        }
       }
       await GStorage.putSetting(
         SettingsKeys.novelProgressJson,

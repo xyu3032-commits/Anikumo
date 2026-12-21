@@ -99,10 +99,7 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
     final platform = _player.platform;
     if (platform is! NativePlayer) return;
     try {
-      await platform.setProperty(
-        'sub-delay',
-        _subOffset.toStringAsFixed(2),
-      );
+      await platform.setProperty('sub-delay', _subOffset.toStringAsFixed(2));
     } catch (e) {
       AnikumoLogger().w('Subtitle: sub-delay unsupported', error: e);
     }
@@ -465,7 +462,11 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                 for (final track in tracks)
                   ListTile(
                     leading: Radio<String>(value: track.id),
-                    title: Text(_trackLabel(track)),
+                    title: Text(
+                      _trackLabel(track),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     onTap: _busy ? null : () => _setPrimary(track),
                   ),
               ],
@@ -498,7 +499,11 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
                 for (final track in tracks)
                   ListTile(
                     leading: Radio<String?>(value: track.id),
-                    title: Text(_trackLabel(track)),
+                    title: Text(
+                      _trackLabel(track),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     onTap: _busy ? null : () => _setSecondary(track.id),
                   ),
               ],
@@ -842,15 +847,15 @@ class _AudioEqSheetState extends State<_AudioEqSheet> {
   Future<void> _savePreset() async {
     final name = await _promptText(S.t('保存为预设'), hint: S.t('预设名称'));
     if (name == null || name.isEmpty) return;
-    await EqPresetLibrary.upsert(
-      EqPreset(name: name, gains: _settings.gains),
-    );
+    await EqPresetLibrary.upsert(EqPreset(name: name, gains: _settings.gains));
     if (mounted) setState(() {});
   }
 
   Future<void> _sharePreset() async {
-    final code = EqPreset(name: S.t('我的预设'), gains: _settings.gains)
-        .encodeShareCode();
+    final code = EqPreset(
+      name: S.t('我的预设'),
+      gains: _settings.gains,
+    ).encodeShareCode();
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -933,29 +938,21 @@ class _AudioEqSheetState extends State<_AudioEqSheet> {
                       padding: const EdgeInsets.only(right: 8),
                       child: ActionChip(
                         label: Text(S.t(preset.name)),
-                        onPressed: () => _apply(AudioEqSettings(
-                          enabled: true,
-                          gains: preset.gains,
-                        )),
+                        onPressed: () => _apply(
+                          AudioEqSettings(enabled: true, gains: preset.gains),
+                        ),
                       ),
                     ),
                 ],
               ),
             ),
-            Row(
+            // Batch 346: three labelled buttons overflow
+            // a 360dp sheet at 1.3x font scale; wrap them.
+            Wrap(
               children: [
-                TextButton(
-                  onPressed: _savePreset,
-                  child: Text(S.t('保存为预设')),
-                ),
-                TextButton(
-                  onPressed: _sharePreset,
-                  child: Text(S.t('分享预设')),
-                ),
-                TextButton(
-                  onPressed: _importPreset,
-                  child: Text(S.t('导入预设')),
-                ),
+                TextButton(onPressed: _savePreset, child: Text(S.t('保存为预设'))),
+                TextButton(onPressed: _sharePreset, child: Text(S.t('分享预设'))),
+                TextButton(onPressed: _importPreset, child: Text(S.t('导入预设'))),
               ],
             ),
             for (var i = 0; i < AudioEqSettings.bandFrequencies.length; i++)
@@ -987,7 +984,7 @@ class _AudioEqSheetState extends State<_AudioEqSheet> {
                     ),
                   ),
                   SizedBox(
-                    width: 52,
+                    width: 64,
                     child: Text(
                       '${_settings.gains[i].toStringAsFixed(1)} dB',
                       style: Theme.of(context).textTheme.bodySmall,
@@ -1218,6 +1215,8 @@ class _VideoQualitySheetState extends State<_VideoQualitySheet> {
                         contentPadding: EdgeInsets.zero,
                         title: Text(
                           option.label.isEmpty ? S.t('未知清晰度') : option.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                         value: option.id,
                         enabled: !_busy,
@@ -1309,6 +1308,8 @@ class _VideoBookmarksSheetState extends State<_VideoBookmarksSheet> {
           children: [
             Text(
               S.f('时间点书签 · {}', [widget.episodeLabel]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 8),

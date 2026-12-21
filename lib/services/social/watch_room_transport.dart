@@ -143,14 +143,19 @@ class WatchRoomClient {
   Future<List<WatchRoomEvent>> poll() async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final request = await client.getUrl(
-        _uri('/room/events', {'since': '${log.lastSeq}'}),
+      final request = await client
+          .getUrl(_uri('/room/events', {'since': '${log.lastSeq}'}))
+          .timeout(const Duration(seconds: 8));
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
       );
-      final response = await request.close();
       if (response.statusCode != HttpStatus.ok) {
         throw const WatchRoomException('poll');
       }
-      final body = await response.transform(utf8.decoder).join();
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 8));
       return log.ingest(decodeWatchRoomEvents(body));
     } finally {
       client.close(force: true);
@@ -160,11 +165,15 @@ class WatchRoomClient {
   Future<void> send(WatchRoomEvent event) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     try {
-      final request = await client.postUrl(_uri('/room/send'));
+      final request = await client
+          .postUrl(_uri('/room/send'))
+          .timeout(const Duration(seconds: 8));
       request.headers.contentType = ContentType.json;
       request.write(jsonEncode(event.toJson()));
-      final response = await request.close();
-      await response.drain<void>();
+      final response = await request.close().timeout(
+        const Duration(seconds: 8),
+      );
+      await response.drain<void>().timeout(const Duration(seconds: 8));
       if (response.statusCode != HttpStatus.ok) {
         throw const WatchRoomException('send');
       }

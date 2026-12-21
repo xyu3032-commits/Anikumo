@@ -212,10 +212,7 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
             final media = MediaQuery.of(context);
             _twoPaneActive = shouldUseTwoPane(
               width: constraints.maxWidth,
-              hinge: verticalHingeBounds(
-                media.displayFeatures,
-                media.size,
-              ),
+              hinge: verticalHingeBounds(media.displayFeatures, media.size),
             );
             final paged =
                 mobile &&
@@ -588,9 +585,7 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
     final scaler = MediaQuery.textScalerOf(context);
     final textScale = (scaler.scale(14) / 14).clamp(1.0, double.infinity);
     // B320 #1: TV big-screen mode uses a denser tile floor.
-    final collectBigScreen = readSettingOrDefault(
-      SettingsKeys.tvBigScreenMode,
-    );
+    final collectBigScreen = readSettingOrDefault(SettingsKeys.tvBigScreenMode);
     final baseMinWidth = contentWidth < 600
         ? 136.0
         : bigScreenMinTileWidth(enabled: collectBigScreen);
@@ -605,9 +600,7 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
         ? 3
         : ((contentWidth + spacing) / (minWidth + spacing)).floor().clamp(1, 6);
     final columns = contentWidth >= 600 && collectBigScreen
-        ? ((contentWidth + spacing) / (minWidth + spacing))
-            .floor()
-            .clamp(3, 10)
+        ? ((contentWidth + spacing) / (minWidth + spacing)).floor().clamp(3, 10)
         : baseColumns;
     final width = (contentWidth - spacing * (columns - 1)) / columns;
     return SliverGrid.builder(
@@ -717,7 +710,13 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
               if (watched != null && watched > 0)
                 Chip(label: Text(S.f('看到第 {} 集', [watched]))),
               for (final tag in item.tags.take(6))
-                Chip(label: Text(tag.name)),
+                Chip(
+                  label: Text(
+                    tag.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
             ],
           ),
           if (item.summary.isNotEmpty) ...[

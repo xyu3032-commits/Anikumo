@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
+import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/sync/webdav.dart';
@@ -34,18 +36,12 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
     try {
       await WebDav().resolveZoneConflictWithRemote(conflict.zone);
       if (mounted) {
-        AnikumoDialog.showToast(
-          context: context,
-          message: S.t('已采用服务器数据'),
-        );
+        AnikumoDialog.showToast(context: context, message: S.t('已采用服务器数据'));
       }
     } catch (e) {
       AnikumoLogger().w('SyncConflicts: apply remote failed', error: e);
       if (mounted) {
-        AnikumoDialog.showToast(
-          context: context,
-          message: S.t('处理失败，请稍后重试'),
-        );
+        AnikumoDialog.showToast(context: context, message: S.t('处理失败，请稍后重试'));
       }
     } finally {
       if (mounted) {
@@ -86,16 +82,9 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
     return SettingsDetailScaffold(
       title: Text(S.t('同步冲突')),
       body: _conflicts.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  S.t('没有待处理的同步冲突'),
-                  style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
-                ),
-              ),
+          ? GeneralEmptyState(
+              icon: AnikumoIcons.check_circle_outline_rounded,
+              title: S.t('没有待处理的同步冲突'),
             )
           : ListView(
               padding: const EdgeInsets.all(16),
@@ -138,8 +127,9 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
                               ),
                               const SizedBox(width: 8),
                               OutlinedButton(
-                                onPressed:
-                                    _busy ? null : () => _keepLocal(conflict),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _keepLocal(conflict),
                                 child: Text(S.t('保留本机数据')),
                               ),
                             ],

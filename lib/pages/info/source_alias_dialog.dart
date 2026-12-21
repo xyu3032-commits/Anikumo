@@ -54,7 +54,7 @@ void _showCustomKeywordDialog({
           onPressed: AnikumoDialog.dismiss,
           child: Text(
             S.t('取消'),
-            style: TextStyle(color: Theme.of(context).colorScheme.outline),
+            style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
         ),
         TextButton(
@@ -94,7 +94,7 @@ class _AliasPickerDialogState extends State<_AliasPickerDialog> {
             onPressed: AnikumoDialog.dismiss,
             child: Text(
               S.t('取消'),
-              style: TextStyle(color: Theme.of(context).colorScheme.outline),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ),
           TextButton(

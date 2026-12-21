@@ -39,180 +39,64 @@ const String kAiRelayUrl =
 const String kAiRelayAnonKey =
     'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZocmhqeGRlbmdidnhxc3V0cXhiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc1OTIyMTUsImV4cCI6MjExMzE2ODIxNX0.Lt0-VXzIdjPa9sp_PiJ9ylYiqq53pkO3bA6C-lgK0tc';
 
-const String kAiAssistantDefaultModel = 'gpt-6.1-sol';
+/// Batch 342 (user ruling 2026-12-22): the app relay serves
+/// the Slexer DeepSeek model only — no relay model choice,
+/// no fallback channels. A user-filled key still goes
+/// direct and may name any model the user's own account
+/// can use; empty falls back to the default.
+const String kAiAssistantDefaultModel = 'deepseek-v4.1-flash-1214';
 
-/// Batch 339 (user ruling 2026-12-21): selectable DeepSeek
-/// uncensored model through the relay's `salgr` channel.
-/// Overrides the batch 318 "no relay model choice" rule
-/// for this one added model; auto / gpt-6.1-sol behavior
-/// stays exactly as before.
-const String kAiSalgrChannel = 'salgr';
-const String kAiSalgrModel = 'deepseek-4.1-flash-1214-uncensored';
-
-/// User-facing model choice for the app relay. Direct keys
-/// still win and keep their own free-form model name.
-enum AiModelChoice {
-  auto('auto'),
-  gpt61('gpt61'),
-  deepseek('deepseek');
-
-  const AiModelChoice(this.storageValue);
-  final String storageValue;
-}
-
-/// Unknown / empty stored value falls back to auto. Pure.
-AiModelChoice resolveAiModelChoice(String stored) {
-  final value = stored.trim().toLowerCase();
-  for (final choice in AiModelChoice.values) {
-    if (choice.storageValue == value) return choice;
-  }
-  return AiModelChoice.auto;
-}
-
-/// Chinese source string (for S.t) naming a model choice. Pure.
-String aiModelChoiceLabelKey(AiModelChoice choice) => switch (choice) {
-  AiModelChoice.auto => '自动',
-  AiModelChoice.gpt61 => 'GPT-6.1 Sol',
-  AiModelChoice.deepseek => 'DeepSeek 无审查版',
-};
-
-/// Batch 318 (user ruling): the relay serves everyone on
-/// gpt-6.1-sol only — no relay model choice. A user-filled
-/// key goes direct and may name any model the user's own
-/// account can use (e.g. gpt-6-astra); empty falls back
-/// to the default.
-///
-/// Batch 339: when no direct key is set, the user may pick
-/// the DeepSeek uncensored relay model; auto and gpt61 both
-/// resolve to the default gpt-6.1-sol. Pure.
-String resolveAiAssistantModel(
-  String stored, {
-  required bool direct,
-  AiModelChoice choice = AiModelChoice.auto,
-}) {
-  if (!direct) {
-    return choice == AiModelChoice.deepseek
-        ? kAiSalgrModel
-        : kAiAssistantDefaultModel;
-  }
+/// Batch 342: relay-only model resolution. Direct keys keep
+/// their own free-form model name; empty falls back to the
+/// default deepseek model. Pure.
+String resolveAiAssistantModel(String stored, {required bool direct}) {
+  if (!direct) return kAiAssistantDefaultModel;
   final model = stored.trim();
   return model.isEmpty ? kAiAssistantDefaultModel : model;
 }
 
 /// Which channel a request takes: the user's own key
-/// (direct to OpenMinds) wins; otherwise the relay — with
-/// the salgr channel when DeepSeek uncensored is picked.
-enum AiChannel { direct, relay, salgr }
+/// (direct to their provider) wins; otherwise the app relay
+/// (Slexer DeepSeek only).
+enum AiChannel { direct, relay }
 
-AiChannel resolveAiChannel(
-  String userKey, {
-  AiModelChoice choice = AiModelChoice.auto,
-}) {
-  if (userKey.trim().isNotEmpty) return AiChannel.direct;
-  return choice == AiModelChoice.deepseek ? AiChannel.salgr : AiChannel.relay;
+AiChannel resolveAiChannel(String userKey) {
+  return userKey.trim().isNotEmpty ? AiChannel.direct : AiChannel.relay;
 }
-
-/// Batch 318 (user ruling): no manual channel switch.
-/// The relay rotates upstreams server-side (OpenMinds
-/// first, FreeAI free-but-slow as fallback, 429 only
-/// when both are out); the app sends no channel header.
-/// A user-filled key still wins and goes direct.
 
 /// Chinese source string (for S.t) naming the active
 /// channel in the page subtitle. Pure.
 String aiChannelLabelKey(AiChannel channel) => switch (channel) {
   AiChannel.direct => '直连通道',
-  AiChannel.salgr => '应用中转 · DeepSeek',
-  AiChannel.relay => '应用中转 · 自动',
+  AiChannel.relay => '应用中转 · DeepSeek',
 };
 
-/// Chinese source string (for S.t) for a 429: both relay
-/// upstreams are out (or the user's own key is), so the
-/// way out is adding a personal key. Pure.
+/// Chinese source string (for S.t) for a 429: the relay
+/// daily quota is used up (or the user's own key is), so
+/// the way out is adding a personal key. Pure.
 const String kAiQuotaMessageKey = '今日 AI 额度已用完，可添加自己的 key 继续用';
 
-/// Batch 318 timeouts: FreeAI reasons for a long time
-/// before its first token, so the first-byte wait is
-/// generous; once bytes flow, the relay's 8s heartbeat
-/// keeps the idle timer reset.
-const Duration kAiFirstByteTimeout = Duration(seconds: 180);
-const Duration kAiStreamIdleTimeout = Duration(seconds: 60);
+/// Batch 342 timeouts: the relay sends an 8s `: ping`
+/// heartbeat and times out the upstream at 60s before the
+/// first byte, so the app's first-byte wait sits above
+/// that; once bytes flow, heartbeats keep the idle timer
+/// reset. [kAiOverallTimeout] caps the whole request so the
+/// loading indicator can never spin forever.
+const Duration kAiFirstByteTimeout = Duration(seconds: 90);
+const Duration kAiStreamIdleTimeout = Duration(seconds: 45);
+const Duration kAiOverallTimeout = Duration(seconds: 180);
 
-/// Batch 321 (user ruling): vireonix direct fallback.
-/// No key, Chat Completions shape, model auto; called
-/// straight from the app only when the relay chain
-/// (gpt-6.1-sol → FreeAI) fails.
-const String kVireonixBaseUrl = 'https://vireonix.ai/v1';
-const String kVireonixModel = 'auto';
+/// One step of the assistant's channel order. [userDirect]
+/// is the user's own key/provider; [relay] is the app relay
+/// (Slexer DeepSeek only). No fallback rotation.
+enum AiAttempt { userDirect, relay }
 
-/// One fallback step of the assistant's auto-rotation.
-/// [salgr] is the selected DeepSeek relay channel (falls
-/// back to [relay] on failure); [relay] covers the relay's
-/// own 6.1 → FreeAI order; [vireonix] is the last-resort
-/// direct call.
-enum AiAttempt { userDirect, salgr, relay, vireonix }
-
-/// Rotation order: a self-filled provider wins on its own;
-/// otherwise the relay chain (6.1 → FreeAI) runs first and
-/// vireonix direct is the last-resort fallback. With the
-/// DeepSeek uncensored choice selected, salgr goes first
-/// and the auto chain stays as the fallback. Pure, so the
-/// order is unit-testable.
-List<AiAttempt> aiAssistantAttemptOrder({
-  required bool hasUserKey,
-  AiModelChoice choice = AiModelChoice.auto,
-}) {
+/// Attempt order: a self-filled provider wins on its own;
+/// otherwise the relay runs alone. Pure, so the order is
+/// unit-testable.
+List<AiAttempt> aiAssistantAttemptOrder({required bool hasUserKey}) {
   if (hasUserKey) return const [AiAttempt.userDirect];
-  if (choice == AiModelChoice.deepseek) {
-    return const [AiAttempt.salgr, AiAttempt.relay, AiAttempt.vireonix];
-  }
-  return const [AiAttempt.relay, AiAttempt.vireonix];
-}
-
-/// Endpoint + headers for the vireonix direct channel:
-/// no API key (never an Authorization header), Chat
-/// Completions shape. Pure.
-({String url, Map<String, String> headers}) vireonixEndpoint({
-  String baseUrl = kVireonixBaseUrl,
-  bool stream = true,
-}) {
-  var base = baseUrl.trim();
-  while (base.endsWith('/')) {
-    base = base.substring(0, base.length - 1);
-  }
-  return (
-    url: '$base/chat/completions',
-    headers: {
-      'Content-Type': 'application/json',
-      'Accept': stream ? 'text/event-stream' : 'application/json',
-    },
-  );
-}
-
-/// Text out of a non-streaming Chat Completions payload
-/// (`choices[0].message.content`); null on any other
-/// shape. Pure.
-String? parseChatAssistantText(dynamic data) {
-  if (data is! Map) return null;
-  final choices = data['choices'];
-  if (choices is! List || choices.isEmpty) return null;
-  final first = choices.first;
-  if (first is! Map) return null;
-  final message = first['message'];
-  if (message is! Map) return null;
-  final content = message['content'];
-  if (content is String && content.trim().isNotEmpty) return content.trim();
-  if (content is List) {
-    final buffer = StringBuffer();
-    for (final part in content) {
-      if (part is Map && part['text'] is String) {
-        buffer.write(part['text']);
-      }
-    }
-    final text = buffer.toString().trim();
-    return text.isEmpty ? null : text;
-  }
-  return null;
+  return const [AiAttempt.relay];
 }
 
 /// SSE comment line (the relay's `: ping` heartbeat).
@@ -263,25 +147,14 @@ String resolveAiBaseUrl(String stored) {
           '${resolveAiBaseUrl(baseUrl)}${format == AiApiFormat.chatCompletions ? '/chat/completions' : '/responses'}',
       headers: {'Authorization': 'Bearer ${userKey.trim()}'},
     ),
-    AiChannel.salgr => (
-      url: relayUrl,
-      headers: {
-        if (relayAnonKey.isNotEmpty) 'Authorization': 'Bearer $relayAnonKey',
-        if (relayAnonKey.isNotEmpty) 'apikey': relayAnonKey,
-        'x-device-id': deviceId,
-        // Batch 339: DeepSeek uncensored goes to the relay's
-        // salgr channel; the relay translates to chat SSE.
-        'x-ai-channel': kAiSalgrChannel,
-      },
-    ),
     AiChannel.relay => (
       url: relayUrl,
       headers: {
         if (relayAnonKey.isNotEmpty) 'Authorization': 'Bearer $relayAnonKey',
         if (relayAnonKey.isNotEmpty) 'apikey': relayAnonKey,
         'x-device-id': deviceId,
-        // No x-ai-channel: the relay rotates upstreams
-        // itself (batch 318).
+        // Batch 342: single upstream (Slexer DeepSeek);
+        // no channel header is sent.
       },
     ),
   };
@@ -299,10 +172,20 @@ enum AiZone {
   static AiZone? fromName(String raw) {
     final value = raw.trim().toLowerCase();
     return switch (value) {
-      'anime' || '动漫' || '动画' || '番剧' => AiZone.anime,
-      'manga' || '漫画' => AiZone.manga,
-      'novel' || '小说' || '轻小说' || '网文' => AiZone.novel,
-      'film' || 'movie' || 'tv' || '影视' || '电影' || '电视剧' || '剧集' => AiZone.film,
+      'anime' || '动漫' || '動漫' || '动画' || '動畫' || '番剧' || '番劇' => AiZone.anime,
+      'manga' || '漫画' || '漫畫' => AiZone.manga,
+      'novel' || '小说' || '小說' || '轻小说' || '輕小說' || '网文' || '網文' => AiZone.novel,
+      'film' ||
+      'movie' ||
+      'tv' ||
+      '影视' ||
+      '影視' ||
+      '电影' ||
+      '電影' ||
+      '电视剧' ||
+      '電視劇' ||
+      '剧集' ||
+      '劇集' => AiZone.film,
       _ => null,
     };
   }
@@ -352,57 +235,327 @@ String aiAssistantInstructions() => '''
 - 不要编造封面、评分、集数；不要推荐不存在的作品。
 - 用户只是闲聊时 candidates 给空数组，reply 正常回复并引导他说想看的类型。''';
 
-/// Parses the model's plan. Tolerates code fences and
-/// prose around the JSON object; returns null when there
-/// is no usable plan (the caller falls back to a keyword
-/// search and says so). Pure.
+/// Parses the model's plan. Tolerates code fences, prose
+/// around the JSON object, braces inside prose/strings,
+/// candidate strings or maps, Chinese/Traditional zone
+/// words, and truncated JSON (salvages whatever fields are
+/// complete). Returns null only when nothing usable was
+/// found (the caller falls back to a keyword search). Pure.
 AiPlan? parseAiPlan(String text) {
-  final start = text.indexOf('{');
-  final end = text.lastIndexOf('}');
-  if (start < 0 || end <= start) return null;
-  dynamic decoded;
-  try {
-    decoded = jsonDecode(text.substring(start, end + 1));
-  } catch (_) {
-    return null;
+  final trimmed = text.trim();
+  if (trimmed.isEmpty) return null;
+
+  // Try every balanced top-level-ish JSON object in the
+  // text, in order. Prose braces ("{not json}") fail to
+  // decode and are skipped; a later real object still wins.
+  Map? decoded;
+  for (final candidate in _extractJsonObjects(trimmed)) {
+    try {
+      final value = jsonDecode(candidate);
+      if (value is Map) {
+        if (_looksLikePlanMap(value)) {
+          decoded = value;
+          break;
+        }
+        decoded ??= value;
+      }
+    } catch (_) {
+      // Try the next object.
+    }
   }
-  if (decoded is! Map) return null;
-  final reply = (decoded['reply']?.toString() ?? '').trim();
+
+  AiPlan? planFromMap(Map raw) {
+    final reply = _asText(raw['reply']);
+    final zones = <AiZone>[];
+    void addZone(AiZone? zone) {
+      if (zone != null && !zones.contains(zone)) zones.add(zone);
+    }
+
+    final rawZones = raw['zones'];
+    if (rawZones is List) {
+      for (final item in rawZones) {
+        if (item is Map) {
+          addZone(
+            AiZone.fromName(
+              _asText(item['zone'] ?? item['name'] ?? item['label'] ?? ''),
+            ),
+          );
+        } else {
+          addZone(AiZone.fromName(_asText(item)));
+        }
+      }
+    } else if (rawZones is String) {
+      for (final part in rawZones.split(RegExp(r'[,，、/\s]+'))) {
+        addZone(AiZone.fromName(part));
+      }
+    }
+
+    final keywords = <String>[];
+    void addKeyword(String keyword) {
+      final value = keyword.trim();
+      if (value.isNotEmpty &&
+          !keywords.contains(value) &&
+          keywords.length < 3) {
+        keywords.add(value);
+      }
+    }
+
+    final rawKeywords = raw['keywords'];
+    if (rawKeywords is List) {
+      for (final item in rawKeywords) {
+        if (item is Map) {
+          addKeyword(
+            _asText(
+              item['keyword'] ??
+                  item['name'] ??
+                  item['text'] ??
+                  item['value'] ??
+                  '',
+            ),
+          );
+        } else {
+          addKeyword(_asText(item));
+        }
+      }
+    } else if (rawKeywords is String) {
+      addKeyword(rawKeywords);
+    }
+
+    final candidates = <AiCandidate>[];
+    final seenTitles = <String>{};
+    AiZone fallbackZone() => zones.isNotEmpty ? zones.first : AiZone.anime;
+    void addCandidate(AiZone? zone, String title, String reason) {
+      final value = title.trim();
+      if (value.isEmpty || candidates.length >= 12) return;
+      if (!seenTitles.add(
+        '${(zone ?? fallbackZone()).name}:${_normalizeTitle(value)}',
+      )) {
+        return;
+      }
+      var trimmedReason = reason.trim();
+      if (trimmedReason.length > 80) {
+        trimmedReason = '${trimmedReason.substring(0, 80)}…';
+      }
+      candidates.add(
+        AiCandidate(
+          zone: zone ?? fallbackZone(),
+          title: value,
+          reason: trimmedReason,
+        ),
+      );
+    }
+
+    final rawCandidates = raw['candidates'];
+    if (rawCandidates is List) {
+      for (final item in rawCandidates) {
+        if (item is String) {
+          addCandidate(null, item, '');
+        } else if (item is Map) {
+          final title = _asText(
+            item['title'] ??
+                item['name'] ??
+                item['work'] ??
+                item['titleCn'] ??
+                '',
+          );
+          final zoneRaw = _asText(
+            item['zone'] ?? item['zoneName'] ?? item['category'] ?? '',
+          );
+          addCandidate(
+            AiZone.fromName(zoneRaw),
+            title,
+            _asText(item['reason'] ?? item['why'] ?? item['comment'] ?? ''),
+          );
+        }
+      }
+    }
+
+    final plan = AiPlan(
+      reply: reply,
+      zones: zones,
+      keywords: keywords,
+      candidates: candidates,
+    );
+    return plan.isEmpty ? null : plan;
+  }
+
+  if (decoded != null) {
+    final plan = planFromMap(decoded);
+    if (plan != null) return plan;
+  }
+
+  // Salvage a truncated / malformed reply: the model may
+  // have been cut off mid-JSON after writing reply/zones or
+  // a few candidates. Pull out whatever fields are complete.
+  final salvaged = _salvageAiPlan(trimmed);
+  if (salvaged != null) return salvaged;
+  return null;
+}
+
+bool _looksLikePlanMap(Map raw) =>
+    raw.containsKey('reply') ||
+    raw.containsKey('zones') ||
+    raw.containsKey('keywords') ||
+    raw.containsKey('candidates');
+
+String _asText(dynamic value) {
+  if (value == null) return '';
+  if (value is String) return value.trim();
+  if (value is num || value is bool) return value.toString();
+  return '';
+}
+
+/// Balanced `{...}` substrings of [text], scanning left to
+/// right and respecting JSON strings/escapes. Nested objects
+/// are returned after their parent (parent first). Pure.
+List<String> _extractJsonObjects(String text) {
+  final objects = <String>[];
+  var index = 0;
+  while (index < text.length) {
+    final start = text.indexOf('{', index);
+    if (start < 0) break;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+    var end = -1;
+    for (var i = start; i < text.length; i++) {
+      final ch = text[i];
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (ch == '\\') {
+          escaped = true;
+        } else if (ch == '"') {
+          inString = false;
+        }
+        continue;
+      }
+      if (ch == '"') {
+        inString = true;
+      } else if (ch == '{') {
+        depth++;
+      } else if (ch == '}') {
+        depth--;
+        if (depth == 0) {
+          end = i;
+          break;
+        }
+      }
+    }
+    if (end < 0) {
+      // Unterminated object: still record it so salvage can run.
+      objects.add(text.substring(start));
+      break;
+    }
+    objects.add(text.substring(start, end + 1));
+    // Continue after the outer object's opening so nested
+    // objects (if the outer is prose-wrapped junk) are tried.
+    index = start + 1;
+  }
+  return objects;
+}
+
+AiPlan? _salvageAiPlan(String text) {
+  final replyMatch = RegExp(
+    r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)"',
+  ).firstMatch(text);
+  var reply = '';
+  if (replyMatch != null) {
+    try {
+      reply = jsonDecode('"${replyMatch.group(1)}"') as String;
+    } catch (_) {
+      reply = replyMatch
+          .group(1)!
+          .replaceAll(r'\"', '"')
+          .replaceAll(r'\n', '\n');
+    }
+    reply = reply.trim();
+  }
+
   final zones = <AiZone>[];
-  final rawZones = decoded['zones'];
-  if (rawZones is List) {
-    for (final raw in rawZones) {
-      final zone = AiZone.fromName(raw.toString());
+  final zonesMatch = RegExp(r'"zones"\s*:\s*\[([^\]]*)\]').firstMatch(text);
+  if (zonesMatch != null) {
+    for (final m in RegExp(r'"([^"]*)"').allMatches(zonesMatch.group(1)!)) {
+      final zone = AiZone.fromName(m.group(1)!);
       if (zone != null && !zones.contains(zone)) zones.add(zone);
     }
   }
+
   final keywords = <String>[];
-  final rawKeywords = decoded['keywords'];
-  if (rawKeywords is List) {
-    for (final raw in rawKeywords) {
-      final keyword = raw.toString().trim();
-      if (keyword.isNotEmpty && !keywords.contains(keyword)) {
+  final keywordsMatch = RegExp(
+    r'"keywords"\s*:\s*\[([^\]]*)\]',
+  ).firstMatch(text);
+  if (keywordsMatch != null) {
+    for (final m in RegExp(r'"([^"]*)"').allMatches(keywordsMatch.group(1)!)) {
+      final keyword = m.group(1)!.trim();
+      if (keyword.isNotEmpty &&
+          !keywords.contains(keyword) &&
+          keywords.length < 3) {
         keywords.add(keyword);
       }
-      if (keywords.length >= 3) break;
     }
   }
+
+  // Candidate objects: look inside the candidates array if
+  // it is present; otherwise scan every `{...}` object that
+  // has a "title"/"name" field but no "reply".
   final candidates = <AiCandidate>[];
-  final rawCandidates = decoded['candidates'];
-  if (rawCandidates is List) {
-    for (final raw in rawCandidates) {
-      if (raw is! Map) continue;
-      final title = (raw['title']?.toString() ?? '').trim();
-      if (title.isEmpty) continue;
-      final zone =
-          AiZone.fromName(raw['zone']?.toString() ?? '') ??
-          (zones.isNotEmpty ? zones.first : AiZone.anime);
-      var reason = (raw['reason']?.toString() ?? '').trim();
-      if (reason.length > 80) reason = '${reason.substring(0, 80)}…';
-      candidates.add(AiCandidate(zone: zone, title: title, reason: reason));
+  final seen = <String>{};
+  final candMatch = RegExp(r'"candidates"\s*:\s*\[').firstMatch(text);
+  final searchFrom = candMatch == null ? 0 : candMatch.end;
+  final region = text.substring(searchFrom);
+  for (final obj in _extractJsonObjects(region)) {
+    String? title;
+    String zoneRaw = '';
+    String reason = '';
+    try {
+      final decoded = jsonDecode(obj);
+      if (decoded is Map) {
+        title = _asText(
+          decoded['title'] ?? decoded['name'] ?? decoded['work'] ?? '',
+        );
+        zoneRaw = _asText(
+          decoded['zone'] ?? decoded['zoneName'] ?? decoded['category'] ?? '',
+        );
+        reason = _asText(decoded['reason'] ?? decoded['why'] ?? '');
+      }
+    } catch (_) {
+      // Truncated object: grab complete fields by regex.
+      final t = RegExp(r'"title"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(obj);
+      if (t != null) title = t.group(1)!.trim();
+      final z = RegExp(r'"zone"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(obj);
+      if (z != null) zoneRaw = z.group(1)!.trim();
+      final r = RegExp(r'"reason"\s*:\s*"((?:[^"\\]|\\.)*)"').firstMatch(obj);
+      if (r != null) reason = r.group(1)!.trim();
+    }
+    if (title == null || title.trim().isEmpty) continue;
+    final zone =
+        AiZone.fromName(zoneRaw) ??
+        (zones.isNotEmpty ? zones.first : AiZone.anime);
+    final key = '${zone.name}:${_normalizeTitle(title)}';
+    if (!seen.add(key) || candidates.length >= 12) continue;
+    var trimmedReason = reason.trim();
+    if (trimmedReason.length > 80) {
+      trimmedReason = '${trimmedReason.substring(0, 80)}…';
+    }
+    candidates.add(
+      AiCandidate(zone: zone, title: title.trim(), reason: trimmedReason),
+    );
+  }
+
+  // Truncated candidate array with bare string items.
+  if (candidates.isEmpty && candMatch != null) {
+    for (final m in RegExp(r'"((?:[^"\\]|\\.)*)"').allMatches(region)) {
+      final title = m.group(1)!.trim();
+      if (title.isEmpty || title.startsWith('zone')) continue;
+      final zone = zones.isNotEmpty ? zones.first : AiZone.anime;
+      final key = '${zone.name}:${_normalizeTitle(title)}';
+      if (!seen.add(key)) continue;
+      candidates.add(AiCandidate(zone: zone, title: title));
       if (candidates.length >= 12) break;
     }
   }
+
   final plan = AiPlan(
     reply: reply,
     zones: zones,
@@ -410,6 +563,57 @@ AiPlan? parseAiPlan(String text) {
     candidates: candidates,
   );
   return plan.isEmpty ? null : plan;
+}
+
+/// Shrinks a candidate title for a second search attempt:
+/// strips 《》/brackets/parentheses, season suffixes and
+/// everything after `：` / `:` / ` - ` / `·`. Returns the
+/// simplified title, or empty when nothing changed. Pure.
+String simplifyAiTitle(String title) {
+  var value = title.trim();
+  // Bracketed annotations: 《》「」『』【】[]()（） and fullwidth.
+  value = value.replaceAll(RegExp(r'[《》「」『』【】\[\]()（）]'), ' ');
+  value = value.replaceAll(RegExp(r'\s+'), ' ').trim();
+  // Trailing year left behind by a stripped （2026）.
+  value = value.replaceAll(RegExp(r'\s*(19|20)\d{2}$'), '').trim();
+  // Season / part suffixes.
+  value = value.replaceAll(
+    RegExp(
+      r'(\s*(第\s*[0-9一二三四五六七八九十]+\s*[季期部卷]|season\s*\d+|s\d+|part\s*\d+|剧场版|劇場版|the movie))+$',
+      caseSensitive: false,
+    ),
+    '',
+  );
+  // Split at a subtitle separator and keep the main title.
+  final parts = value.split(RegExp(r'\s*[：:·・]\s*|\s+[-—–]\s+'));
+  if (parts.length > 1) value = parts.first.trim();
+  // Trailing year in parentheses already stripped above.
+  value = value.trim();
+  final original = title.trim();
+  if (value.isEmpty || _normalizeTitle(value) == _normalizeTitle(original)) {
+    return '';
+  }
+  return value;
+}
+
+/// Search variants for a candidate title: the original
+/// first, then progressively simplified forms (deduped).
+/// Pure.
+List<String> aiTitleSearchVariants(String title) {
+  final out = <String>[];
+  void add(String value) {
+    final v = value.trim();
+    if (v.isNotEmpty && !out.contains(v)) out.add(v);
+  }
+
+  add(title);
+  final simplified = simplifyAiTitle(title);
+  add(simplified);
+  if (simplified.isNotEmpty) {
+    final stricter = simplifyAiTitle(simplified);
+    add(stricter);
+  }
+  return out;
 }
 
 /// Zones the user's own words point at, for the keyword
@@ -713,6 +917,7 @@ class AiCard {
     this.filmItem,
     this.filmYear,
     this.filmIsSeries = false,
+    this.placeholder = false,
   });
 
   final AiZone zone;
@@ -733,6 +938,11 @@ class AiCard {
   final MediaItem? filmItem;
   final int? filmYear;
   final bool filmIsSeries;
+
+  /// Batch 342: metadata lookup found nothing; the card keeps
+  /// the candidate's title/reason with a placeholder cover and
+  /// taps through to the zone's search instead of vanishing.
+  final bool placeholder;
 
   String get dedupeKey => '${zone.name}:${_normalizeTitle(title)}';
 
@@ -769,6 +979,7 @@ class AiCard {
       },
     if (filmYear != null) 'filmYear': filmYear,
     if (filmIsSeries) 'filmIsSeries': true,
+    if (placeholder) 'placeholder': true,
   };
 
   static AiCard? fromJson(dynamic json) {
@@ -852,6 +1063,7 @@ class AiCard {
       tmdbWork: work,
       filmYear: (json['filmYear'] as num?)?.toInt() ?? work?.year,
       filmIsSeries: json['filmIsSeries'] == true || (work?.isSeries ?? false),
+      placeholder: json['placeholder'] == true,
     );
   }
 }
@@ -876,10 +1088,12 @@ List<AiCard> interleaveAiCards(List<AiCard> cards) {
   return out;
 }
 
-/// Resolves a plan into cards: candidates first (a title
-/// no source finds is dropped), then keyword fill per
-/// zone when candidates landed thin. Searchers are
-/// injected so this stays unit-testable.
+/// Resolves a plan into cards: candidates first; a title
+/// no source finds is kept as a placeholder card (title +
+/// reason + placeholder cover, tap opens the zone's search)
+/// so a candidate never silently vanishes. Then keyword
+/// fill per zone when candidates landed thin. Searchers
+/// are injected so this stays unit-testable.
 Future<List<AiCard>> assembleAiCards({
   required AiPlan plan,
   required Future<AiCard?> Function(AiCandidate candidate) searchCandidate,
@@ -898,7 +1112,15 @@ Future<List<AiCard>> assembleAiCards({
     if (seen.add(card.dedupeKey)) cards.add(card);
   }
 
-  for (final card in resolved) {
+  for (var i = 0; i < resolved.length; i++) {
+    final card =
+        resolved[i] ??
+        AiCard(
+          zone: plan.candidates[i].zone,
+          title: plan.candidates[i].title,
+          reason: plan.candidates[i].reason,
+          placeholder: true,
+        );
     add(card);
   }
   if (cards.length < 4 && plan.keywords.isNotEmpty) {
@@ -933,6 +1155,7 @@ class AiChatMessage {
     this.cards = const [],
     this.notice,
     this.ts = 0,
+    this.incomplete = false,
   });
 
   final String role;
@@ -942,6 +1165,10 @@ class AiChatMessage {
   final String? notice;
   final int ts;
 
+  /// Batch 344: streamed partial / interrupted reply kept
+  /// when the page (or app) exits mid-stream.
+  final bool incomplete;
+
   bool get isUser => role == 'user';
 
   Map<String, dynamic> toJson() => {
@@ -950,6 +1177,7 @@ class AiChatMessage {
     if (hasImage) 'image': true,
     if (cards.isNotEmpty) 'cards': [for (final c in cards) c.toJson()],
     if (notice != null) 'notice': notice,
+    if (incomplete) 'incomplete': true,
     'ts': ts,
   };
 
@@ -966,6 +1194,7 @@ class AiChatMessage {
           ?AiCard.fromJson(raw),
       ],
       notice: json['notice']?.toString(),
+      incomplete: json['incomplete'] == true,
       ts: (json['ts'] as num?)?.toInt() ?? 0,
     );
   }

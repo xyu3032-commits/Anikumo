@@ -182,6 +182,9 @@ class _RuleDebuggerPageState extends State<RuleDebuggerPage> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<Plugin>(
+              // B346: long rule names must truncate
+              // inside the field, not overflow it.
+              isExpanded: true,
               initialValue: _selected,
               decoration: InputDecoration(
                 labelText: S.t('或选择已装规则'),
@@ -189,7 +192,14 @@ class _RuleDebuggerPageState extends State<RuleDebuggerPage> {
               ),
               items: [
                 for (final plugin in installed)
-                  DropdownMenuItem(value: plugin, child: Text(plugin.name)),
+                  DropdownMenuItem(
+                    value: plugin,
+                    child: Text(
+                      plugin.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
               ],
               onChanged: (value) => setState(() => _selected = value),
             ),

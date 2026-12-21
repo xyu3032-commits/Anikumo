@@ -75,6 +75,8 @@ class _ImageViewerState extends State<ImageViewer> {
   final Map<int, PhotoViewScaleStateController> _galleryScaleStateControllers =
       {};
   final Map<int, double?> _initialScales = {};
+  // B347: bumped on error-retry to force a fresh load.
+  int _retryNonce = 0;
 
   static const double _wheelScaleStep = 1.1;
 
@@ -177,6 +179,7 @@ class _ImageViewerState extends State<ImageViewer> {
   Widget _buildNavButton({
     required IconData icon,
     required VoidCallback? onPressed,
+    required String tooltip,
   }) {
     return Container(
       decoration: BoxDecoration(
@@ -184,6 +187,7 @@ class _ImageViewerState extends State<ImageViewer> {
         shape: BoxShape.circle,
       ),
       child: IconButton(
+        tooltip: tooltip,
         onPressed: onPressed,
         icon: Icon(
           icon,
@@ -243,6 +247,7 @@ class _ImageViewerState extends State<ImageViewer> {
               bottom: 0,
               child: Center(
                 child: _buildNavButton(
+                  tooltip: S.t('上一张'),
                   icon: AnikumoIcons.chevron_left,
                   onPressed: _currentIndex > 0 ? _goToPreviousImage : null,
                 ),
@@ -254,6 +259,7 @@ class _ImageViewerState extends State<ImageViewer> {
               bottom: 0,
               child: Center(
                 child: _buildNavButton(
+                  tooltip: S.t('下一张'),
                   icon: AnikumoIcons.chevron_right,
                   onPressed: _currentIndex < widget.imageUrls.length - 1
                       ? _goToNextImage
@@ -271,6 +277,15 @@ class _ImageViewerState extends State<ImageViewer> {
         title: S.t('图片加载失败'),
         errMsg: S.t('请检查网络连接，返回后重新打开图片。'),
         icon: AnikumoIcons.broken_image_outlined,
+        // B347: retry in place (evict the failed entry so
+        // the provider really refetches) instead of forcing
+        // the user to leave and reopen.
+        onRetry: () {
+          CachedNetworkImageProvider(
+            widget.imageUrls[_currentIndex],
+          ).evict();
+          setState(() => _retryNonce++);
+        },
       );
 
   Widget _buildSingleImage() {
@@ -279,6 +294,7 @@ class _ImageViewerState extends State<ImageViewer> {
       child: GestureDetector(
         onTap: _closePreview,
         child: PhotoView(
+          key: ValueKey(_retryNonce),
           imageProvider: CachedNetworkImageProvider(widget.imageUrls.first),
           controller: _photoViewController,
           scaleStateController: _scaleStateController,

@@ -67,10 +67,8 @@ class _MomentsPageState extends State<MomentsPage> {
       return base;
     }
     final duration = progress.progress;
-    final minutes =
-        duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds =
-        duration.inSeconds.remainder(60).toString().padLeft(2, '0');
+    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
+    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
     return duration.inHours > 0
         ? '$base · ${duration.inHours}:$minutes:$seconds'
         : '$base · $minutes:$seconds';
@@ -80,8 +78,9 @@ class _MomentsPageState extends State<MomentsPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final stats =
-        _allHistories.isEmpty ? null : computeWatchStats(_allHistories);
+    final stats = _allHistories.isEmpty
+        ? null
+        : computeWatchStats(_allHistories);
     final achievements = _allHistories.isEmpty
         ? const <Achievement>[]
         : evaluateAchievements(_allHistories);
@@ -96,6 +95,9 @@ class _MomentsPageState extends State<MomentsPage> {
       body: SafeArea(
         bottom: false,
         child: ListView(
+          // B348b: keep the archive scroll offset across
+          // shell tab switches, like 收藏/我的.
+          key: const PageStorageKey('moments-tab'),
           padding: const EdgeInsets.only(bottom: 24),
           children: [
             Padding(
@@ -114,8 +116,9 @@ class _MomentsPageState extends State<MomentsPage> {
                   const SizedBox(height: 4),
                   Text(
                     S.t('我的时光'),
-                    style: theme.textTheme.headlineMedium
-                        ?.copyWith(fontWeight: FontWeight.w800),
+                    style: theme.textTheme.headlineMedium?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                   const SizedBox(height: 2),
                   Text(
@@ -139,11 +142,7 @@ class _MomentsPageState extends State<MomentsPage> {
                       S.t('看过的番剧'),
                     ),
                     _statDivider(context),
-                    _statColumn(
-                      context,
-                      '${stats.totalEpisodes}',
-                      S.t('观看集数'),
-                    ),
+                    _statColumn(context, '${stats.totalEpisodes}', S.t('观看集数')),
                     _statDivider(context),
                     _statColumn(
                       context,
@@ -239,8 +238,7 @@ class _MomentsPageState extends State<MomentsPage> {
               subtitle: achievements.isEmpty
                   ? S.t('里程碑徽章')
                   : S.f('里程碑徽章 · 已解锁 {}/{}', [unlocked, achievements.length]),
-              onTap: () =>
-                  context.pushNamed('/tab/discover/achievements/'),
+              onTap: () => context.pushNamed('/tab/discover/achievements/'),
             ),
           ],
         ),
@@ -278,8 +276,9 @@ class _MomentsPageState extends State<MomentsPage> {
       width: 1,
       height: 40,
       margin: const EdgeInsets.symmetric(horizontal: 14),
-      color:
-          Theme.of(context).colorScheme.outlineVariant.withValues(alpha: 0.6),
+      color: Theme.of(
+        context,
+      ).colorScheme.outlineVariant.withValues(alpha: 0.6),
     );
   }
 
@@ -316,10 +315,7 @@ class _MomentsPageState extends State<MomentsPage> {
             Material(
               type: MaterialType.transparency,
               child: InkWell(
-                onTap: () => context.pushNamed(
-                  '/info/',
-                  arguments: item,
-                ),
+                onTap: () => context.pushNamed('/info/', arguments: item),
               ),
             ),
             Positioned(

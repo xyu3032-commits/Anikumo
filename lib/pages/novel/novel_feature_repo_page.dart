@@ -6,6 +6,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import '../../services/novel/novel_features.dart';
 import '../../services/novel/tts_service.dart';
 import 'novel_widgets.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 158: the novel zone's feature repository.
 /// Optional capability features live here; the user
@@ -150,7 +151,7 @@ class _NovelFeatureRepoPageState extends State<NovelFeatureRepoPage> {
       await NovelFeatures.fetchCatalog(url);
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [friendlyError(e)]));
       }
       return;
     }
@@ -289,6 +290,7 @@ class _NovelFeatureRepoPageState extends State<NovelFeatureRepoPage> {
                 overflow: TextOverflow.ellipsis,
               ),
               trailing: IconButton(
+                tooltip: S.t('删除'),
                 icon: const Icon(AnikumoIcons.delete_outline, size: 20),
                 onPressed: () async {
                   await NovelFeatures.removeRepo(url);

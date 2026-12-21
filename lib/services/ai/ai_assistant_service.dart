@@ -8,7 +8,6 @@ import 'package:liuguang_core/liuguang_core.dart';
 
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/ai/ai_assistant.dart';
-import 'package:anikumo/services/ai/ai_vireonix_client.dart';
 import 'package:anikumo/services/liuguang/tmdb_enrich.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/logging/logger.dart';
@@ -17,14 +16,16 @@ import 'package:anikumo/services/manga/manga_search_utils.dart';
 import 'package:anikumo/services/novel/novel_api.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/utils/preview_throttler.dart';
 
 /// Batch 316: AI recommendation assistant — service layer.
 ///
 /// No AI key ships in the app (user ruling): the default
 /// channel is the Supabase relay, which forwards the
 /// Responses-shaped body and passes the response through;
-/// a user-filled key switches to calling OpenMinds'
-/// Responses API directly (the only shape it serves).
+/// a user-filled key switches to calling the user's own
+/// provider directly (Responses or Chat, their choice).
+/// Batch 342: relay = Slexer DeepSeek only.
 /// Parses the structured plan, then resolves
 /// every candidate against the real zone data sources:
 /// anime via Bangumi search, manga/novel via the installed
@@ -39,6 +40,7 @@ enum AiAssistantErrorKind {
   quota,
   network,
   http,
+  timeout,
   cancelled,
 }
 
@@ -74,20 +76,11 @@ abstract final class AiAssistantService {
   static String get userKey =>
       readSettingOrDefault(SettingsKeys.aiAssistantApiKey).trim();
 
-  /// Batch 339: relay model choice (auto / gpt61 / deepseek).
-  /// Ignored while a direct key is set.
-  static AiModelChoice get modelChoice => resolveAiModelChoice(
-    readSettingOrDefault(SettingsKeys.aiAssistantModelChoice),
-  );
-
-  static AiChannel get channel => resolveAiChannel(
-    userKey,
-    choice: modelChoice,
-  );
+  static AiChannel get channel => resolveAiChannel(userKey);
 
   /// Chinese source string naming the active channel,
   /// for the page subtitle (S.t at the call site). The
-  /// relay rotates upstreams itself — no manual switch.
+  /// relay serves Slexer DeepSeek only — no manual switch.
   static String get channelLabelKey => aiChannelLabelKey(channel);
 
   /// The user's own provider base URL (OpenMinds when
@@ -101,7 +94,7 @@ abstract final class AiAssistantService {
 
   /// Persists the user's own provider (base URL / key /
   /// model / format) from the key sheet; empty key
-  /// clears back to the auto-rotating relay.
+  /// clears back to the app relay.
   static Future<void> saveUserKey(
     String key, {
     String? model,
@@ -128,31 +121,10 @@ abstract final class AiAssistantService {
     }
   }
 
-  /// Batch 339: persists the relay model choice; the direct
-  /// key path keeps its own free-form model.
-  static Future<void> saveModelChoice(AiModelChoice choice) =>
-      GStorage.putSetting(
-        SettingsKeys.aiAssistantModelChoice,
-        choice.storageValue,
-      );
-
   /// The relay is the default channel, so the assistant
   /// works out of the box; not-configured only if the
   /// relay endpoint itself is missing.
   static bool get configured => kAiRelayUrl.isNotEmpty;
-
-  /// Batch 321: a relay failure falls over to the keyless
-  /// vireonix direct channel for quota / HTTP / network
-  /// errors; a user cancellation or image rejection does
-  /// not (retrying would only fake or ignore it). Pure.
-  static bool _fallbackToVireonix(AiAssistantErrorKind kind) => switch (kind) {
-    AiAssistantErrorKind.quota ||
-    AiAssistantErrorKind.http ||
-    AiAssistantErrorKind.network ||
-    AiAssistantErrorKind.notConfigured => true,
-    AiAssistantErrorKind.cancelled ||
-    AiAssistantErrorKind.imageUnsupported => false,
-  };
 
   static bool get usingUserKey => userKey.isNotEmpty;
 
@@ -172,13 +144,12 @@ abstract final class AiAssistantService {
     return id;
   }
 
-  /// Effective model: relay auto/gpt61 use gpt-6.1-sol,
-  /// relay deepseek uses the salgr model; direct uses the
-  /// user's stored model name as-is.
+  /// Effective model: the relay always uses the app's
+  /// DeepSeek model; direct uses the user's stored model
+  /// name as-is. Batch 342: no relay model choice.
   static String get model => resolveAiAssistantModel(
     readSettingOrDefault(SettingsKeys.aiAssistantModel),
     direct: usingUserKey,
-    choice: modelChoice,
   );
 
   /// The stored direct-channel model name (empty = default),
@@ -207,7 +178,8 @@ abstract final class AiAssistantService {
   /// far (without the new user message); only the recent
   /// turns ride along. [onPreview] receives the reply text
   /// as it streams in. Throws [AiAssistantException] for
-  /// not-configured / image-unsupported / network / HTTP.
+  /// not-configured / image-unsupported / network / HTTP /
+  /// timeout / cancelled.
   static Future<AiAssistantAnswer> ask({
     required List<AiChatMessage> history,
     required String userText,
@@ -266,18 +238,15 @@ abstract final class AiAssistantService {
   }
 
   /// Batch 321 (#4): free-text generation through the same
-  /// channel rotation (user key → relay 6.1 → FreeAI →
-  /// vireonix direct). Used by the episode summary; throws
-  /// [AiAssistantException] when every attempt fails.
+  /// channel (user key → relay). Used by the episode
+  /// summary; throws [AiAssistantException] on failure.
   static Future<String> generateText(
     String prompt, {
     required String instructions,
     void Function(String replyPreview)? onPreview,
     CancelToken? cancelToken,
   }) {
-    final turns = [
-      AiTurn(role: 'user', text: prompt),
-    ];
+    final turns = [AiTurn(role: 'user', text: prompt)];
     return _callModel(
       turns,
       hasImage: false,
@@ -291,12 +260,12 @@ abstract final class AiAssistantService {
   static ({String url, Map<String, String> headers}) _endpointFor(
     AiChannel target,
   ) => aiChannelEndpoint(
-        channel: target,
-        userKey: userKey,
-        deviceId: deviceId(),
-        baseUrl: baseUrl,
-        format: apiFormat,
-      );
+    channel: target,
+    userKey: userKey,
+    deviceId: deviceId(),
+    baseUrl: baseUrl,
+    format: apiFormat,
+  );
 
   /// Wire format of the next request: the relay always
   /// speaks Responses; direct uses the user's choice.
@@ -304,9 +273,9 @@ abstract final class AiAssistantService {
       target == AiChannel.direct ? apiFormat : AiApiFormat.responses;
 
   // No dio receive timeout: the stream loop enforces
-  // first-byte (180s) and idle (60s, heartbeat-reset)
-  // deadlines itself, since the relay's free fallback
-  // can think for 1-2 minutes before its first token.
+  // first-byte (90s, above the relay's 60s upstream
+  // timeout), idle (45s, heartbeat-reset) and overall
+  // (180s) deadlines itself.
   static Dio _dio(Map<String, String> headers) => Dio(
     BaseOptions(connectTimeout: const Duration(seconds: 20), headers: headers),
   );
@@ -323,10 +292,12 @@ abstract final class AiAssistantService {
       body.toLowerCase().contains('quota') ||
       body.contains('daily_limit');
 
-  /// Streaming only — OpenMinds accepts nothing else, on
-  /// both the relay and the direct channel. Image
-  /// rejection is surfaced as its own kind, never retried
-  /// into a text-only fake.
+  /// Streaming only — Responses on the relay and (by
+  /// default) on the direct channel; a custom provider may
+  /// pick Chat Completions. Batch 342: attempt order is the
+  /// user's own key (direct) or the relay alone — no
+  /// fallback rotation. Image rejection is surfaced as its
+  /// own kind, never retried into a text-only fake.
   static Future<String> _callModel(
     List<AiTurn> turns, {
     required bool hasImage,
@@ -335,65 +306,26 @@ abstract final class AiAssistantService {
     String? instructions,
     bool rawPreview = false,
   }) async {
-    final attempts = aiAssistantAttemptOrder(
-      hasUserKey: usingUserKey,
-      choice: modelChoice,
+    final attempts = aiAssistantAttemptOrder(hasUserKey: usingUserKey);
+    final target = attempts.first == AiAttempt.userDirect
+        ? AiChannel.direct
+        : AiChannel.relay;
+    return _callDirectOrRelay(
+      turns,
+      hasImage: hasImage,
+      onPreview: onPreview,
+      cancelToken: cancelToken,
+      instructions: instructions,
+      rawPreview: rawPreview,
+      target: target,
+      effectiveModel: model,
     );
-    AiAssistantException? lastError;
-    for (final attempt in attempts) {
-      try {
-        if (attempt == AiAttempt.vireonix) {
-          final text = await VireonixClient.call(
-            turns,
-            onPreview: onPreview,
-            cancelToken: cancelToken,
-            instructions: instructions,
-          );
-          if (text != null && text.trim().isNotEmpty) return text;
-          lastError ??= const AiAssistantException(
-            AiAssistantErrorKind.network,
-          );
-          continue;
-        }
-        final (target, effectiveModel) = switch (attempt) {
-          // Batch 339: DeepSeek uncensored rides the relay's
-          // salgr channel; the auto relay fallback stays on
-          // gpt-6.1-sol with no channel header.
-          AiAttempt.salgr => (AiChannel.salgr, kAiSalgrModel),
-          AiAttempt.relay => (AiChannel.relay, kAiAssistantDefaultModel),
-          _ => (channel, model),
-        };
-        return await _callDirectOrRelay(
-          turns,
-          hasImage: hasImage,
-          onPreview: onPreview,
-          cancelToken: cancelToken,
-          instructions: instructions,
-          rawPreview: rawPreview,
-          target: target,
-          effectiveModel: effectiveModel,
-        );
-      } on AiAssistantException catch (e) {
-        lastError = e;
-        // Batch 321: the user's own key is the first and
-        // only pick — no silent fallback to the relay.
-        if (attempt == AiAttempt.userDirect) rethrow;
-        // Batch 339: a failed salgr attempt falls back to
-        // the auto chain (relay 6.1 → FreeAI → vireonix)
-        // so the user still gets an answer; only a user
-        // cancellation stops the rotation.
-        if (attempt == AiAttempt.salgr) {
-          if (e.kind == AiAssistantErrorKind.cancelled) rethrow;
-          continue;
-        }
-        if (!_fallbackToVireonix(e.kind)) rethrow;
-      }
-    }
-    throw lastError ?? const AiAssistantException(AiAssistantErrorKind.network);
   }
 
   /// One call on the user's own provider (direct) or the
-  /// Supabase relay — the batch 316-318 path unchanged.
+  /// Supabase relay. Batch 342: an overall deadline caps the
+  /// whole request + stream, so the UI can never spin
+  /// forever; relay JSON errors map to honest kinds.
   static Future<String> _callDirectOrRelay(
     List<AiTurn> turns, {
     required bool hasImage,
@@ -418,23 +350,54 @@ abstract final class AiAssistantService {
             turns: turns,
             stream: true,
           );
+    // A single overall deadline covers connect, first byte
+    // and the entire stream. It cancels the Dio call/stream
+    // and surfaces an honest timeout (never a forever spin).
+    final overallCancel = CancelToken();
+    var timedOut = false;
+    Timer? overallTimer;
+    void abortForTimeout() {
+      timedOut = true;
+      overallCancel.cancel('ai_overall_timeout');
+    }
+
+    if (cancelToken != null) {
+      // If the caller cancels, our own token follows so Dio
+      // aborts the in-flight request immediately.
+      unawaited(
+        cancelToken.whenCancel.then((_) {
+          if (!overallCancel.isCancelled) overallCancel.cancel();
+        }),
+      );
+    }
+
+    // B348b: coalesce per-token previews (extraction +
+    // whole-page rebuild) to ~10/s; flushed in finally so
+    // the final partial text still lands on error/cancel.
+    final previewThrottler = PreviewThrottler();
     try {
+      overallTimer = Timer(kAiOverallTimeout, abortForTimeout);
       final endpoint = _endpointFor(target);
       final response = await _dio(endpoint.headers).post<ResponseBody>(
         endpoint.url,
         data: body,
         options: Options(responseType: ResponseType.stream),
-        cancelToken: cancelToken,
+        cancelToken: overallCancel,
       );
       final stream = response.data?.stream;
       if (stream == null) {
         throw const AiAssistantException(AiAssistantErrorKind.network);
       }
+      // Relay JSON error responses (502 unconfigured /
+      // upstream_timeout / daily_limit / ...) arrive as a
+      // JSON body even with a 200? No: they are non-2xx and
+      // handled in the Dio catch below. A 200 JSON body on
+      // the relay is not expected for stream:true.
       final buffer = StringBuffer();
       var sawCompletedText = false;
       await _consumeStream(
         stream,
-        cancelToken: cancelToken,
+        cancelToken: overallCancel,
         onLine: (line) {
           final error = format == AiApiFormat.chatCompletions
               ? parseChatStreamError(line)
@@ -462,11 +425,12 @@ abstract final class AiAssistantService {
           } else if (!sawCompletedText) {
             buffer.write(delta);
           }
-          onPreview?.call(
-            rawPreview
-                ? buffer.toString()
-                : partialReplyPreview(buffer.toString()),
-          );
+          if (onPreview != null) {
+            previewThrottler.add(
+              buffer.toString,
+              (raw) => onPreview(rawPreview ? raw : partialReplyPreview(raw)),
+            );
+          }
         },
       );
       final text = buffer.toString();
@@ -475,32 +439,75 @@ abstract final class AiAssistantService {
       }
       return text;
     } on DioException catch (e) {
+      if (timedOut) {
+        throw const AiAssistantException(AiAssistantErrorKind.timeout);
+      }
       if (CancelToken.isCancel(e)) {
         throw const AiAssistantException(AiAssistantErrorKind.cancelled);
       }
       final status = e.response?.statusCode;
       final errorBody = await _errorBody(e);
-      if (_isQuota(status, errorBody)) {
-        throw _quotaException();
-      }
-      if (hasImage && isImageUnsupportedError(errorBody)) {
-        throw const AiAssistantException(AiAssistantErrorKind.imageUnsupported);
-      }
-      if (status != null && status >= 400) {
-        throw AiAssistantException(AiAssistantErrorKind.http, '$status');
-      }
+      final mapped = _mapErrorBody(status, errorBody, hasImage: hasImage);
+      if (mapped != null) throw mapped;
       AnikumoLogger().w('AiAssistant: network failure', error: e);
       throw const AiAssistantException(AiAssistantErrorKind.network);
+    } on AiAssistantException {
+      if (timedOut) {
+        throw const AiAssistantException(AiAssistantErrorKind.timeout);
+      }
+      rethrow;
+    } finally {
+      previewThrottler.flush();
+      overallTimer?.cancel();
     }
   }
 
-  /// Reads SSE lines with the batch-318 deadlines: first
-  /// byte within [kAiFirstByteTimeout], then no gap over
+  /// Maps a non-2xx HTTP error body to a precise exception
+  /// kind, or null when nothing more specific than the
+  /// status code is known. Relay JSON errors:
+  /// {"error":"unconfigured"} -> notConfigured,
+  /// {"error":"upstream_timeout"} -> timeout,
+  /// {"error":"daily_limit"} / 429 -> quota, else HTTP.
+  static AiAssistantException? _mapErrorBody(
+    int? status,
+    String body, {
+    required bool hasImage,
+  }) {
+    final lower = body.toLowerCase();
+    if (status == 429 ||
+        lower.contains('daily_limit') ||
+        lower.contains('rate limit') ||
+        lower.contains('quota')) {
+      return _quotaException();
+    }
+    if (lower.contains('"unconfigured"')) {
+      return const AiAssistantException(AiAssistantErrorKind.notConfigured);
+    }
+    if (lower.contains('"upstream_timeout"') || lower.contains('"timeout"')) {
+      return const AiAssistantException(AiAssistantErrorKind.timeout);
+    }
+    if (hasImage && isImageUnsupportedError(body)) {
+      return const AiAssistantException(AiAssistantErrorKind.imageUnsupported);
+    }
+    if (status != null && status >= 400) {
+      var detail = '$status';
+      final marker = RegExp(r'"error"\s*:\s*"([^"]+)"').firstMatch(body);
+      if (marker != null && marker.group(1)!.isNotEmpty) {
+        detail = '$status ${marker.group(1)}';
+      }
+      return AiAssistantException(AiAssistantErrorKind.http, detail);
+    }
+    return null;
+  }
+
+  /// Reads SSE lines with deadlines: first byte within
+  /// [kAiFirstByteTimeout], then no gap over
   /// [kAiStreamIdleTimeout] — every line resets the idle
   /// timer, including the relay's `: ping` heartbeats
-  /// (which carry no payload). [onLine] may throw an
-  /// [AiAssistantException] to abort. Cancellation via
-  /// [cancelToken] surfaces as the cancelled kind.
+  /// (which carry no payload). A first-byte/idle miss
+  /// surfaces as [AiAssistantErrorKind.timeout]. [onLine]
+  /// may throw an [AiAssistantException] to abort.
+  /// Cancellation via [cancelToken] surfaces as cancelled.
   static Future<void> _consumeStream(
     Stream<Uint8List> stream, {
     required void Function(String line) onLine,
@@ -525,7 +532,7 @@ abstract final class AiAssistantService {
       deadline?.cancel();
       deadline = Timer(
         limit,
-        () => finish(const AiAssistantException(AiAssistantErrorKind.network)),
+        () => finish(const AiAssistantException(AiAssistantErrorKind.timeout)),
       );
     }
 
@@ -582,13 +589,27 @@ abstract final class AiAssistantService {
 
   // ── Real-source resolution ──────────────────────────
 
+  /// Resolves one candidate. Batch 342: if the exact title
+  /// finds nothing, retry once or twice with a simplified
+  /// title (brackets/season/subtitle stripped) so a
+  /// candidate does not vanish just because the model wrote
+  /// a decorated name. Never throws (the caller turns null
+  /// into a placeholder card).
   static Future<AiCard?> _searchCandidate(AiCandidate candidate) async {
-    return switch (candidate.zone) {
-      AiZone.anime => _animeCard(candidate.title, candidate.reason),
-      AiZone.manga => _mangaCard(candidate.title, candidate.reason),
-      AiZone.novel => _novelCard(candidate.title, candidate.reason),
-      AiZone.film => _filmCard(candidate.title, candidate.reason),
-    };
+    for (final title in aiTitleSearchVariants(candidate.title)) {
+      try {
+        final card = await switch (candidate.zone) {
+          AiZone.anime => _animeCard(title, candidate.reason),
+          AiZone.manga => _mangaCard(title, candidate.reason),
+          AiZone.novel => _novelCard(title, candidate.reason),
+          AiZone.film => _filmCard(title, candidate.reason),
+        };
+        if (card != null) return card;
+      } catch (_) {
+        // Try the next variant; null -> placeholder card.
+      }
+    }
+    return null;
   }
 
   static Future<List<AiCard>> _searchKeyword(AiZone zone, String keyword) {
@@ -601,7 +622,10 @@ abstract final class AiAssistantService {
   }
 
   static Future<AiCard?> _animeCard(String title, String reason) async {
-    final page = await BangumiApi.bangumiSearch(title, limit: 10);
+    final page = await BangumiApi.bangumiSearch(
+      title,
+      limit: 10,
+    ).timeout(const Duration(seconds: 20), onTimeout: () => null);
     final items = page?.items ?? const [];
     if (items.isEmpty) return null;
     final index = pickBestTitleMatch([
@@ -622,7 +646,10 @@ abstract final class AiAssistantService {
   }
 
   static Future<List<AiCard>> _animeKeyword(String keyword) async {
-    final page = await BangumiApi.bangumiSearch(keyword, limit: 8);
+    final page = await BangumiApi.bangumiSearch(
+      keyword,
+      limit: 8,
+    ).timeout(const Duration(seconds: 20), onTimeout: () => null);
     return [
       for (final item in (page?.items ?? const []).take(4))
         AiCard(
@@ -725,7 +752,9 @@ abstract final class AiAssistantService {
   }
 
   static Future<AiCard?> _filmCard(String title, String reason) async {
-    final works = await TmdbEnrichService.instance.searchWorks(title);
+    final works = await TmdbEnrichService.instance
+        .searchWorks(title)
+        .timeout(const Duration(seconds: 20), onTimeout: () => const []);
     if (works.isNotEmpty) {
       final index = pickBestTitleMatch([for (final w in works) w.title], title);
       if (index >= 0) {
@@ -753,7 +782,9 @@ abstract final class AiAssistantService {
   }
 
   static Future<List<AiCard>> _filmKeyword(String keyword) async {
-    final works = await TmdbEnrichService.instance.searchWorks(keyword);
+    final works = await TmdbEnrichService.instance
+        .searchWorks(keyword)
+        .timeout(const Duration(seconds: 20), onTimeout: () => const []);
     if (works.isNotEmpty) {
       return [
         for (final work in works.take(4))

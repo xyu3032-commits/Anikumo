@@ -91,119 +91,133 @@ class _NovelMainPageState extends State<NovelMainPage> {
   Widget build(BuildContext context) {
     // Batch 302: same immersive poster-flow treatment
     // as the anime zone.
-    return Theme(
-      data: immersiveHomeTheme(Theme.of(context)),
-      // Batch 309: long-press draggable capsule dock,
-      // shared with the other zone shells.
-      child: CapsuleDockHost(
-        items: [
-          CapsuleDockItem(
-            label: '首页',
-            icon: (sel) => Icon(
-              sel ? AnikumoIcons.home : AnikumoIcons.home_outlined,
-              size: 20,
-              color: sel
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
-            ),
-          ),
-          CapsuleDockItem(
-            label: '收藏',
-            icon: (sel) => Icon(
-              sel ? AnikumoIcons.bookmark : AnikumoIcons.bookmark_outline,
-              size: 20,
-              color: sel
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
-            ),
-          ),
-          CapsuleDockItem(
-            label: '书柜',
-            icon: (sel) => Icon(
-              sel
-                  ? AnikumoIcons.auto_stories
-                  : AnikumoIcons.auto_stories_outlined,
-              size: 20,
-              color: sel
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
-            ),
-          ),
-          CapsuleDockItem(
-            label: '探索',
-            icon: (sel) => Icon(
-              sel ? AnikumoIcons.explore : AnikumoIcons.explore_outlined,
-              size: 20,
-              color: sel
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
-            ),
-          ),
-          CapsuleDockItem(
-            label: '书源',
-            icon: (sel) => Icon(
-              sel
-                  ? AnikumoIcons.library_books
-                  : AnikumoIcons.library_books_outlined,
-              size: 20,
-              color: sel
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
-            ),
-          ),
-          CapsuleDockItem(
-            label: '设置',
-            icon: (sel) => Icon(
-              sel ? AnikumoIcons.settings : AnikumoIcons.settings_outlined,
-              size: 20,
-              color: sel
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
-            ),
-          ),
-        ],
-        selectedIndex: _index,
-        onSelected: (index) {
-          HapticFeedback.selectionClick();
+    return PopScope(
+      // B348b: back on a non-home tab returns to the zone
+      // home first (like the anime shell); only home exits
+      // the zone. Before, one back press left the zone.
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
           setState(() {
-            _index = index;
-            _visited.add(index);
+            _index = 0;
+            _visited.add(0);
           });
-        },
-        child: Scaffold(
-          backgroundColor: ImmersivePalette.background,
-          // Batch 260: the user center sits in a fixed
-          // app-bar strip — the same always-fixed masthead
-          // arrangement as the anime/film zones. Two floating
-          // placements (stack overlay, then the FAB slot)
-          // both read as "following the scroll" on device;
-          // an app bar cannot move, by construction.
-          appBar: AppBar(
-            toolbarHeight: 46,
-            elevation: 0,
-            scrolledUnderElevation: 0,
-            automaticallyImplyLeading: false,
-            actions: const [UserCenterAvatarButton(), SizedBox(width: 6)],
-          ),
-          body: Stack(
-            children: [
-              for (var i = 0; i < _tabs.length; i++)
-                if (!_visited.contains(i))
-                  const SizedBox.shrink()
-                else
-                  IgnorePointer(
-                    ignoring: i != _index,
-                    child: Opacity(
-                      opacity: i == _index ? 1 : 0,
-                      // Batch 49 (was 32): the tab switch used to
-                      // fade this cached layer over 220ms; on the
-                      // user's device the full-screen blend still
-                      // read as a hitch, so switching is instant
-                      // now. The RepaintBoundary stays.
-                      child: RepaintBoundary(child: _tabs[i]),
+        }
+      },
+      child: Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        // Batch 309: long-press draggable capsule dock,
+        // shared with the other zone shells.
+        child: CapsuleDockHost(
+          items: [
+            CapsuleDockItem(
+              label: '首页',
+              icon: (sel) => Icon(
+                sel ? AnikumoIcons.home : AnikumoIcons.home_outlined,
+                size: 20,
+                color: sel
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+            CapsuleDockItem(
+              label: '收藏',
+              icon: (sel) => Icon(
+                sel ? AnikumoIcons.bookmark : AnikumoIcons.bookmark_outline,
+                size: 20,
+                color: sel
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+            CapsuleDockItem(
+              label: '书柜',
+              icon: (sel) => Icon(
+                sel
+                    ? AnikumoIcons.auto_stories
+                    : AnikumoIcons.auto_stories_outlined,
+                size: 20,
+                color: sel
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+            CapsuleDockItem(
+              label: '探索',
+              icon: (sel) => Icon(
+                sel ? AnikumoIcons.explore : AnikumoIcons.explore_outlined,
+                size: 20,
+                color: sel
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+            CapsuleDockItem(
+              label: '书源',
+              icon: (sel) => Icon(
+                sel
+                    ? AnikumoIcons.library_books
+                    : AnikumoIcons.library_books_outlined,
+                size: 20,
+                color: sel
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+            CapsuleDockItem(
+              label: '设置',
+              icon: (sel) => Icon(
+                sel ? AnikumoIcons.settings : AnikumoIcons.settings_outlined,
+                size: 20,
+                color: sel
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
+            ),
+          ],
+          selectedIndex: _index,
+          onSelected: (index) {
+            HapticFeedback.selectionClick();
+            setState(() {
+              _index = index;
+              _visited.add(index);
+            });
+          },
+          child: Scaffold(
+            backgroundColor: ImmersivePalette.background,
+            // Batch 260: the user center sits in a fixed
+            // app-bar strip — the same always-fixed masthead
+            // arrangement as the anime/film zones. Two floating
+            // placements (stack overlay, then the FAB slot)
+            // both read as "following the scroll" on device;
+            // an app bar cannot move, by construction.
+            appBar: AppBar(
+              toolbarHeight: 46,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+              automaticallyImplyLeading: false,
+              actions: const [UserCenterAvatarButton(), SizedBox(width: 6)],
+            ),
+            body: Stack(
+              children: [
+                for (var i = 0; i < _tabs.length; i++)
+                  if (!_visited.contains(i))
+                    const SizedBox.shrink()
+                  else
+                    IgnorePointer(
+                      ignoring: i != _index,
+                      child: Opacity(
+                        opacity: i == _index ? 1 : 0,
+                        // Batch 49 (was 32): the tab switch used to
+                        // fade this cached layer over 220ms; on the
+                        // user's device the full-screen blend still
+                        // read as a hitch, so switching is instant
+                        // now. The RepaintBoundary stays.
+                        child: RepaintBoundary(child: _tabs[i]),
+                      ),
                     ),
-                  ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

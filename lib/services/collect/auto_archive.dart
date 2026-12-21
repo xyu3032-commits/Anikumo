@@ -105,8 +105,15 @@ abstract final class AutoArchiveService {
     )) {
       return;
     }
-    entry.type = 4;
-    await GStorage.collectibles.put(item.id, entry);
+    // Batch 348a: the entry snapshot predates the network fetch;
+    // only transition if the stored collect is still 在看， so a
+    // delete/status change made meanwhile is not undone.
+    final archived = await GStorage.updateCollectibleTypeIfCurrent(
+      item.id,
+      expectedType: 1,
+      newType: 4,
+    );
+    if (!archived) return;
     await GStorage.appendCollectChange(
       bangumiId: item.id,
       action: 2,

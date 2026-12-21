@@ -8,6 +8,7 @@ import '../../services/novel/login_info.dart';
 import '../../services/novel/moyuan_host.dart';
 import '../../services/novel/novel_source.dart';
 import '../../services/novel/novel_sources.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 68: sign in to a login-gated novel source.
 ///
@@ -198,7 +199,7 @@ class _NovelLoginPageState extends State<NovelLoginPage> {
       }
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('保存登录状态失败：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('保存登录状态失败：{}', [friendlyError(e)]));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -223,7 +224,7 @@ class _NovelLoginPageState extends State<NovelLoginPage> {
           .runLoginAction(widget.sourceId, row.action);
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('执行失败：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('执行失败：{}', [friendlyError(e)]));
       }
     }
   }

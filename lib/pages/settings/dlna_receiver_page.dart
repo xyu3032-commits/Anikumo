@@ -123,10 +123,13 @@ class _DlnaReceiverPageState extends State<DlnaReceiverPage> {
                     color: theme.colorScheme.primary,
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    S.t('等待投屏…在同一局域网的设备上选择 Anikumo 即可推送'),
-                    style: const TextStyle(color: Colors.white70),
-                    textAlign: TextAlign.center,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      S.t('等待投屏…在同一局域网的设备上选择 Anikumo 即可推送'),
+                      style: const TextStyle(color: Colors.white70),
+                      textAlign: TextAlign.center,
+                    ),
                   ),
                 ],
               ),
@@ -136,14 +139,17 @@ class _DlnaReceiverPageState extends State<DlnaReceiverPage> {
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
             IconButton(
+              tooltip: S.t('播放'),
               icon: const Icon(Icons.play_arrow, color: Colors.white),
               onPressed: () => _player.play(),
             ),
             IconButton(
+              tooltip: S.t('暂停'),
               icon: const Icon(Icons.pause, color: Colors.white),
               onPressed: () => _player.pause(),
             ),
             IconButton(
+              tooltip: S.t('停止'),
               icon: const Icon(Icons.stop, color: Colors.white),
               onPressed: () {
                 _player.pause();

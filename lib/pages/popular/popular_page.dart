@@ -89,51 +89,54 @@ class _PopularPageState extends State<PopularPage> {
     var picked = RandomRecommendation.pick(pool);
     final selected = await showDialog<BangumiItem>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) {
-          final item = picked;
-          return AlertDialog(
-            title: Text(S.t('随机来一个')),
-            content: item == null
-                ? Text(S.t('推荐池为空，先收藏作品或加载热门'))
-                : Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(item.nameCn.isEmpty ? item.name : item.nameCn),
-                      if (item.summary.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        Text(
-                          item.summary,
-                          maxLines: 5,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: StatefulBuilder(
+          builder: (context, update) {
+            final item = picked;
+            return AlertDialog(
+              title: Text(S.t('随机来一个')),
+              content: item == null
+                  ? Text(S.t('推荐池为空，先收藏作品或加载热门'))
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(item.nameCn.isEmpty ? item.name : item.nameCn),
+                        if (item.summary.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            item.summary,
+                            maxLines: 5,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
-                child: Text(S.t('取消')),
-              ),
-              if (item != null) ...[
+                    ),
+              actions: [
                 TextButton(
-                  onPressed: () => update(() {
-                    picked = RandomRecommendation.pick(
-                      pool,
-                      previousId: item.id,
-                    );
-                  }),
-                  child: Text(S.t('再随机一个')),
+                  onPressed: () => Navigator.pop(dialogContext),
+                  child: Text(S.t('取消')),
                 ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(dialogContext, item),
-                  child: Text(S.t('查看作品详情')),
-                ),
+                if (item != null) ...[
+                  TextButton(
+                    onPressed: () => update(() {
+                      picked = RandomRecommendation.pick(
+                        pool,
+                        previousId: item.id,
+                      );
+                    }),
+                    child: Text(S.t('再随机一个')),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(dialogContext, item),
+                    child: Text(S.t('查看作品详情')),
+                  ),
+                ],
               ],
-            ],
-          );
-        },
+            );
+          },
+        ),
       ),
     );
     if (selected != null && mounted) {
@@ -279,6 +282,7 @@ class _PopularPageState extends State<PopularPage> {
           child: IgnorePointer(
             ignoring: !_showBackToTop,
             child: FloatingActionButton(
+              tooltip: S.t('回到顶部'),
               onPressed: () => scrollController.animateTo(
                 0,
                 duration: const Duration(milliseconds: 350),
@@ -405,24 +409,26 @@ class _PopularPageState extends State<PopularPage> {
     final profile = currentTasteProfile();
     final ranked = profile.isCold
         ? list.take(12).toList()
-        : rankByTaste(list, profile,
-                tagsOf: (i) => [for (final t in i.tags) t.name],
-                yearOf: (i) => int.tryParse(i.airDate.split('-').first))
-            .take(12)
-            .toList();
-    final topTag =
-        profile.topTags.isEmpty ? '' : profile.topTags.first.key;
-    return SliverMainAxisGroup(slivers: [
-      SliverToBoxAdapter(
-        child: ImmersiveSectionHeader(
-          title: S.t('猜你喜欢'),
-          subtitle: profile.isCold
-              ? S.t('数据不足，热门兜底')
-              : S.f('因为你喜欢 {}', [topTag]),
+        : rankByTaste(
+            list,
+            profile,
+            tagsOf: (i) => [for (final t in i.tags) t.name],
+            yearOf: (i) => int.tryParse(i.airDate.split('-').first),
+          ).take(12).toList();
+    final topTag = profile.topTags.isEmpty ? '' : profile.topTags.first.key;
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: ImmersiveSectionHeader(
+            title: S.t('猜你喜欢'),
+            subtitle: profile.isCold
+                ? S.t('数据不足，热门兜底')
+                : S.f('因为你喜欢 {}', [topTag]),
+          ),
         ),
-      ),
-      SliverToBoxAdapter(child: ImmersivePosterRail(items: ranked)),
-    ]);
+        SliverToBoxAdapter(child: ImmersivePosterRail(items: ranked)),
+      ],
+    );
   }
 
   /// Batch 290: the feed section opens with a 2:3
@@ -469,9 +475,7 @@ class _PopularPageState extends State<PopularPage> {
       crossCount = 6;
     }
     // B320 #1: TV big-screen mode adapts columns to width.
-    final popularBigScreen = readSettingOrDefault(
-      SettingsKeys.tvBigScreenMode,
-    );
+    final popularBigScreen = readSettingOrDefault(SettingsKeys.tvBigScreenMode);
     crossCount = bigScreenGridColumns(
       popularWidth,
       enabled: popularBigScreen,

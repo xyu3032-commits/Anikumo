@@ -143,28 +143,33 @@ class WatchRoomBody extends StatelessWidget {
             },
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: chatController,
-                  style: const TextStyle(color: ImmersivePalette.ink),
-                  decoration: watchRoomField(S.t('发条消息')),
-                  onSubmitted: (_) => onSendChat(),
+        // B347: SafeArea — the fixed 16px bottom padding
+        // left the chat row under the gesture bar.
+        SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: chatController,
+                    style: const TextStyle(color: ImmersivePalette.ink),
+                    decoration: watchRoomField(S.t('发条消息')),
+                    onSubmitted: (_) => onSendChat(),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              FilledButton(
-                onPressed: onSendChat,
-                style: FilledButton.styleFrom(
-                  backgroundColor: ImmersivePalette.accent,
-                  foregroundColor: ImmersivePalette.onAccent,
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: onSendChat,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: ImmersivePalette.accent,
+                    foregroundColor: ImmersivePalette.onAccent,
+                  ),
+                  child: Text(S.t('发送')),
                 ),
-                child: Text(S.t('发送')),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ],

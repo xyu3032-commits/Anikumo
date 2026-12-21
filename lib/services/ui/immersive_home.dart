@@ -507,3 +507,94 @@ ThemeData immersiveHomeTheme(ThemeData base) {
     ),
   );
 }
+
+
+// ---- B340: artwork readability helpers --------------------------------------
+
+/// Strong scrim over cover art for detail headers: near-opaque behind the
+/// title/metadata band so white text stays readable even on near-white art.
+class ImmersiveDetailScrim extends StatelessWidget {
+  const ImmersiveDetailScrim({
+    super.key,
+    this.topOpacity = 0.72,
+    this.midOpacity = 0.55,
+    this.bottomOpacity = 0.96,
+    this.midStop = 0.34,
+    this.bottomStart = 0.52,
+  });
+
+  final double topOpacity;
+  final double midOpacity;
+  final double bottomOpacity;
+  final double midStop;
+  final double bottomStart;
+
+  /// Base dark scrim color (matches [ImmersivePalette.background]).
+  static const Color base = Color(0xFF0B0B10);
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              base.withValues(alpha: topOpacity),
+              base.withValues(alpha: midOpacity),
+              base.withValues(alpha: bottomOpacity),
+              base,
+            ],
+            stops: [0, midStop, bottomStart, 1],
+          ),
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+/// Circular dark backdrop for app-bar icons floating over bright artwork.
+class ImmersiveIconBackdrop extends StatelessWidget {
+  const ImmersiveIconBackdrop({
+    super.key,
+    required this.child,
+    this.diameter = 40,
+    this.margin = const EdgeInsets.symmetric(horizontal: 4),
+  });
+
+  final Widget child;
+  final double diameter;
+  final EdgeInsetsGeometry margin;
+
+  static const Color backdrop = Color(0xB80B0B10);
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: diameter,
+      height: diameter,
+      margin: margin,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: backdrop,
+        shape: BoxShape.circle,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x66000000),
+            blurRadius: 8,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Text shadows for white-on-art labels (title/metadata).
+const List<Shadow> kImmersiveTextShadows = [
+  Shadow(color: Color(0xCC000000), blurRadius: 10, offset: Offset(0, 1)),
+  Shadow(color: Color(0x99000000), blurRadius: 3, offset: Offset(0, 1)),
+];

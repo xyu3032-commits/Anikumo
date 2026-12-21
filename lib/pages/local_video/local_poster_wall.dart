@@ -101,6 +101,9 @@ class _Poster extends StatelessWidget {
     }
     return CachedNetworkImage(
       imageUrl: uri.toString(),
+      // B348b: poster-wall grid decode cap (scraped posters
+      // can be full-size).
+      memCacheWidth: 360,
       fit: BoxFit.cover,
       placeholder: (_, _) => placeholder,
       errorWidget: (_, _, _) => placeholder,

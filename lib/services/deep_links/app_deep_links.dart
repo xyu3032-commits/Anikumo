@@ -65,11 +65,13 @@ class AppDeepLinks {
     if (link == null) return;
     final session = _sessions.begin();
     _dialogs.cancel();
-    unawaited(_open(link, session).catchError((Object error) {
-      if (session.isStale) return;
-      AnikumoLogger().w('Deep link: failed to open', error: error);
-      AnikumoDialog.showToast(message: S.t('无法打开链接'));
-    }));
+    unawaited(
+      _open(link, session).catchError((Object error) {
+        if (session.isStale) return;
+        AnikumoLogger().w('Deep link: failed to open', error: error);
+        AnikumoDialog.showToast(message: S.t('无法打开链接'));
+      }),
+    );
   }
 
   Future<void> _open(AnikumoDeepLink link, AsyncSession session) async {
@@ -111,10 +113,14 @@ class AppDeepLinks {
         }
         entries.first.open(navigator.context);
       case FollowingDeepLink():
-        _push(session, '/collect/');
+        _push(session, '/tab/collect/');
       case SearchDeepLink(:final query):
         final route = Uri(path: '/search/', queryParameters: {'query': query});
         _push(session, route.toString());
+      case ZoneDeepLink(:final route, :final query):
+        // Zone search routes take the query as a String
+        // argument (same as the AI card taps).
+        _push(session, route, arguments: query.isEmpty ? null : query);
     }
   }
 

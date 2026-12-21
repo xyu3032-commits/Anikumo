@@ -41,6 +41,9 @@ class _TorrentPageState extends State<TorrentPage> {
   final List<TorrentTask> _tasks = [];
   Directory? _saveDirectory;
   bool _loading = true;
+  // B347: clipboard/file-picker awaits left the add buttons
+  // live, stacking dialogs and duplicate tasks for one hash.
+  bool _adding = false;
 
   @override
   void initState() {
@@ -77,6 +80,16 @@ class _TorrentPageState extends State<TorrentPage> {
   }
 
   Future<void> _addMagnet() async {
+    if (_adding) return;
+    _adding = true;
+    try {
+      await _addMagnetOnce();
+    } finally {
+      _adding = false;
+    }
+  }
+
+  Future<void> _addMagnetOnce() async {
     final clipboard = await Clipboard.getData(Clipboard.kTextPlain);
     if (!mounted) return;
     final controller = TextEditingController(
@@ -131,11 +144,25 @@ class _TorrentPageState extends State<TorrentPage> {
       magnet,
       saveDirectory: await _directory(),
     );
+    if (_tasks.any((t) => t.taskDirectory.path == task.taskDirectory.path)) {
+      AnikumoDialog.showToast(message: S.t('这个任务已经在列表里了'));
+      return;
+    }
     setState(() => _tasks.insert(0, task));
     await task.start();
   }
 
   Future<void> _addTorrentFile() async {
+    if (_adding) return;
+    _adding = true;
+    try {
+      await _addTorrentFileOnce();
+    } finally {
+      _adding = false;
+    }
+  }
+
+  Future<void> _addTorrentFileOnce() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: ['torrent'],
@@ -148,6 +175,10 @@ class _TorrentPageState extends State<TorrentPage> {
         bytes,
         saveDirectory: await _directory(),
       );
+      if (_tasks.any((t) => t.taskDirectory.path == task.taskDirectory.path)) {
+        AnikumoDialog.showToast(message: S.t('这个任务已经在列表里了'));
+        return;
+      }
       setState(() => _tasks.insert(0, task));
       await task.start();
     } on FormatException catch (e) {

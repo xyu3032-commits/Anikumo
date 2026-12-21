@@ -254,6 +254,7 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
             avatar: const Icon(AnikumoIcons.folder_rounded, size: 16),
             label: Text(p.basename(folder)),
             onDeleted: () => _removeFolder(folder),
+            deleteButtonTooltipMessage: S.t('删除'),
             deleteIconColor: ImmersivePalette.muted,
           );
         },

@@ -37,6 +37,14 @@ class DiscoverPage extends StatefulWidget {
 }
 
 class _DiscoverPageState extends State<DiscoverPage> {
+  // B348b: same outlet-destroys-State issue as 精选 — the
+  // selected tag (a filter), its loaded items and the
+  // scroll offset all reset on every tab switch. Cache
+  // them for the session; 换一批/choosing a tag updates it.
+  static List<String>? _cachedChipTags;
+  static String? _cachedSelectedTag;
+  static List<BangumiItem> _cachedItems = const [];
+
   final TagRotation _tagRotation = TagRotation(defaultAnimeTags, batchSize: 8);
   final ScrollController _scrollController = ScrollController();
 
@@ -50,10 +58,18 @@ class _DiscoverPageState extends State<DiscoverPage> {
   @override
   void initState() {
     super.initState();
-    _chipTags = _tagRotation.nextBatch();
     _scrollController.addListener(_onScroll);
-    if (_chipTags.isNotEmpty) {
-      _selectTag(_chipTags.first);
+    final cachedTag = _cachedSelectedTag;
+    if (_cachedChipTags != null && cachedTag != null) {
+      _chipTags = _cachedChipTags!;
+      _selectedTag = cachedTag;
+      _items = _cachedItems;
+      if (_items.isEmpty) _loadTag(cachedTag);
+    } else {
+      _chipTags = _tagRotation.nextBatch();
+      if (_chipTags.isNotEmpty) {
+        _selectTag(_chipTags.first);
+      }
     }
   }
 
@@ -102,6 +118,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
             tag: tag,
           );
     if (!mounted || tag != _selectedTag) return;
+    _cachedChipTags = _chipTags;
+    _cachedSelectedTag = tag;
     setState(() {
       if (append) {
         final existingIds = _items.map((item) => item.id).toSet();
@@ -116,10 +134,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
         _failed = result.isEmpty;
       }
     });
+    _cachedItems = _items;
   }
 
   void _rotateTags() {
     setState(() => _chipTags = _tagRotation.nextBatch());
+    _cachedChipTags = _chipTags;
   }
 
   @override
@@ -130,6 +150,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
           // B337 (#37): in-app video wallpaper behind the feed.
           const Positioned.fill(child: VideoWallpaperBackground()),
           CustomScrollView(
+            key: const PageStorageKey('discover-tab'),
             scrollCacheExtent: const ScrollCacheExtent.pixels(600),
             controller: _scrollController,
             slivers: [

@@ -57,8 +57,12 @@ class _NovelSelectionSheetState extends State<NovelSelectionSheet> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            // B346: Wrap — 3 fixed buttons overflowed narrow /
+            // 1.3x-font / long-translation widths.
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 4,
+              runSpacing: 4,
               children: [
                 TextButton(
                   onPressed: () => showNovelDictSheet(

@@ -12,6 +12,7 @@ import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/pages/manga/manga_downloads_page.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_page_cache.dart';
 import 'package:anikumo/services/storage/image_cache_service.dart';
@@ -190,7 +191,7 @@ class _StorageSettingsPageState extends State<StorageSettingsPage> {
   void _jump(StorageRowData row) {
     switch (row.id) {
       case 'animeDownloads':
-        context.pushNamed('/download');
+        context.pushNamed('/settings/download/');
       case 'mangaDownloads':
         Navigator.of(context).push(
           MaterialPageRoute(builder: (_) => const MangaDownloadsPage()),
@@ -258,7 +259,11 @@ class _StorageSettingsPageState extends State<StorageSettingsPage> {
                       description: Text(
                         loading
                             ? S.t('正在统计…')
-                            : formatBytes(totalBytesOf(rows)),
+                            : snapshot.hasError
+                                // B347: a failed measure used to
+                                // render as a 0-byte total.
+                                ? friendlyError(snapshot.error!)
+                                : formatBytes(totalBytesOf(rows)),
                       ),
                       trailing: loading
                           ? null

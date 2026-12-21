@@ -673,6 +673,16 @@ class _VideoPageState extends State<VideoPage>
                           title: S.t('暂时无法播放'),
                           errMsg: errorMessage,
                           icon: AnikumoIcons.videocam_off_outlined,
+                          // B347: re-resolve the current
+                          // episode instead of a dead end.
+                          onRetry: () {
+                            final selection =
+                                videoPageController.selectedEpisode;
+                            changeEpisode(
+                              selection.episode,
+                              currentRoad: selection.road,
+                            );
+                          },
                         );
                       }
                       return Center(
@@ -730,6 +740,7 @@ class _VideoPageState extends State<VideoPage>
                       child: Row(
                         children: [
                           IconButton(
+                            tooltip: S.t('返回'),
                             icon: const Icon(
                               AnikumoIcons.arrow_back,
                               color: Colors.white,
@@ -742,6 +753,7 @@ class _VideoPageState extends State<VideoPage>
                             ),
                           ),
                           IconButton(
+                            tooltip: S.t('重新加载'),
                             icon: const Icon(
                               AnikumoIcons.refresh_outlined,
                               color: Colors.white,
@@ -756,6 +768,7 @@ class _VideoPageState extends State<VideoPage>
                           ),
                           if (layout.hasSidePanel)
                             IconButton(
+                              tooltip: S.t('侧边栏'),
                               onPressed: _toggleSidePanel,
                               icon: const Icon(
                                 AnikumoIcons.menu_open_rounded,
@@ -775,6 +788,7 @@ class _VideoPageState extends State<VideoPage>
                             onPressed: _toggleFocusMode,
                           ),
                           IconButton(
+                            tooltip: S.t('调试日志'),
                             icon: Icon(
                               showDebugLog
                                   ? AnikumoIcons.bug_report

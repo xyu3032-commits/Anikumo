@@ -39,22 +39,38 @@ abstract final class FinaleReminder {
       if (raw.isEmpty) return {};
       final decoded = jsonDecode(raw);
       if (decoded is! List) return {};
-      return {for (final e in decoded) if (e is num) e.toInt()};
+      return {
+        for (final e in decoded)
+          if (e is num) e.toInt(),
+      };
     } catch (_) {
       return {};
     }
   }
 
   static Future<void> _saveNotified(Set<int> ids) => GStorage.putSetting(
-        SettingsKeys.finaleNotifiedIdsJson,
-        jsonEncode(ids.toList()),
-      );
+    SettingsKeys.finaleNotifiedIdsJson,
+    jsonEncode(ids.toList()),
+  );
 
   static DateTime? _lastCheck;
+  static bool _checking = false;
 
   /// Throttled check over 在看/看过 collectibles.
   /// Returns how many new reminders were posted.
   static Future<int> check({bool force = false}) async {
+    // B348: overlapping checks both read the notified set
+    // before either saves it — duplicate reminders.
+    if (_checking) return 0;
+    _checking = true;
+    try {
+      return await _check(force: force);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  static Future<int> _check({required bool force}) async {
     if (!enabled) return 0;
     final now = DateTime.now();
     if (!force &&
@@ -62,7 +78,6 @@ abstract final class FinaleReminder {
         now.difference(_lastCheck!) < const Duration(hours: 12)) {
       return 0;
     }
-    _lastCheck = now;
     try {
       final notified = loadNotified();
       var posted = 0;
@@ -90,8 +105,7 @@ abstract final class FinaleReminder {
         }
         notified.add(work.id);
         posted++;
-        final title =
-            work.nameCn.isNotEmpty ? work.nameCn : work.name;
+        final title = work.nameCn.isNotEmpty ? work.nameCn : work.name;
         await UpdateNotificationService.showExternal(
           key: 'anime:finale:${work.id}',
           title: S.t('剧集已完结'),
@@ -99,6 +113,9 @@ abstract final class FinaleReminder {
         );
       }
       if (posted > 0) await _saveNotified(notified);
+      // B348: throttle stamp only after a completed pass;
+      // a throwing pass used to mute reminders for 12 h.
+      _lastCheck = now;
       return posted;
     } catch (_) {
       return 0;

@@ -32,7 +32,20 @@ class PlaylistCardRow extends StatelessWidget {
                 card.coverUrl,
                 width: 40,
                 height: 56,
+                // B348b: display-size decode for list thumbs.
+                cacheWidth: (40 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
                 fit: BoxFit.cover,
+                // B347: themed placeholder, no white flash.
+                loadingBuilder: (context, child, progress) => progress == null
+                    ? child
+                    : Container(
+                        width: 40,
+                        height: 56,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                      ),
                 errorBuilder: (_, _, _) =>
                     CircleAvatar(child: Text('${index + 1}')),
               ),

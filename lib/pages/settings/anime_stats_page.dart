@@ -33,10 +33,10 @@ class AnimeStatsPage extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            S.f(
-              '共 {} 部番 · {} 集（按本机历史里每集的最远进度统计）',
-              [stats.titlesWatched, stats.episodesWatched],
-            ),
+            S.f('共 {} 部番 · {} 集（按本机历史里每集的最远进度统计）', [
+              stats.titlesWatched,
+              stats.episodesWatched,
+            ]),
             style: theme.textTheme.bodySmall,
           ),
           if (stats.mostWatchedTitle.isNotEmpty) ...[
@@ -69,19 +69,27 @@ class AnimeStatsPage extends StatelessWidget {
                             height: maxDay.inMilliseconds == 0
                                 ? 2
                                 : 8 +
-                                    72 *
-                                        (stats.lastSevenDays[i]
-                                                .inMilliseconds /
-                                            maxDay.inMilliseconds),
+                                      72 *
+                                          (stats
+                                                  .lastSevenDays[i]
+                                                  .inMilliseconds /
+                                              maxDay.inMilliseconds),
                             decoration: BoxDecoration(
-                              color: theme.colorScheme.primary
-                                  .withValues(alpha: i == 6 ? 1 : 0.45),
+                              color: theme.colorScheme.primary.withValues(
+                                alpha: i == 6 ? 1 : 0.45,
+                              ),
                               borderRadius: BorderRadius.circular(4),
                             ),
                           ),
                           const SizedBox(height: 6),
+                          // B346: long translations must
+                          // not wrap inside the fixed-height
+                          // chart column.
                           Text(
                             i == 6 ? S.t('今天') : S.f('{}天前', [6 - i]),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.center,
                             style: theme.textTheme.labelSmall,
                           ),
                         ],

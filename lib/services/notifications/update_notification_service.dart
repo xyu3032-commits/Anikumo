@@ -43,6 +43,8 @@ class UpdateNotificationService {
 
   static final _plugin = FlutterLocalNotificationsPlugin();
   static bool? _available;
+  static Future<bool>? _initializing;
+  static bool _checking = false;
 
   // ---- pure helpers (unit-tested) ----
 
@@ -110,8 +112,18 @@ class UpdateNotificationService {
 
   // ---- plugin plumbing ----
 
-  static Future<bool> _ensurePlugin() async {
-    if (_available != null) return _available!;
+  static Future<bool> _ensurePlugin() {
+    if (_available == true) return Future.value(true);
+    // B348: concurrent first callers share one initialize;
+    // a failed init is NOT cached for the whole session —
+    // the next call retries instead of notifications being
+    // dead until the app restarts.
+    return _initializing ??= _initPlugin().whenComplete(() {
+      _initializing = null;
+    });
+  }
+
+  static Future<bool> _initPlugin() async {
     try {
       const android = AndroidInitializationSettings('@mipmap/ic_launcher');
       const darwin = DarwinInitializationSettings();
@@ -133,32 +145,62 @@ class UpdateNotificationService {
         // on the following page through the deep-link path.
         onDidReceiveNotificationResponse: (response) {
           if (response.actionId == 'open_following') {
-            AppDeepLinks().receiveExternal(
-              Uri.parse('anikumo://following'),
-            );
+            AppDeepLinks().receiveExternal(Uri.parse('anikumo://following'));
           }
         },
       );
       _available = true;
     } catch (e) {
       AnikumoLogger().w('UpdateNotify: plugin init failed', error: e);
-      _available = false;
+      _available = null;
     }
-    return _available!;
+    return _available ?? false;
   }
 
-  /// Ask for the Android 13+ notification permission. Called
-  /// when the user turns a toggle on; harmless elsewhere.
-  static Future<void> requestPermission() async {
-    if (!await _ensurePlugin()) return;
+  /// Ask for the notification permission. Called when the
+  /// user turns a toggle on. Returns false only when the
+  /// platform reports an explicit denial, so the caller can
+  /// guide the user to system settings instead of leaving
+  /// a toggle that looks on but never pings (B348).
+  /// Platforms without a runtime permission return true.
+  static Future<bool> requestPermission() async {
+    if (!await _ensurePlugin()) return false;
     try {
-      await _plugin
+      final android = _plugin
           .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin
-          >()
-          ?.requestNotificationsPermission();
+          >();
+      if (android != null) {
+        return await android.requestNotificationsPermission() ?? true;
+      }
+      final ios = _plugin
+          .resolvePlatformSpecificImplementation<
+            IOSFlutterLocalNotificationsPlugin
+          >();
+      if (ios != null) {
+        return await ios.requestPermissions(
+              alert: true,
+              badge: true,
+              sound: true,
+            ) ??
+            true;
+      }
+      final macos = _plugin
+          .resolvePlatformSpecificImplementation<
+            MacOSFlutterLocalNotificationsPlugin
+          >();
+      if (macos != null) {
+        return await macos.requestPermissions(
+              alert: true,
+              badge: true,
+              sound: true,
+            ) ??
+            true;
+      }
+      return true;
     } catch (e) {
       AnikumoLogger().w('UpdateNotify: permission request failed', error: e);
+      return false;
     }
   }
 
@@ -214,9 +256,7 @@ class UpdateNotificationService {
             // the reminder carries an action that Wear OS
             // mirrors to the watch; playback control rides
             // the media session the watch already sees.
-            actions: readSettingOrDefault(
-              SettingsKeys.wearCompanionEnabled,
-            )
+            actions: readSettingOrDefault(SettingsKeys.wearCompanionEnabled)
                 ? [
                     AndroidNotificationAction(
                       'open_following',
@@ -240,6 +280,18 @@ class UpdateNotificationService {
   /// Launch entry point: honors both toggles and the
   /// throttle. [force] skips the throttle (toggle-on path).
   static Future<void> runChecksIfEnabled({bool force = false}) async {
+    // B348: launch check + toggle-on force check can race;
+    // two runs would read the same baseline and double-post.
+    if (_checking) return;
+    _checking = true;
+    try {
+      await _runChecks(force: force);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  static Future<void> _runChecks({required bool force}) async {
     final animeOn = GStorage.getSetting(SettingsKeys.notifyAnimeUpdates);
     final novelOn = GStorage.getSetting(SettingsKeys.notifyNovelUpdates);
     final filmOn = GStorage.getSetting(SettingsKeys.notifyFilmUpdates);
@@ -250,26 +302,34 @@ class UpdateNotificationService {
       if (last > 0 && elapsed < _throttle.inMilliseconds) return;
     }
     if (!await _ensurePlugin()) return;
-    await GStorage.putSetting(
-      SettingsKeys.notifyLastCheckMs,
-      DateTime.now().millisecondsSinceEpoch,
-    );
-    if (animeOn) await _checkAnime();
-    if (novelOn) await _checkNovels();
-    if (filmOn) await _checkFilm();
+    var anySuccess = false;
+    if (animeOn) anySuccess = await _checkAnime() || anySuccess;
+    if (novelOn) anySuccess = await _checkNovels() || anySuccess;
+    if (filmOn) anySuccess = await _checkFilm() || anySuccess;
+    // B348: the 3 h throttle is stamped only when at least
+    // one lane actually reached its source (or had nothing
+    // to check). Stamping before the checks meant a launch
+    // while offline suppressed update checks for 3 hours.
+    if (anySuccess) {
+      await GStorage.putSetting(
+        SettingsKeys.notifyLastCheckMs,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+    }
   }
 
-  static Future<void> _checkAnime() async {
+  static Future<bool> _checkAnime() async {
     try {
       final watching = GStorage.collectibles.values
           .where((c) => c.type == 1)
           .take(_maxAnimePerRun)
           .toList();
-      if (watching.isEmpty) return;
+      if (watching.isEmpty) return true;
       final known = decodeKnown(
         GStorage.getSetting(SettingsKeys.notifyKnownAnimeJson),
       );
       var changed = false;
+      var anySuccess = false;
       final now = DateTime.now();
       for (final entry in watching) {
         final item = entry.bangumiItem;
@@ -280,6 +340,7 @@ class UpdateNotificationService {
           continue; // one bad subject never blocks the rest
         }
         if (episodes.isEmpty) continue;
+        anySuccess = true;
         final aired = airedCount(episodes, now);
         final key = '${item.id}';
         final prev = known[key];
@@ -305,21 +366,24 @@ class UpdateNotificationService {
           encodeKnown(known),
         );
       }
+      return anySuccess;
     } catch (e) {
       AnikumoLogger().w('UpdateNotify: anime check failed', error: e);
+      return false;
     }
   }
 
-  static Future<void> _checkNovels() async {
+  static Future<bool> _checkNovels() async {
     try {
       final favorites = NovelLibraryStore.loadFavorites()
           .take(_maxNovelsPerRun)
           .toList();
-      if (favorites.isEmpty) return;
+      if (favorites.isEmpty) return true;
       final known = decodeKnown(
         GStorage.getSetting(SettingsKeys.notifyKnownNovelJson),
       );
       var changed = false;
+      var anySuccess = false;
       for (final book in favorites) {
         List<NovelChapter> chapters;
         try {
@@ -328,6 +392,7 @@ class UpdateNotificationService {
           continue;
         }
         if (chapters.isEmpty) continue;
+        anySuccess = true;
         final key = book.storageKey;
         final prev = known[key];
         if (prev == null) {
@@ -351,8 +416,10 @@ class UpdateNotificationService {
           encodeKnown(known),
         );
       }
+      return anySuccess;
     } catch (e) {
       AnikumoLogger().w('UpdateNotify: novel check failed', error: e);
+      return false;
     }
   }
 
@@ -361,7 +428,7 @@ class UpdateNotificationService {
   /// favorited series' total is read from its source
   /// detail — one call per series, capped like the novel
   /// lane, and every failure just skips that series.
-  static Future<void> _checkFilm() async {
+  static Future<bool> _checkFilm() async {
     try {
       final engine = await VideoEngineService.instance.engine();
       final favorites = await engine.favorites.list();
@@ -376,11 +443,12 @@ class UpdateNotificationService {
         }
         if (series.length >= _maxFilmPerRun) break;
       }
-      if (series.isEmpty) return;
+      if (series.isEmpty) return true;
       final known = decodeKnown(
         GStorage.getSetting(SettingsKeys.notifyKnownFilmJson),
       );
       var changed = false;
+      var anySuccess = false;
       for (final item in series) {
         MediaDetail? detail;
         try {
@@ -391,6 +459,7 @@ class UpdateNotificationService {
         if (detail == null) continue;
         final total = filmEpisodeTotal(detail.seasons);
         if (total <= 0) continue;
+        anySuccess = true;
         final prev = known[item.id];
         if (prev == null) {
           known[item.id] = total;
@@ -414,8 +483,10 @@ class UpdateNotificationService {
           encodeKnown(known),
         );
       }
+      return anySuccess;
     } catch (e) {
       AnikumoLogger().w('UpdateNotify: film check failed', error: e);
+      return false;
     }
   }
 }

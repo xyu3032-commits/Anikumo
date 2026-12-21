@@ -16,6 +16,7 @@ import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
 import 'package:anikumo/services/novel/novel_sources.dart';
+import 'package:anikumo/services/storage/history_storage_coordinator.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/glass_style.dart';
 
@@ -397,23 +398,146 @@ class LocalBackup {
     }
   }
 
+  /// Batch 348a: per-episode progress merge for one history
+  /// record. The record with the newer [History.lastWatchTime]
+  /// provides the headline fields, but each episode's progress
+  /// is kept from whichever side updated it last — restoring an
+  /// older backup used to roll every episode back with it.
+  static History mergeHistoryForRestore(History? local, History incoming) {
+    if (local == null) return incoming;
+    final base =
+        incoming.lastWatchTime.isAfter(local.lastWatchTime) ? incoming : local;
+    final other = identical(base, incoming) ? local : incoming;
+    for (final entry in other.progresses.entries) {
+      final kept = base.progresses[entry.key];
+      if (kept == null ||
+          entry.value.effectiveUpdatedAtMs(other.lastWatchTime) >
+              kept.effectiveUpdatedAtMs(base.lastWatchTime)) {
+        base.progresses[entry.key] = entry.value;
+      }
+    }
+    return base;
+  }
+
+  /// Batch 348a: user lists merge by id instead of replacing the
+  /// whole set (local-only lists vanished on restore). Same-id
+  /// lists keep the local name/order and gain any ids only the
+  /// backup had.
+  static List<UserList> mergeUserLists(
+    List<UserList> local,
+    List<UserList> incoming,
+  ) {
+    final merged = <UserList>[
+      for (final list in local)
+        UserList(
+          id: list.id,
+          name: list.name,
+          bangumiIds: [...list.bangumiIds],
+        ),
+    ];
+    final byId = {for (final list in merged) list.id: list};
+    for (final list in incoming) {
+      final existing = byId[list.id];
+      if (existing == null) {
+        final copy = UserList(
+          id: list.id,
+          name: list.name,
+          bangumiIds: [...list.bangumiIds],
+        );
+        merged.add(copy);
+        byId[list.id] = copy;
+      } else {
+        for (final id in list.bangumiIds) {
+          if (!existing.bangumiIds.contains(id)) {
+            existing.bangumiIds.add(id);
+          }
+        }
+      }
+    }
+    return merged;
+  }
+
+  /// Batch 348a: union of two installed-source registries (JSON
+  /// arrays). Restoring used to overwrite the registry wholesale,
+  /// uninstalling every source installed since the backup. Local
+  /// entries win on the same identity so a restore cannot
+  /// downgrade a source updated after the backup was taken.
+  static String mergeSourceRegistryJson(String localRaw, String incomingRaw) {
+    List<dynamic> decode(String raw) {
+      if (raw.isEmpty) return const [];
+      try {
+        final decoded = jsonDecode(raw);
+        return decoded is List ? decoded : const [];
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    String identityOf(dynamic entry) {
+      if (entry is Map) {
+        for (final field in const ['key', 'bookSourceUrl', 'id']) {
+          final value = entry[field]?.toString() ?? '';
+          if (value.isNotEmpty) return '$field:$value';
+        }
+      }
+      return 'raw:${jsonEncode(entry)}';
+    }
+
+    final merged = <dynamic>[];
+    final seen = <String>{};
+    for (final entry in [...decode(localRaw), ...decode(incomingRaw)]) {
+      if (seen.add(identityOf(entry))) merged.add(entry);
+    }
+    return jsonEncode(merged);
+  }
+
   /// Merges [data] into local storage. Existing records with the same
   /// key are overwritten; records absent from the backup are kept.
+  /// Batch 348a: "overwritten" is now newer-wins / union per
+  /// section (see the merge helpers above) — an older backup no
+  /// longer rolls back newer local progress, collections, lists,
+  /// downloads or installed sources.
   static Future<LocalBackupApplyReport> apply(LocalBackupData data) async {
-    for (final history in data.histories) {
-      await GStorage.histories.put(history.key, history);
-    }
-    for (final item in data.collectibles) {
-      await GStorage.collectibles.put(item.key, item);
-    }
+    // Serialized with playback progress writes so a tick landing
+    // mid-restore cannot be overwritten by the older backup copy
+    // (or overwrite it with a half-merged record).
+    await HistoryStorageCoordinator().run(() async {
+      final writes = <String, History>{};
+      for (final history in data.histories) {
+        final local = writes[history.key] ?? GStorage.histories.get(history.key);
+        writes[history.key] = mergeHistoryForRestore(local, history);
+      }
+      if (writes.isNotEmpty) {
+        await GStorage.histories.putAll(writes);
+        await GStorage.histories.flush();
+      }
+    });
+    await GStorage.applyRestoredCollectibles(data.collectibles);
     for (final history in data.searchHistories) {
-      await GStorage.searchHistory.put(history.timestamp.toString(), history);
+      // Same timestamp, different keyword: nudge the key instead
+      // of overwriting the other entry (mirrors the repository).
+      var timestamp = history.timestamp;
+      while (true) {
+        final existing = GStorage.searchHistory.get(timestamp.toString());
+        if (existing == null || existing.keyword == history.keyword) break;
+        timestamp++;
+      }
+      await GStorage.searchHistory.put(
+        timestamp.toString(),
+        SearchHistory(history.keyword, timestamp),
+      );
+    }
+    if (data.searchHistories.isNotEmpty) {
+      await GStorage.searchHistory.flush();
     }
     if (data.userLists.isNotEmpty) {
-      await UserListsStore.save(data.userLists);
+      await UserListsStore.save(
+        mergeUserLists(UserListsStore.load(), data.userLists),
+      );
     }
     if (data.notes.isNotEmpty) {
-      final merged = BangumiNotesStore.load()..addAll(data.notes);
+      // Local notes win: the backup copy may predate an edit.
+      final merged = {...data.notes, ...BangumiNotesStore.load()};
       await BangumiNotesStore.save(merged);
     }
     final glassLevel = data.glassLevel;
@@ -451,23 +575,46 @@ class LocalBackup {
         if (record.episodes.isNotEmpty) downloadsSkipped++;
         continue;
       }
-      record.episodes
-        ..clear()
-        ..addAll(kept);
-      await GStorage.downloads.put(record.key, record);
+      // Merge into the local record: episodes downloaded since
+      // the backup must not be dropped by the restore.
+      final local = GStorage.downloads.get(record.key);
+      if (local == null) {
+        record.episodes
+          ..clear()
+          ..addAll(kept);
+        await GStorage.downloads.put(record.key, record);
+      } else {
+        for (final entry in kept.entries) {
+          final existing = local.episodes[entry.key];
+          if (existing == null ||
+              existing.status != DownloadStatus.completed) {
+            local.episodes[entry.key] = entry.value;
+          }
+        }
+        await GStorage.downloads.put(local.key, local);
+      }
       downloadsRestored++;
+    }
+    if (data.animeDownloads.isNotEmpty) {
+      await GStorage.downloads.flush();
     }
     if (data.mangaJsSourcesJson.isNotEmpty) {
       await GStorage.putSetting(
         SettingsKeys.mangaJsSourcesJson,
-        data.mangaJsSourcesJson,
+        mergeSourceRegistryJson(
+          GStorage.getSetting(SettingsKeys.mangaJsSourcesJson),
+          data.mangaJsSourcesJson,
+        ),
       );
       MangaSources.invalidateInstalledCaches();
     }
     if (data.novelSourcesJson.isNotEmpty) {
       await GStorage.putSetting(
         SettingsKeys.novelInstalledSourcesJson,
-        data.novelSourcesJson,
+        mergeSourceRegistryJson(
+          GStorage.getSetting(SettingsKeys.novelInstalledSourcesJson),
+          data.novelSourcesJson,
+        ),
       );
       NovelSources.invalidateImportedCache();
     }

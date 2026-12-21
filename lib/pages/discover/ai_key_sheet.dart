@@ -9,10 +9,9 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 /// assistant page (key icon) and the settings AI section
 /// so both show identical state. Fully custom: provider
 /// base URL, key, model name and wire format
-/// (Responses / Chat Completions), prefilled with
-/// OpenMinds + gpt-6.1-sol so filling just the key works.
-/// A filled key goes direct and wins over the relay;
-/// clearing it returns to the auto-rotating relay.
+/// (Responses / Chat Completions). A filled key goes
+/// direct and wins over the relay; clearing it returns to
+/// the app relay (Batch 342: Slexer DeepSeek only).
 /// Returns true when something was saved or cleared.
 Future<bool> showAiKeySheet(BuildContext context) async {
   final baseController = TextEditingController(
@@ -23,7 +22,6 @@ Future<bool> showAiKeySheet(BuildContext context) async {
     text: AiAssistantService.storedModelName,
   );
   var format = AiAssistantService.apiFormat;
-  var choice = AiAssistantService.modelChoice;
   final usingOwn = AiAssistantService.usingUserKey;
   final action = await showModalBottomSheet<String>(
     context: context,
@@ -60,37 +58,13 @@ Future<bool> showAiKeySheet(BuildContext context) async {
                     S.t(
                       usingOwn
                           ? '已用自己的 key 直连，不受应用额度限制'
-                          : '未填时走应用中转（模型可选）；填了直连，优先用你的',
+                          : '未填时走应用中转通道；填了直连，优先用你的',
                     ),
                     style: Theme.of(sheetContext).textTheme.bodyMedium
                         ?.copyWith(
                           color: scheme.onSurfaceVariant,
                           height: 1.45,
                         ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    S.t('模型选择'),
-                    style: Theme.of(sheetContext).textTheme.labelLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  SegmentedButton<AiModelChoice>(
-                    segments: [
-                      for (final option in AiModelChoice.values)
-                        ButtonSegment(
-                          value: option,
-                          label: Text(S.t(aiModelChoiceLabelKey(option))),
-                        ),
-                    ],
-                    selected: {choice},
-                    onSelectionChanged: (selection) =>
-                        setSheetState(() => choice = selection.first),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    S.t('仅在中转通道生效；填了自己的 key 仍直连优先'),
-                    style: Theme.of(sheetContext).textTheme.bodySmall
-                        ?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                   const SizedBox(height: 16),
                   TextField(
@@ -177,7 +151,6 @@ Future<bool> showAiKeySheet(BuildContext context) async {
     },
   );
   if (action == 'save') {
-    await AiAssistantService.saveModelChoice(choice);
     await AiAssistantService.saveUserKey(
       keyController.text,
       model: modelController.text,
@@ -187,7 +160,6 @@ Future<bool> showAiKeySheet(BuildContext context) async {
     return true;
   }
   if (action == 'clear') {
-    await AiAssistantService.saveModelChoice(choice);
     await AiAssistantService.saveUserKey('');
     return true;
   }

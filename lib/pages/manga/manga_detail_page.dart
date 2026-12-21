@@ -65,6 +65,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   bool _descending = true;
   bool _expandedDescription = false;
   late bool _isFavorite;
+  bool _favoriteBusy = false; // B347 in-flight guard
   MangaProgress? _progress;
 
   /// Detail enrichment from the manga's own source (some sources
@@ -435,6 +436,16 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   }
 
   Future<void> _toggleFavorite() async {
+    if (_favoriteBusy) return;
+    setState(() => _favoriteBusy = true);
+    try {
+      await _toggleFavoriteOnce();
+    } finally {
+      if (mounted) setState(() => _favoriteBusy = false);
+    }
+  }
+
+  Future<void> _toggleFavoriteOnce() async {
     final nowFavorite = await MangaLibraryStore.toggleFavorite(
       MangaFavorite(
         id: _current.id,
@@ -565,18 +576,15 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                       ),
                     ),
                   ),
-                  ColoredBox(color: Colors.black.withValues(alpha: 0.38)),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          ImmersivePalette.background,
-                        ],
-                        stops: const [0.45, 1],
-                      ),
+                  // B340: strong scrim so top icons + title
+                  // stay readable on bright covers.
+                  const Positioned.fill(
+                    child: ImmersiveDetailScrim(
+                      topOpacity: 0.62,
+                      midOpacity: 0.52,
+                      bottomOpacity: 0.97,
+                      midStop: 0.42,
+                      bottomStart: 0.70,
                     ),
                   ),
                   SafeArea(
@@ -592,6 +600,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                               icon: const Icon(
                                 AnikumoIcons.arrow_back_rounded,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                             ),
                             const Spacer(),
@@ -606,30 +615,28 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                                   isFavorite: _isFavorite,
                                   progressLabel: _progress == null
                                       ? ''
-                                      : S.f('读到 {}', [
-                                          _progress!.chapterLabel,
-                                        ]),
+                                      : S.f('读到 {}', [_progress!.chapterLabel]),
                                 ),
                               ),
                               icon: const Icon(
                                 AnikumoIcons.balance_rounded,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                             ),
                             // Batch 297 (#24): share QR code.
                             IconButton(
                               tooltip: S.t('生成二维码'),
-                              onPressed: () => showWorkQrCode(
-                                context,
-                                title: manga.title,
-                              ),
+                              onPressed: () =>
+                                  showWorkQrCode(context, title: manga.title),
                               icon: const Icon(
                                 AnikumoIcons.share_outlined,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                             ),
                             IconButton(
-                              onPressed: _toggleFavorite,
+                              onPressed: _favoriteBusy ? null : _toggleFavorite,
                               icon: Icon(
                                 _isFavorite
                                     ? AnikumoIcons.favorite_rounded
@@ -637,6 +644,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                                 color: _isFavorite
                                     ? VioletGlass.lavender
                                     : Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                               tooltip: _isFavorite ? S.t('取消收藏') : S.t('收藏'),
                             ),
@@ -677,6 +685,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                                             color: Colors.white,
                                             fontWeight: FontWeight.w800,
                                             height: 1.25,
+                                            shadows: kImmersiveTextShadows,
                                           ),
                                     ),
                                     const SizedBox(height: 6),
@@ -686,7 +695,10 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: theme.textTheme.bodySmall
-                                            ?.copyWith(color: Colors.white70),
+                                            ?.copyWith(
+                                              color: ImmersivePalette.ink,
+                                              shadows: kImmersiveTextShadows,
+                                            ),
                                       ),
                                     const SizedBox(height: 8),
                                     Wrap(
@@ -787,6 +799,11 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                               cacheManager: mangaPageCacheManager,
                               width: 106,
                               height: 150,
+                              // B348b: page thumbs must not decode
+                              // full reader pages.
+                              memCacheWidth:
+                                  (106 * MediaQuery.devicePixelRatioOf(context))
+                                      .round(),
                               fit: BoxFit.cover,
                               fadeInDuration: Duration.zero,
                               errorWidget: (context, _, _) =>
@@ -819,8 +836,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                   if (_crossProgress != null && _crossMatch != null) ...[
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
-                      onPressed: () =>
-                          _openReader(_crossMatch!.chapterIndex),
+                      onPressed: () => _openReader(_crossMatch!.chapterIndex),
                       icon: const Icon(AnikumoIcons.swap_horiz_rounded),
                       label: Text(
                         _crossMatch!.exact
@@ -838,8 +854,9 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
                         S.f('你在「{}」读到 {}，已按话数对应到本源', [
-                          MangaSources.byId(_crossProgress!.mangaSource)
-                                  ?.name ??
+                          MangaSources.byId(
+                                _crossProgress!.mangaSource,
+                              )?.name ??
                               _crossProgress!.mangaSource,
                           _crossProgress!.chapterLabel,
                         ]),

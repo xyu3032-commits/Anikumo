@@ -294,28 +294,26 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     if (capabilities is List && !capabilities.contains('comments')) {
       return null;
     }
-    try {
-      final result = await _call('comments', {
-        'comicId': manga.id,
-        'subId': subId ?? manga.id,
-        'page': page,
-        if (replyTo != null) 'replyTo': replyTo,
-      });
-      final raw = result['comments'];
-      if (raw is! List) return null;
-      return MangaCommentsPage(
-        comments: [
-          for (final entry in raw)
-            if (entry is Map)
-              MangaComment.fromMap(entry.cast<String, dynamic>()),
-        ],
-        maxPage: result['maxPage'] is num
-            ? (result['maxPage'] as num).toInt()
-            : 1,
-      );
-    } catch (_) {
-      return null;
-    }
+    // B347: failures throw (page shows error + retry);
+    // null means only "no comments capability" (above).
+    final result = await _call('comments', {
+      'comicId': manga.id,
+      'subId': subId ?? manga.id,
+      'page': page,
+      if (replyTo != null) 'replyTo': replyTo,
+    });
+    final raw = result['comments'];
+    if (raw is! List) return null;
+    return MangaCommentsPage(
+      comments: [
+        for (final entry in raw)
+          if (entry is Map)
+            MangaComment.fromMap(entry.cast<String, dynamic>()),
+      ],
+      maxPage: result['maxPage'] is num
+          ? (result['maxPage'] as num).toInt()
+          : 1,
+    );
   }
 
   @override

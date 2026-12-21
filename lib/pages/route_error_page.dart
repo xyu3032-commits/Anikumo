@@ -23,6 +23,15 @@ class RouteErrorPage extends StatelessWidget {
         errMsg: message,
         actions: [
           StateActionButton(
+            onPressed: () {
+              if (!context.maybePop()) {
+                context.navigate('/tab/popular/');
+              }
+            },
+            icon: AnikumoIcons.arrow_back_rounded,
+            text: S.t('返回上一页'),
+          ),
+          StateActionButton(
             onPressed: () => context.navigate('/tab/popular/'),
             icon: AnikumoIcons.home_outlined,
             text: S.t('返回首页'),

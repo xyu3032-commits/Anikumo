@@ -35,6 +35,7 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
   bool _loadingMore = false;
   bool _sending = false;
   bool _supported = true;
+  String? _loadError;
   MangaComment? _threadParent;
   MangaComment? _replyTarget;
 
@@ -66,29 +67,54 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
     } else {
       setState(() => _loadingMore = true);
     }
-    final result = await source.loadComments(
-      widget.manga,
-      page: first ? 1 : _page + 1,
-      replyTo: _threadParent?.id,
-    );
-    if (!mounted) return;
-    setState(() {
-      _loading = false;
-      _loadingMore = false;
-      if (result == null) {
-        _supported = false;
-        return;
+    // (Result type inferred: the data class shares this
+    // page's name, so it cannot be spelled here.)
+    try {
+      final result = await source.loadComments(
+        widget.manga,
+        page: first ? 1 : _page + 1,
+        replyTo: _threadParent?.id,
+      );
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _loadError = null;
+        if (result == null) {
+          _supported = false;
+          return;
+        }
+        _comments = first
+            ? result.comments
+            : [..._comments, ...result.comments];
+        _page = first ? 1 : _page + 1;
+        _maxPage = result.maxPage;
+      });
+    } catch (error) {
+      // B347: was an unhandled async error leaving the
+      // spinner up forever (or, via the old catch-all in
+      // the sources, a false "no comments feature").
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _loadingMore = false;
+        _loadError = friendlyError(error);
+      });
+      if (_comments.isNotEmpty) {
+        AnikumoDialog.showToast(message: friendlyError(error));
       }
-      _comments = first ? result.comments : [..._comments, ...result.comments];
-      _page = first ? 1 : _page + 1;
-      _maxPage = result.maxPage;
-    });
+    }
   }
 
   Future<void> _send() async {
     final source = _source;
     final content = _inputController.text.trim();
-    if (source == null || content.isEmpty || _sending) return;
+    if (_sending) return;
+    if (source == null || content.isEmpty) {
+      // B347: tapping 发表 with an empty box was a silent no-op.
+      AnikumoDialog.showToast(message: S.t('评论内容为空'));
+      return;
+    }
     setState(() => _sending = true);
     try {
       await source.sendComment(
@@ -141,6 +167,7 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
         leading: _threadParent == null
             ? null
             : IconButton(
+                tooltip: S.t('返回'),
                 icon: const Icon(AnikumoIcons.arrow_back_rounded),
                 onPressed: _closeThread,
               ),
@@ -166,6 +193,24 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
 
   Widget _buildList(ThemeData theme) {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_loadError != null && _comments.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 24),
+              child: Text(_loadError!, textAlign: TextAlign.center),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonal(
+              onPressed: () => _load(first: true),
+              child: Text(S.t('重试')),
+            ),
+          ],
+        ),
+      );
+    }
     if (!_supported) {
       return Center(
         child: Padding(
@@ -216,8 +261,9 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
                 children: [
                   Text(
                     comment.userName,
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   if (comment.time.isNotEmpty)
                     Text(
@@ -231,16 +277,13 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
                   Row(
                     children: [
                       TextButton(
-                        onPressed: () =>
-                            setState(() => _replyTarget = comment),
+                        onPressed: () => setState(() => _replyTarget = comment),
                         child: Text(S.t('回复')),
                       ),
                       if (_threadParent == null && comment.replyCount > 0)
                         TextButton(
                           onPressed: () => _openThread(comment),
-                          child: Text(
-                            S.f('查看 {} 条回复', [comment.replyCount]),
-                          ),
+                          child: Text(S.f('查看 {} 条回复', [comment.replyCount])),
                         ),
                     ],
                   ),
@@ -275,6 +318,7 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
                     ),
                   ),
                   IconButton(
+                    tooltip: S.t('关闭'),
                     icon: const Icon(AnikumoIcons.close_rounded, size: 18),
                     onPressed: () => setState(() => _replyTarget = null),
                   ),

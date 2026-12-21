@@ -189,7 +189,10 @@ class _SearchPageState extends State<SearchPage> {
     final text = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => const _VoiceListenSheet(),
+      builder: (_) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: const _VoiceListenSheet(),
+      ),
     );
     if (!mounted || text == null || text.trim().isEmpty) return;
     _writeInput(text.trim());
@@ -362,14 +365,14 @@ class _SearchPageState extends State<SearchPage> {
           Icon(
             AnikumoIcons.cloud_off_rounded,
             size: 20,
-            color: theme.colorScheme.onSurfaceVariant,
+            color: ImmersivePalette.muted,
           ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               S.f('{}搜索失败', [S.t(section.label)]),
               style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+                color: ImmersivePalette.muted,
               ),
             ),
           ),
@@ -724,7 +727,7 @@ class _SearchPageState extends State<SearchPage> {
     return [
       SliverToBoxAdapter(
         child: Padding(
-          padding: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 12),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -741,7 +744,7 @@ class _SearchPageState extends State<SearchPage> {
                 Text(
                   S.f('{} 部影视 · 点开进入影视专区', [filtered.length]),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    color: ImmersivePalette.muted,
                   ),
                 ),
               ],
@@ -835,7 +838,7 @@ class _SearchPageState extends State<SearchPage> {
                 Text(
                   S.t('正在搜索更多源…'),
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: ImmersivePalette.muted,
                   ),
                 ),
               ] else if (remaining > 0)
@@ -853,7 +856,7 @@ class _SearchPageState extends State<SearchPage> {
                 Text(
                   S.f('已搜索全部 {} 个源', [installedIds.length]),
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+                    color: ImmersivePalette.muted,
                   ),
                 ),
               const Spacer(),
@@ -896,65 +899,68 @@ class _SearchPageState extends State<SearchPage> {
     };
     final result = await showDialog<List<String>>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(manga ? S.t('选择漫画搜索源') : S.t('选择小说搜索源')),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: StatefulBuilder(
-            builder: (context, setLocal) => ListView(
-              shrinkWrap: true,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    S.f('默认同时搜索的源，最多 {} 个；想一次搜全部源，用结果下方的「更多搜索」。', [
-                      maxCrossSearchSources,
-                    ]),
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: AlertDialog(
+          title: Text(manga ? S.t('选择漫画搜索源') : S.t('选择小说搜索源')),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: StatefulBuilder(
+              builder: (context, setLocal) => ListView(
+                shrinkWrap: true,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      S.f('默认同时搜索的源，最多 {} 个；想一次搜全部源，用结果下方的「更多搜索」。', [
+                        maxCrossSearchSources,
+                      ]),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: ImmersivePalette.muted,
+                      ),
                     ),
                   ),
-                ),
-                for (final option in options)
-                  CheckboxListTile(
-                    value: selected.contains(option.id),
-                    title: Text(option.name),
-                    onChanged: (checked) {
-                      if (checked == true &&
-                          !selected.contains(option.id) &&
-                          selected.length >= maxCrossSearchSources) {
-                        AnikumoDialog.showToast(
-                          message: S.f('最多选 {} 个源', [maxCrossSearchSources]),
-                        );
-                        return;
-                      }
-                      setLocal(() {
-                        if (checked == true) {
-                          selected.add(option.id);
-                        } else {
-                          selected.remove(option.id);
+                  for (final option in options)
+                    CheckboxListTile(
+                      value: selected.contains(option.id),
+                      title: Text(option.name),
+                      onChanged: (checked) {
+                        if (checked == true &&
+                            !selected.contains(option.id) &&
+                            selected.length >= maxCrossSearchSources) {
+                          AnikumoDialog.showToast(
+                            message: S.f('最多选 {} 个源', [maxCrossSearchSources]),
+                          );
+                          return;
                         }
-                      });
-                    },
-                  ),
-              ],
+                        setLocal(() {
+                          if (checked == true) {
+                            selected.add(option.id);
+                          } else {
+                            selected.remove(option.id);
+                          }
+                        });
+                      },
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, const <String>[]),
+              child: Text(S.t('恢复默认')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(S.t('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, selected.toList()),
+              child: Text(S.t('保存')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, const <String>[]),
-            child: Text(S.t('恢复默认')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(S.t('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, selected.toList()),
-            child: Text(S.t('保存')),
-          ),
-        ],
       ),
     );
     if (result == null || !mounted) return;
@@ -1031,9 +1037,9 @@ class _SearchPageState extends State<SearchPage> {
           padding: const EdgeInsets.only(bottom: 4),
           child: Text(
             S.f('{} 本小说 · 点一行进入小说专区', [_novelResultsAll.length]),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: ImmersivePalette.muted),
           ),
         ),
       ),
@@ -1076,9 +1082,9 @@ class _SearchPageState extends State<SearchPage> {
             padding: const EdgeInsets.only(top: 20),
             child: Text(
               S.t('没有找到相关漫画'),
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: ImmersivePalette.muted),
             ),
           ),
         ),
@@ -1126,9 +1132,9 @@ class _SearchPageState extends State<SearchPage> {
           padding: const EdgeInsets.only(bottom: 12),
           child: Text(
             S.f('{} 部漫画 · 点封面进入漫画专区', [visible.length]),
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: ImmersivePalette.muted),
           ),
         ),
       ),
@@ -1182,17 +1188,26 @@ class _SearchPageState extends State<SearchPage> {
   }
 
   Widget _searchField() {
-    final colors = Theme.of(context).colorScheme;
+    // B340: explicit immersive colors — Theme.of(context)
+    // here is the outer (light) theme, which painted the
+    // field/chips near-white on the dark page.
+    const colors = ImmersivePalette.soft;
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: _input,
       builder: (context, value, child) => SearchBar(
         controller: _input,
         focusNode: _inputFocus,
         hintText: S.t('搜索番剧名称'),
+        textStyle: const WidgetStatePropertyAll(
+          TextStyle(color: ImmersivePalette.ink, fontSize: 16),
+        ),
+        hintStyle: const WidgetStatePropertyAll(
+          TextStyle(color: ImmersivePalette.muted, fontSize: 16),
+        ),
         textInputAction: TextInputAction.search,
         constraints: const BoxConstraints(minHeight: 64),
         elevation: const WidgetStatePropertyAll(0),
-        backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
+        backgroundColor: const WidgetStatePropertyAll(colors),
         padding: const WidgetStatePropertyAll(
           EdgeInsets.symmetric(horizontal: 8),
         ),
@@ -1269,7 +1284,7 @@ class _SearchPageState extends State<SearchPage> {
             text,
             style: theme.textTheme.titleSmall?.copyWith(
               fontWeight: FontWeight.w800,
-              color: theme.colorScheme.onSurface,
+              color: ImmersivePalette.ink,
             ),
           ),
         ],
@@ -1299,7 +1314,13 @@ class _SearchPageState extends State<SearchPage> {
                     if (mounted) setState(() {});
                   },
                   child: ActionChip(
-                    avatar: const Icon(AnikumoIcons.bookmark_rounded, size: 16),
+                    avatar: const Icon(
+                      AnikumoIcons.bookmark_rounded,
+                      size: 16,
+                      color: ImmersivePalette.accent,
+                    ),
+                    backgroundColor: ImmersivePalette.soft,
+                    labelStyle: const TextStyle(color: ImmersivePalette.ink),
                     label: Text(keyword),
                     onPressed: () {
                       _input.text = keyword;
@@ -1331,7 +1352,7 @@ class _SearchPageState extends State<SearchPage> {
         // submitting; the default stays this zone
         // (anime) so existing habits are untouched.
         Padding(
-          padding: const EdgeInsets.only(left: 16, bottom: 20),
+          padding: const EdgeInsets.only(left: 16, right: 16, bottom: 20),
           child: Align(
             alignment: Alignment.centerLeft,
             child: SingleChildScrollView(
@@ -1380,7 +1401,7 @@ class _SearchPageState extends State<SearchPage> {
                           S.t('最近搜索'),
                           style: theme.textTheme.titleSmall?.copyWith(
                             fontWeight: FontWeight.w800,
-                            color: theme.colorScheme.onSurface,
+                            color: ImmersivePalette.ink,
                           ),
                         ),
                       ),
@@ -1414,6 +1435,7 @@ class _SearchPageState extends State<SearchPage> {
                           avatar: const Icon(
                             AnikumoIcons.history_rounded,
                             size: 16,
+                            color: ImmersivePalette.accent,
                           ),
                           label: Text(
                             _readableQuery(history.keyword),
@@ -1421,17 +1443,16 @@ class _SearchPageState extends State<SearchPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           shape: const StadiumBorder(),
-                          side: BorderSide(
-                            color: theme.colorScheme.outlineVariant.withValues(
-                              alpha: 0.5,
-                            ),
+                          side: const BorderSide(color: Color(0xFF2C2C36)),
+                          backgroundColor: ImmersivePalette.soft,
+                          labelStyle: const TextStyle(
+                            color: ImmersivePalette.ink,
                           ),
-                          backgroundColor:
-                              theme.colorScheme.surfaceContainerHigh,
                           onPressed: () => _submit(history.keyword),
                           onDeleted: _managingHistory
                               ? () => _controller.deleteSearchHistory(history)
                               : null,
+                          deleteButtonTooltipMessage: S.t('删除'),
                           deleteIcon: const Icon(
                             AnikumoIcons.close_rounded,
                             size: 16,
@@ -1468,7 +1489,7 @@ class _SearchPageState extends State<SearchPage> {
 
     final modeSwitchSliver = SliverToBoxAdapter(
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
         child: Align(
           alignment: Alignment.centerLeft,
           // Batch 231: five modes — scroll on narrow
@@ -1525,7 +1546,7 @@ class _SearchPageState extends State<SearchPage> {
                     tooltip: S.t('筛选番剧'),
                     onPressed: _showFilters,
                     icon: Badge(
-                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      backgroundColor: ImmersivePalette.accent,
                       isLabelVisible:
                           submitted.hasAdvancedFilters ||
                           _controller.notShowWatchedBangumis ||
@@ -1545,9 +1566,9 @@ class _SearchPageState extends State<SearchPage> {
                         allItems.length - items.length,
                       ])
                     : S.f('{} 部番剧', [items.length]),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: ImmersivePalette.muted),
               ),
               if (summary.isNotEmpty) ...[
                 const SizedBox(height: 6),
@@ -1556,7 +1577,7 @@ class _SearchPageState extends State<SearchPage> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    color: ImmersivePalette.muted,
                   ),
                 ),
               ],
@@ -1567,7 +1588,7 @@ class _SearchPageState extends State<SearchPage> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.primary,
+                    color: ImmersivePalette.accent,
                   ),
                 ),
               ],
@@ -1672,7 +1693,7 @@ class _SearchPageState extends State<SearchPage> {
                   : Text(
                       S.t('已经看到全部结果'),
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        color: ImmersivePalette.muted,
                       ),
                     ),
             ),

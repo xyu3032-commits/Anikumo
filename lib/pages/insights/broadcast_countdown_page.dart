@@ -21,8 +21,7 @@ class BroadcastCountdownPage extends StatefulWidget {
   const BroadcastCountdownPage({super.key});
 
   @override
-  State<BroadcastCountdownPage> createState() =>
-      _BroadcastCountdownPageState();
+  State<BroadcastCountdownPage> createState() => _BroadcastCountdownPageState();
 }
 
 class _BroadcastCountdownPageState extends State<BroadcastCountdownPage> {
@@ -115,85 +114,88 @@ class _BroadcastCountdownPageState extends State<BroadcastCountdownPage> {
       now: now,
       selectedIds: _selected,
     );
-    return Scaffold(
-      backgroundColor: ImmersivePalette.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: ImmersivePalette.ink,
-        title: Text(S.t('放送倒计时')),
-      ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: [
-                Text(
-                  S.t('桌面小部件显示今日放送；这里按放送日倒计时，点选要展示的番（不选则全部展示）'),
-                  style: const TextStyle(
-                    color: ImmersivePalette.muted,
-                    fontSize: 12,
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(S.t('放送倒计时')),
+        ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                children: [
+                  Text(
+                    S.t('桌面小部件显示今日放送；这里按放送日倒计时，点选要展示的番（不选则全部展示）'),
+                    style: const TextStyle(
+                      color: ImmersivePalette.muted,
+                      fontSize: 12,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                if (_failed)
-                  Text(
-                    S.t('放送数据加载失败，请检查网络后重试'),
-                    style: const TextStyle(color: ImmersivePalette.muted),
-                  )
-                else if (_slots.isEmpty)
-                  Text(
-                    S.t('暂无在追的放送番剧'),
-                    style: const TextStyle(color: ImmersivePalette.muted),
-                  )
-                else ...[
-                  for (final entry in entries)
-                    Card(
-                      color: ImmersivePalette.soft,
-                      child: ListTile(
+                  const SizedBox(height: 16),
+                  if (_failed)
+                    Text(
+                      S.t('放送数据加载失败，请检查网络后重试'),
+                      style: const TextStyle(color: ImmersivePalette.muted),
+                    )
+                  else if (_slots.isEmpty)
+                    Text(
+                      S.t('暂无在追的放送番剧'),
+                      style: const TextStyle(color: ImmersivePalette.muted),
+                    )
+                  else ...[
+                    for (final entry in entries)
+                      Card(
+                        color: ImmersivePalette.soft,
+                        child: ListTile(
+                          title: Text(
+                            entry.title,
+                            style: const TextStyle(color: ImmersivePalette.ink),
+                          ),
+                          subtitle: Text(
+                            S.f('{}月{}日放送', [
+                              entry.nextAir.month,
+                              entry.nextAir.day,
+                            ]),
+                            style: const TextStyle(
+                              color: ImmersivePalette.muted,
+                            ),
+                          ),
+                          trailing: Text(
+                            _label(entry, now),
+                            style: const TextStyle(
+                              color: ImmersivePalette.accent,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 20),
+                    Text(
+                      S.t('选择展示的番'),
+                      style: const TextStyle(
+                        color: ImmersivePalette.ink,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    for (final slot in _slots)
+                      CheckboxListTile(
+                        value: _selected.contains(slot.bangumiId),
+                        onChanged: (_) => _toggle(slot.bangumiId),
                         title: Text(
-                          entry.title,
+                          slot.title,
                           style: const TextStyle(color: ImmersivePalette.ink),
                         ),
-                        subtitle: Text(
-                          S.f('{}月{}日放送', [
-                            entry.nextAir.month,
-                            entry.nextAir.day,
-                          ]),
-                          style: const TextStyle(
-                            color: ImmersivePalette.muted,
-                          ),
-                        ),
-                        trailing: Text(
-                          _label(entry, now),
-                          style: const TextStyle(
-                            color: ImmersivePalette.accent,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                        activeColor: ImmersivePalette.accent,
+                        contentPadding: EdgeInsets.zero,
                       ),
-                    ),
-                  const SizedBox(height: 20),
-                  Text(
-                    S.t('选择展示的番'),
-                    style: const TextStyle(
-                      color: ImmersivePalette.ink,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  for (final slot in _slots)
-                    CheckboxListTile(
-                      value: _selected.contains(slot.bangumiId),
-                      onChanged: (_) => _toggle(slot.bangumiId),
-                      title: Text(
-                        slot.title,
-                        style: const TextStyle(color: ImmersivePalette.ink),
-                      ),
-                      activeColor: ImmersivePalette.accent,
-                      contentPadding: EdgeInsets.zero,
-                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
+      ),
     );
   }
 }

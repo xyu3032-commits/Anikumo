@@ -306,6 +306,10 @@ class _AudioModeView extends StatelessWidget {
                     child: coverUrl != null && coverUrl.isNotEmpty
                         ? CachedNetworkImage(
                             imageUrl: coverUrl,
+                            // B348b: 168dp cover, display-size decode.
+                            memCacheWidth:
+                                (168 * MediaQuery.devicePixelRatioOf(context))
+                                    .round(),
                             fit: BoxFit.cover,
                             fadeInDuration: Duration.zero,
                             fadeOutDuration: Duration.zero,

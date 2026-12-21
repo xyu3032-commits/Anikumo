@@ -11,11 +11,7 @@ import 'package:anikumo/services/tmdb/tmdb_catalog.dart';
 /// (name / photo), so the header paints instantly while
 /// the detail and credits load.
 class FilmPersonArgs {
-  const FilmPersonArgs({
-    required this.id,
-    required this.name,
-    this.imageUrl,
-  });
+  const FilmPersonArgs({required this.id, required this.name, this.imageUrl});
 
   final int id;
   final String name;
@@ -50,16 +46,22 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
   }
 
   Future<void> _load() async {
-    final results = await Future.wait<dynamic>([
-      TmdbCatalogService.personDetail(widget.args.id),
-      TmdbCatalogService.personCredits(widget.args.id),
-    ]);
-    if (!mounted) return;
-    setState(() {
-      _info = results[0] as TmdbPersonInfo?;
-      _credits = results[1] as List<TmdbPersonCredit>;
-      _loading = false;
-    });
+    if (!_loading) setState(() => _loading = true);
+    try {
+      final results = await Future.wait<dynamic>([
+        TmdbCatalogService.personDetail(widget.args.id),
+        TmdbCatalogService.personCredits(widget.args.id),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _info = results[0] as TmdbPersonInfo?;
+        _credits = results[1] as List<TmdbPersonCredit>;
+        _loading = false;
+      });
+    } catch (_) {
+      // B347: never leave the spinner up on a throw.
+      if (mounted) setState(() => _loading = false);
+    }
   }
 
   String get _name => _info?.name ?? widget.args.name;
@@ -78,32 +80,36 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _info == null && _credits.isEmpty
-              ? FilmEmptyState(
-                  icon: AnikumoIcons.person_outline_rounded,
-                  title: S.t('人物'),
-                  message: S.t('没有查到这位人物的资料。'),
-                )
-              : ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-                  children: [
-                    _header(context),
-                    const SizedBox(height: 20),
-                    _sectionTitle(context, S.t('简介')),
-                    const SizedBox(height: 6),
-                    Text(
-                      (_info?.biography ?? '').isEmpty
-                          ? S.t('暂无简介')
-                          : _info!.biography,
-                      style: const TextStyle(fontSize: 13.5, height: 1.55),
-                    ),
-                    if (_credits.isNotEmpty) ...[
-                      const SizedBox(height: 22),
-                      _sectionTitle(context, S.t('参演作品')),
-                      const SizedBox(height: 10),
-                      _creditsGrid(context),
-                    ],
-                  ],
+          ? FilmEmptyState(
+              icon: AnikumoIcons.person_outline_rounded,
+              title: S.t('人物'),
+              message: S.t('没有查到这位人物的资料。'),
+              // B347: this state also covers a failed
+              // fetch — give it a way back.
+              actionLabel: S.t('重试'),
+              onAction: _load,
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+              children: [
+                _header(context),
+                const SizedBox(height: 20),
+                _sectionTitle(context, S.t('简介')),
+                const SizedBox(height: 6),
+                Text(
+                  (_info?.biography ?? '').isEmpty
+                      ? S.t('暂无简介')
+                      : _info!.biography,
+                  style: const TextStyle(fontSize: 13.5, height: 1.55),
                 ),
+                if (_credits.isNotEmpty) ...[
+                  const SizedBox(height: 22),
+                  _sectionTitle(context, S.t('参演作品')),
+                  const SizedBox(height: 10),
+                  _creditsGrid(context),
+                ],
+              ],
+            ),
     );
   }
 
@@ -111,8 +117,7 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
     final scheme = Theme.of(context).colorScheme;
     final photo = _photo;
     final vitals = [
-      if ((_info?.birthday ?? '').isNotEmpty)
-        S.f('生日：{}', [_info!.birthday]),
+      if ((_info?.birthday ?? '').isNotEmpty) S.f('生日：{}', [_info!.birthday]),
       if ((_info?.placeOfBirth ?? '').isNotEmpty)
         S.f('出生地：{}', [_info!.placeOfBirth]),
     ];
@@ -135,11 +140,13 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
                   )
                 : CachedNetworkImage(
                     imageUrl: photo,
+                    // B348b: 92dp portrait, display-size decode.
+                    memCacheWidth: (92 * MediaQuery.devicePixelRatioOf(context))
+                        .round(),
                     fit: BoxFit.cover,
                     cacheManager: filmCoverCacheManager,
-                    errorWidget: (_, __, ___) => Container(
-                      color: scheme.surfaceContainerHighest,
-                    ),
+                    errorWidget: (_, __, ___) =>
+                        Container(color: scheme.surfaceContainerHighest),
                   ),
           ),
         ),
@@ -150,9 +157,9 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
             children: [
               Text(
                 _name,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
+                style: Theme.of(
+                  context,
+                ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
               ),
               for (final line in vitals) ...[
                 const SizedBox(height: 6),
@@ -174,9 +181,9 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
   Widget _sectionTitle(BuildContext context, String text) {
     return Text(
       text,
-      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-        fontWeight: FontWeight.w700,
-      ),
+      style: Theme.of(
+        context,
+      ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
     );
   }
 
@@ -196,10 +203,8 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
         final credit = _credits[index];
         final entry = credit.entry;
         return GestureDetector(
-          onTap: () => context.pushNamed(
-            '/film/search',
-            arguments: entry.title,
-          ),
+          onTap: () =>
+              context.pushNamed('/film/search', arguments: entry.title),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -219,6 +224,10 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
                         imageUrl: entry.posterUrl,
                         width: double.infinity,
                         height: 150,
+                        // B348b: 150dp-tall grid poster decode cap.
+                        memCacheHeight:
+                            (150 * MediaQuery.devicePixelRatioOf(context))
+                                .round(),
                         fit: BoxFit.cover,
                         cacheManager: filmCoverCacheManager,
                         errorWidget: (_, __, ___) => Container(
@@ -232,8 +241,9 @@ class _FilmPersonPageState extends State<FilmPersonPage> {
                 entry.title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(fontWeight: FontWeight.w600),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               Text(
                 [

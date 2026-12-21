@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'package:anikumo/bean/appbar/sys_app_bar.dart';
+import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
 import 'package:anikumo/services/profile/app_profiles.dart';
 import 'package:anikumo/services/profile/family_sync.dart';
@@ -340,8 +342,21 @@ class _ProfilesPageState extends State<ProfilesPage> {
 
 
 /// Batch 312 (#15): read-only mirror list.
-class _FamilyMirrorPage extends StatelessWidget {
+class _FamilyMirrorPage extends StatefulWidget {
   const _FamilyMirrorPage();
+
+  @override
+  State<_FamilyMirrorPage> createState() => _FamilyMirrorPageState();
+}
+
+class _FamilyMirrorPageState extends State<_FamilyMirrorPage> {
+  // B347: cached future (was recreated in build, refetching
+  // on every rebuild) + error state with retry (a failure
+  // used to render as "主档案暂无收藏").
+  late Future<List<CollectedBangumi>> _future = FamilySync.mirrorCollectibles();
+
+  void _retry() =>
+      setState(() => _future = FamilySync.mirrorCollectibles());
 
   @override
   Widget build(BuildContext context) {
@@ -354,11 +369,32 @@ class _FamilyMirrorPage extends StatelessWidget {
           backgroundColor: ImmersivePalette.background,
         ),
         body: FutureBuilder(
-          future: FamilySync.mirrorCollectibles(),
+          future: _future,
           builder: (context, snapshot) {
             final items = snapshot.data ?? const [];
             if (snapshot.connectionState != ConnectionState.done) {
               return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(
+                        friendlyError(snapshot.error!),
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.tonal(
+                      onPressed: _retry,
+                      child: Text(S.t('重试')),
+                    ),
+                  ],
+                ),
+              );
             }
             if (items.isEmpty) {
               return Center(child: Text(S.t('主档案暂无收藏')));

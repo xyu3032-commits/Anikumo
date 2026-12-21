@@ -63,6 +63,14 @@
                 <data android:scheme="anikumo" android:host="search"/>
                 <!-- Batch 298 (#9): continue-watching widget tap. -->
                 <data android:scheme="anikumo" android:host="continue"/>
+                <!-- B348b: following was iOS-only in the
+                     parser but never registered here, and
+                     the manga/novel/film zones had no host
+                     at all — Android silently dropped them. -->
+                <data android:scheme="anikumo" android:host="following"/>
+                <data android:scheme="anikumo" android:host="manga"/>
+                <data android:scheme="anikumo" android:host="novel"/>
+                <data android:scheme="anikumo" android:host="film"/>
             </intent-filter>
             <!-- Batch 300 (#16): receive shared text/links
                  from other apps. On the main activity only;

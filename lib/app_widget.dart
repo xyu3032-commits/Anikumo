@@ -489,6 +489,14 @@ class _AppWidgetState extends State<AppWidget>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {
     super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      // Batch 348a: backgrounding is the last reliable moment
+      // before a swipe-kill; fsync every box so the latest
+      // settings/history/collect writes are durable.
+      unawaited(GStorage.flushAll());
+    }
     if (state == AppLifecycleState.paused) {
       AnikumoLogger()
           .i("AppLifecycleState.paused: Application moved to background");

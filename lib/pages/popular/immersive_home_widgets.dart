@@ -167,8 +167,12 @@ class ImmersiveHero extends StatelessWidget {
                   ),
                 ),
                 const ColoredBox(color: Color(0x590B0B10)),
+                // B340: poster sits high and a touch smaller
+                // so the kicker/title/meta block below never
+                // overlaps the artwork (device screenshot:
+                // title ran into the poster edge).
                 Align(
-                  alignment: Alignment.center,
+                  alignment: const Alignment(0, -0.72),
                   child: Builder(
                     builder: (context) {
                       final poster = immersiveHeroPosterSize(width, height);
@@ -177,8 +181,8 @@ class ImmersiveHero extends StatelessWidget {
                         child: NetworkImgLayer(
                           src: coverUrl,
                           fallbackSrc: fallbackCoverUrl,
-                          width: poster.width,
-                          height: poster.height,
+                          width: poster.width * 0.9,
+                          height: poster.height * 0.9,
                         ),
                       );
                     },
@@ -193,10 +197,11 @@ class ImmersiveHero extends StatelessWidget {
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,
                   end: Alignment.bottomCenter,
-                  stops: [0, 0.45, 1],
+                  stops: [0, 0.38, 0.72, 1],
                   colors: [
-                    Color(0x660B0B10),
-                    Color(0x000B0B10),
+                    Color(0x730B0B10),
+                    Color(0x1A0B0B10),
+                    Color(0xB30B0B10),
                     ImmersivePalette.background,
                   ],
                 ),
@@ -257,7 +262,7 @@ class ImmersiveHero extends StatelessWidget {
                     fontWeight: FontWeight.w700,
                     letterSpacing: 2,
                     height: 1.15,
-                    shadows: [Shadow(color: Color(0x99000000), blurRadius: 16)],
+                    shadows: kImmersiveTextShadows,
                   ),
                 ),
                 if (immersiveSafeMeta(meta).isNotEmpty) ...[
@@ -269,6 +274,7 @@ class ImmersiveHero extends StatelessWidget {
                     style: const TextStyle(
                       color: Color(0xFFC9C4CE),
                       fontSize: 13,
+                      shadows: kImmersiveTextShadows,
                     ),
                   ),
                 ],
@@ -562,34 +568,42 @@ class _ContinueCard extends StatelessWidget {
                             size: 36,
                           ),
                         )
-                      : Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            RepaintBoundary(
-                              child: ImageFiltered(
-                                imageFilter: ui.ImageFilter.blur(
-                                  sigmaX: 18,
-                                  sigmaY: 18,
-                                ),
-                                child: NetworkImgLayer(
-                                  src: entry.coverUrl,
-                                  width: 220,
-                                  height: 124,
-                                ),
-                              ),
-                            ),
-                            const ColoredBox(color: Color(0x400B0B10)),
-                            Center(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: NetworkImgLayer(
-                                  src: entry.coverUrl,
-                                  width: 76,
-                                  height: 114,
+                      // B340: bounded box — a StackFit.expand
+                      // inside the card Column had unbounded
+                      // height and collapsed to the black void
+                      // in the device screenshot.
+                      : SizedBox(
+                          width: 220,
+                          height: 124,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              RepaintBoundary(
+                                child: ImageFiltered(
+                                  imageFilter: ui.ImageFilter.blur(
+                                    sigmaX: 18,
+                                    sigmaY: 18,
+                                  ),
+                                  child: NetworkImgLayer(
+                                    src: entry.coverUrl,
+                                    width: 220,
+                                    height: 124,
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                              const ColoredBox(color: Color(0x400B0B10)),
+                              Center(
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(6),
+                                  child: NetworkImgLayer(
+                                    src: entry.coverUrl,
+                                    width: 76,
+                                    height: 114,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                   Positioned(
                     top: 8,

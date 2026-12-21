@@ -52,7 +52,8 @@ class AnimeFeatures {
     AnimeFeatureDef(
       id: bgmProgressId,
       name: 'Bangumi 单集进度同步',
-      description: '看完一集（超过 95%）后，自动把这一集在 Bangumi 上标记为看过，'
+      description:
+          '看完一集（超过 95%）后，自动把这一集在 Bangumi 上标记为看过，'
           '补上收藏状态同步一直缺的单集进度。需要先在「Bangumi 同步」里开启同步并连接账号。',
       version: '1.0',
       sizeLabel: '内置功能',
@@ -60,7 +61,8 @@ class AnimeFeatures {
     AnimeFeatureDef(
       id: autoUpdateId,
       name: '追番自动更新',
-      description: '打开应用时自动检查「在看」的番有没有出新集（每 6 小时最多一次），'
+      description:
+          '打开应用时自动检查「在看」的番有没有出新集（每 6 小时最多一次），'
           '有更新会在追番页顶部提醒。',
       version: '1.0',
       sizeLabel: '内置功能',
@@ -68,7 +70,8 @@ class AnimeFeatures {
     AnimeFeatureDef(
       id: statsId,
       name: '观影报告',
-      description: '根据本机观看历史生成报告：累计观看时长、看过的番与集数、'
+      description:
+          '根据本机观看历史生成报告：累计观看时长、看过的番与集数、'
           '最近 7 天的观看节奏。入口在「设置 → 扩展设置」里（安装后出现）。',
       version: '1.0',
       sizeLabel: '内置功能',
@@ -76,7 +79,8 @@ class AnimeFeatures {
     AnimeFeatureDef(
       id: danmakuStyleId,
       name: '弹幕个性化',
-      description: '按番记住弹幕开关（这部关了，下次打开还是关），'
+      description:
+          '按番记住弹幕开关（这部关了，下次打开还是关），'
           '并在弹幕设置里提供一键预设（影院 / 护眼 / 极简）。',
       version: '1.0',
       sizeLabel: '内置功能',
@@ -148,9 +152,19 @@ class AnimeFeatures {
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 10);
     try {
-      final request = await client.getUrl(Uri.parse(url));
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      // B348: connectionTimeout alone does not bound a
+      // server that accepts then stalls — the catalog
+      // spinner hung forever. Bound close + body too.
+      final request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 15));
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode >= 400) {
         throw StateError(S.f('仓库返回 {}', [response.statusCode]));
       }
@@ -166,20 +180,23 @@ class AnimeFeatures {
         if (id.isEmpty) continue;
         final base = known[id];
         if (base != null) {
-          out.add(base.copyWith(
-            name: entry['name']?.toString() ?? base.name,
-            description:
-                entry['description']?.toString() ?? base.description,
-          ));
+          out.add(
+            base.copyWith(
+              name: entry['name']?.toString() ?? base.name,
+              description: entry['description']?.toString() ?? base.description,
+            ),
+          );
         } else {
-          out.add(AnimeFeatureDef(
-            id: id,
-            name: entry['name']?.toString() ?? id,
-            description: entry['description']?.toString() ?? '',
-            version: entry['version']?.toString() ?? '',
-            sizeLabel: '',
-            supported: false,
-          ));
+          out.add(
+            AnimeFeatureDef(
+              id: id,
+              name: entry['name']?.toString() ?? id,
+              description: entry['description']?.toString() ?? '',
+              version: entry['version']?.toString() ?? '',
+              sizeLabel: '',
+              supported: false,
+            ),
+          );
         }
       }
       return out;

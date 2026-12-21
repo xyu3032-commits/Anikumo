@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 
@@ -47,8 +48,7 @@ class FilmSettingsTab extends StatelessWidget {
               contentPadding: EdgeInsets.zero,
               leading: const Icon(AnikumoIcons.play_circle_rounded),
               title: Text(S.t('与动漫区共用播放器')),
-              subtitle: Text(S.t('跳过片头片尾、默认倍速、弹幕显示等在「设置 → 播放设置」里调整，对本专区同样生效。'),
-              ),
+              subtitle: Text(S.t('跳过片头片尾、默认倍速、弹幕显示等在「设置 → 播放设置」里调整，对本专区同样生效。')),
             ),
             const SizedBox(height: 14),
             const _TmdbModeSection(),
@@ -82,18 +82,20 @@ class FilmSettingsTab extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             _title(context, '数据源'),
-            _infoRow(context, '已添加仓库',
-                S.f('{} 个', [service.repositories.length])),
             _infoRow(
-                context, '已装接口源', S.f('{} 个', [service.sources.length])),
+              context,
+              '已添加仓库',
+              S.f('{} 个', [service.repositories.length]),
+            ),
+            _infoRow(context, '已装接口源', S.f('{} 个', [service.sources.length])),
             _infoRow(
               context,
               '已启用接口源',
-              S.f('{} 个',
-                  [service.sources.where((s) => s.enabled).length]),
+              S.f('{} 个', [service.sources.where((s) => s.enabled).length]),
             ),
             const SizedBox(height: 6),
-            Text(S.t('仓库与接口源在「源」页签里管理。'),
+            Text(
+              S.t('仓库与接口源在「源」页签里管理。'),
               style: TextStyle(color: variant, fontSize: 12.5),
             ),
           ],
@@ -161,7 +163,8 @@ class _TmdbModeSectionState extends State<_TmdbModeSection> {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Text(S.t('资料'),
+          child: Text(
+            S.t('资料'),
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
@@ -224,7 +227,8 @@ class _FilmNotifySectionState extends State<_FilmNotifySection> {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Text(S.t('提醒'),
+          child: Text(
+            S.t('提醒'),
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
@@ -239,15 +243,16 @@ class _FilmNotifySectionState extends State<_FilmNotifySection> {
           onChanged: (value) async {
             setState(() => _enabled = value);
             try {
-              await GStorage.putSetting(
-                SettingsKeys.notifyFilmUpdates,
-                value,
-              );
+              await GStorage.putSetting(SettingsKeys.notifyFilmUpdates, value);
             } catch (_) {
               // The in-memory choice still applies.
             }
             if (value) {
-              await UpdateNotificationService.requestPermission();
+              if (!await UpdateNotificationService.requestPermission()) {
+                AnikumoDialog.showToast(
+                  message: S.t('通知权限未开启，请到系统设置里允许 Anikumo 通知'),
+                );
+              }
               unawaited(
                 UpdateNotificationService.runChecksIfEnabled(force: true),
               );
@@ -343,13 +348,17 @@ class _PlaybackSourceSectionState extends State<_PlaybackSourceSection> {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Text(S.t('看剧取源'),
+          child: Text(
+            S.t('看剧取源'),
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
-        Text(S.t('点开一部剧时用哪个接口的片源。与下面的「主页接口」分工不同：主页接口管首页货架的目录，这个管播放取源；两者共用同一份接口列表和测速结果。'),
+        Text(
+          S.t(
+            '点开一部剧时用哪个接口的片源。与下面的「主页接口」分工不同：主页接口管首页货架的目录，这个管播放取源；两者共用同一份接口列表和测速结果。',
+          ),
           style: TextStyle(color: variant, fontSize: 12.5),
         ),
         const SizedBox(height: 4),
@@ -368,8 +377,7 @@ class _PlaybackSourceSectionState extends State<_PlaybackSourceSection> {
           subtitle: Text(
             pin == null
                 ? S.t('指定一个接口，它有这部剧时就用它的')
-                : S.f('当前指定：{}',
-                    [_pinName ?? S.t('接口已停用或移除（走自动）')]),
+                : S.f('当前指定：{}', [_pinName ?? S.t('接口已停用或移除（走自动）')]),
           ),
           trailing: pin != null
               ? const Icon(AnikumoIcons.check_circle_rounded)
@@ -448,8 +456,11 @@ class _HomeSourceSectionState extends State<_HomeSourceSection> {
       final record = FilmSourceSpeeds.recordOf(fastest)!;
       for (final s in VideoEngineService.instance.sources) {
         if (s.id == fastest) {
-          return S.f('最快：{} · {}ms · {}测',
-              [s.name, record.ms, filmCheckAgeText(record.at, now)]);
+          return S.f('最快：{} · {}ms · {}测', [
+            s.name,
+            record.ms,
+            filmCheckAgeText(record.at, now),
+          ]);
         }
       }
     }
@@ -517,13 +528,17 @@ class _HomeSourceSectionState extends State<_HomeSourceSection> {
       children: [
         Padding(
           padding: const EdgeInsets.only(bottom: 6),
-          child: Text(S.t('主页接口'),
+          child: Text(
+            S.t('主页接口'),
             style: Theme.of(
               context,
             ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
           ),
         ),
-        Text(S.t('给每个频道指定供内容的接口；选「自动」时先按测速结果从最快的接口取，没测过则所有已启用接口竞赛、先返回的先用。指定的接口取不到内容时会自动回退，不会让货架空着。'),
+        Text(
+          S.t(
+            '给每个频道指定供内容的接口；选「自动」时先按测速结果从最快的接口取，没测过则所有已启用接口竞赛、先返回的先用。指定的接口取不到内容时会自动回退，不会让货架空着。',
+          ),
           style: TextStyle(
             color: Theme.of(context).colorScheme.onSurfaceVariant,
             fontSize: 12.5,

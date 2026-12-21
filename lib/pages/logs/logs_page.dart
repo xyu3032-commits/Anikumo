@@ -17,6 +17,7 @@ import 'package:anikumo/services/build_info.dart';
 import 'package:anikumo/services/diagnostics/crash_log_export.dart';
 import 'package:anikumo/services/diagnostics/diagnostics_export.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import '../../utils/error_message.dart';
 
 class LogsPage extends StatefulWidget {
   const LogsPage({super.key});
@@ -150,7 +151,7 @@ class _LogsPageState extends State<LogsPage> {
       });
     } catch (e) {
       if (!mounted) return;
-      AnikumoDialog.showToast(message: S.f('清空失败: {}', [e]));
+      AnikumoDialog.showToast(message: S.f('清空失败: {}', [friendlyError(e)]));
     }
   }
 
@@ -161,7 +162,7 @@ class _LogsPageState extends State<LogsPage> {
       AnikumoDialog.showToast(message: S.t('已复制到剪贴板'));
     } catch (e) {
       if (!mounted) return;
-      AnikumoDialog.showToast(message: S.f('复制失败: {}', [e]));
+      AnikumoDialog.showToast(message: S.f('复制失败: {}', [friendlyError(e)]));
     }
   }
 
@@ -300,7 +301,7 @@ class _LogsPageState extends State<LogsPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      AnikumoDialog.showToast(message: S.f('导出失败: {}', [e]));
+      AnikumoDialog.showToast(message: S.f('导出失败: {}', [friendlyError(e)]));
     }
   }
 
@@ -324,7 +325,7 @@ class _LogsPageState extends State<LogsPage> {
       );
     } catch (e) {
       if (!mounted) return;
-      AnikumoDialog.showToast(message: S.f('导出失败: {}', [e]));
+      AnikumoDialog.showToast(message: S.f('导出失败: {}', [friendlyError(e)]));
     }
   }
 }

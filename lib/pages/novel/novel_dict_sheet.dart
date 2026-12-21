@@ -11,10 +11,7 @@ import 'package:anikumo/services/novel/novel_dictionary.dart';
 /// the dictionary's word table and lets the reader tap a
 /// word — or any single character — for its pinyin and
 /// definition. Fully offline (see novel_dictionary.dart).
-Future<void> showNovelDictSheet(
-  BuildContext context,
-  String paragraph,
-) {
+Future<void> showNovelDictSheet(BuildContext context, String paragraph) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -66,44 +63,45 @@ class _NovelDictSheetState extends State<_NovelDictSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // B346: scrollable — header + 168 + 260 caps overflowed
+    // landscape height.
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  S.t('查词'),
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    S.t('点按词语或单字查看释义'),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
+      child: SingleChildScrollView(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(S.t('查词'), style: theme.textTheme.titleMedium),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      S.t('点按词语或单字查看释义'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (_failed)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: Text(S.t('词典加载失败'))),
-              )
-            else if (_dict == null)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else
-              _content(theme),
-          ],
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (_failed)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: Text(S.t('词典加载失败'))),
+                )
+              else if (_dict == null)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else
+                _content(theme),
+            ],
+          ),
         ),
       ),
     );
@@ -112,8 +110,9 @@ class _NovelDictSheetState extends State<_NovelDictSheet> {
   Widget _content(ThemeData theme) {
     final dict = _dict!;
     final segments = dict.segment(widget.paragraph);
-    final lookup =
-        _selected == null ? const DictLookup() : dict.lookup(_selected!);
+    final lookup = _selected == null
+        ? const DictLookup()
+        : dict.lookup(_selected!);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -134,9 +133,7 @@ class _NovelDictSheetState extends State<_NovelDictSheet> {
         const Divider(height: 24),
         ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 260),
-          child: SingleChildScrollView(
-            child: _result(theme, lookup),
-          ),
+          child: SingleChildScrollView(child: _result(theme, lookup)),
         ),
       ],
     );
@@ -147,13 +144,9 @@ class _NovelDictSheetState extends State<_NovelDictSheet> {
     return ChoiceChip(
       label: Text(segment),
       selected: selected,
-      onSelected: known
-          ? (_) => setState(() => _selected = segment)
-          : null,
+      onSelected: known ? (_) => setState(() => _selected = segment) : null,
       labelStyle: TextStyle(
-        color: known
-            ? null
-            : theme.colorScheme.outline.withValues(alpha: 0.6),
+        color: known ? null : theme.colorScheme.outline.withValues(alpha: 0.6),
       ),
       visualDensity: VisualDensity.compact,
     );

@@ -40,22 +40,21 @@ class PersonFollow {
     String? latestSubjectName,
     String? name,
     String? image,
-  }) =>
-      PersonFollow(
-        personId: personId,
-        name: name ?? this.name,
-        image: image ?? this.image,
-        knownSubjectIds: knownSubjectIds ?? this.knownSubjectIds,
-        latestSubjectName: latestSubjectName ?? this.latestSubjectName,
-      );
+  }) => PersonFollow(
+    personId: personId,
+    name: name ?? this.name,
+    image: image ?? this.image,
+    knownSubjectIds: knownSubjectIds ?? this.knownSubjectIds,
+    latestSubjectName: latestSubjectName ?? this.latestSubjectName,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': personId,
-        'name': name,
-        'img': image,
-        'known': knownSubjectIds,
-        'latest': latestSubjectName,
-      };
+    'id': personId,
+    'name': name,
+    'img': image,
+    'known': knownSubjectIds,
+    'latest': latestSubjectName,
+  };
 
   static PersonFollow? fromJson(dynamic value) {
     if (value is! Map) return null;
@@ -106,19 +105,35 @@ List<PersonSubjectEntry> newPersonWorks(
 String personSubjectDisplayName(PersonSubjectEntry entry) =>
     entry.nameCn.isNotEmpty ? entry.nameCn : entry.name;
 
+/// B348: merges a fresh subject list into the known
+/// snapshot as a UNION. Replacing the snapshot meant an
+/// empty/partial response (weak network, source hiccup)
+/// wiped it, and the next healthy check then announced
+/// the person's whole back-catalogue as new works.
+List<int> mergeKnownSubjectIds(
+  List<int> known,
+  List<PersonSubjectEntry> current,
+) {
+  final merged = <int>[...known];
+  final seen = known.toSet();
+  for (final entry in current) {
+    if (entry.id != 0 && seen.add(entry.id)) merged.add(entry.id);
+  }
+  return merged;
+}
+
 abstract final class PersonFollowStore {
-  static List<PersonFollow> follows() => decodePersonFollows(
-        readSettingOrDefault(SettingsKeys.personFollowsJson),
-      );
+  static bool _checking = false;
+  static List<PersonFollow> follows() =>
+      decodePersonFollows(readSettingOrDefault(SettingsKeys.personFollowsJson));
 
   static bool isFollowing(int personId) =>
       follows().any((f) => f.personId == personId);
 
-  static Future<void> _save(List<PersonFollow> follows) =>
-      GStorage.putSetting(
-        SettingsKeys.personFollowsJson,
-        encodePersonFollows(follows),
-      );
+  static Future<void> _save(List<PersonFollow> follows) => GStorage.putSetting(
+    SettingsKeys.personFollowsJson,
+    encodePersonFollows(follows),
+  );
 
   /// Follows with [subjects] as the baseline snapshot
   /// (pass the already-loaded list when available).
@@ -140,40 +155,60 @@ abstract final class PersonFollowStore {
           for (final s in subjects)
             if (s.id != 0) s.id,
         ],
-        latestSubjectName:
-            subjects.isEmpty ? '' : personSubjectDisplayName(subjects.first),
+        latestSubjectName: subjects.isEmpty
+            ? ''
+            : personSubjectDisplayName(subjects.first),
       ),
     ]);
   }
 
   static Future<void> unfollow(int personId) => _save([
-        for (final f in follows())
-          if (f.personId != personId) f,
-      ]);
+    for (final f in follows())
+      if (f.personId != personId) f,
+  ]);
 
   /// Launch / follow-page check: diffs every followed
   /// person, alerts on new works, refreshes snapshots.
   /// Throttled to twice a day unless [force]. Returns
   /// the number of new works found.
   static Future<int> checkNewWorks({bool force = false}) async {
+    // B348: launch check + follow-page check racing would
+    // both diff the same snapshot and double-announce.
+    if (_checking) return 0;
+    _checking = true;
+    try {
+      return await _checkNewWorks(force: force);
+    } finally {
+      _checking = false;
+    }
+  }
+
+  static Future<int> _checkNewWorks({required bool force}) async {
     final current = follows();
     if (current.isEmpty) return 0;
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (!force) {
-      final last = readSettingOrDefault(
-        SettingsKeys.personFollowLastCheckMs,
-      );
+      final last = readSettingOrDefault(SettingsKeys.personFollowLastCheckMs);
       if (last > 0 && nowMs - last < const Duration(hours: 12).inMilliseconds) {
         return 0;
       }
     }
-    await GStorage.putSetting(SettingsKeys.personFollowLastCheckMs, nowMs);
     var found = 0;
+    var anySuccess = false;
     final updated = <PersonFollow>[];
     for (final follow in current) {
       try {
-        final subjects =
-            await BangumiApi.getPersonSubjectsByID(follow.personId);
+        final subjects = await BangumiApi.getPersonSubjectsByID(
+          follow.personId,
+        );
+        if (subjects.isEmpty) {
+          // B348: an empty answer is a failed/partial fetch,
+          // not "this person has no works" — keep the old
+          // snapshot untouched (see mergeKnownSubjectIds).
+          updated.add(follow);
+          continue;
+        }
+        anySuccess = true;
         final fresh = newPersonWorks(follow.knownSubjectIds, subjects);
         if (fresh.isNotEmpty) {
           found += fresh.length;
@@ -181,18 +216,17 @@ abstract final class PersonFollowStore {
             key: 'person:${follow.personId}',
             title: S.f('{} 有新作品', [follow.name]),
             body: [
-              for (final work in fresh.take(3))
-                personSubjectDisplayName(work),
+              for (final work in fresh.take(3)) personSubjectDisplayName(work),
               if (fresh.length > 3) S.f('等 {} 部', [fresh.length]),
             ].join('、'),
           );
         }
         updated.add(
           follow.copyWith(
-            knownSubjectIds: [
-              for (final s in subjects)
-                if (s.id != 0) s.id,
-            ],
+            knownSubjectIds: mergeKnownSubjectIds(
+              follow.knownSubjectIds,
+              subjects,
+            ),
             latestSubjectName: subjects.isEmpty
                 ? follow.latestSubjectName
                 : personSubjectDisplayName(subjects.first),
@@ -203,6 +237,12 @@ abstract final class PersonFollowStore {
       }
     }
     await _save(updated);
+    // B348: stamp the 12 h throttle only when at least one
+    // person was actually reached; an offline launch used
+    // to suppress the check for the next 12 hours.
+    if (anySuccess) {
+      await GStorage.putSetting(SettingsKeys.personFollowLastCheckMs, nowMs);
+    }
     return found;
   }
 }

@@ -9,6 +9,7 @@ import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/utils/transient_retry.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 
 /// Batch 62: the rule repository, restored as a purely
 /// user-driven feature (the built-in repository was removed
@@ -243,7 +244,13 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                         ),
                       ],
                       const SizedBox(height: 8),
-                      Row(
+                      // B346: load + select-all/clear
+                      // overflow narrow widths at 1.3x.
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           FilledButton.icon(
                             onPressed: _loading ? null : _load,
@@ -260,7 +267,6 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                                   ),
                             label: Text(_loading ? S.t('加载中…') : S.t('加载仓库')),
                           ),
-                          const Spacer(),
                           if (_items.isNotEmpty) ...[
                             TextButton(
                               onPressed: _importing
@@ -287,19 +293,11 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
                 const Divider(height: 1),
                 Expanded(
                   child: _items.isEmpty
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(32),
-                            child: Text(
-                              _loading
-                                  ? S.t('正在读取仓库目录…')
-                                  : S.t('填入仓库地址并点「加载仓库」，规则会列在这里。'),
-                              textAlign: TextAlign.center,
-                              style: theme.textTheme.bodyMedium?.copyWith(
-                                color: colors.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
+                      ? GeneralEmptyState(
+                          icon: AnikumoIcons.inventory_2_outlined,
+                          title: _loading
+                              ? S.t('正在读取仓库目录…')
+                              : S.t('填入仓库地址并点「加载仓库」，规则会列在这里。'),
                         )
                       : ListView.builder(
                           itemCount: _items.length,

@@ -50,7 +50,7 @@ SharedTextAction? workLinkIn(String text) {
         return OpenSharedBangumi(id);
       case SearchDeepLink(:final query):
         return OpenSharedSearch(query);
-      case ContinueDeepLink() || FollowingDeepLink() || null:
+      case ContinueDeepLink() || FollowingDeepLink() || ZoneDeepLink() || null:
         break;
     }
   }

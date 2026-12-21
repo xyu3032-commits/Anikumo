@@ -166,9 +166,19 @@ class FilmFeatures {
     final client = HttpClient();
     client.connectionTimeout = const Duration(seconds: 10);
     try {
-      final request = await client.getUrl(Uri.parse(url));
-      final response = await request.close();
-      final body = await response.transform(utf8.decoder).join();
+      // B348: connectionTimeout alone does not bound a
+      // server that accepts then stalls — the catalog
+      // spinner hung forever. Bound close + body too.
+      final request = await client
+          .getUrl(Uri.parse(url))
+          .timeout(const Duration(seconds: 15));
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 20));
       if (response.statusCode >= 400) {
         throw StateError('仓库返回 ${response.statusCode}');
       }

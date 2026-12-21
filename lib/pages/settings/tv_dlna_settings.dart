@@ -43,9 +43,7 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
       _receiverPageOpen = true;
       navigator
           .push(
-            MaterialPageRoute<void>(
-              builder: (_) => const DlnaReceiverPage(),
-            ),
+            MaterialPageRoute<void>(builder: (_) => const DlnaReceiverPage()),
           )
           .whenComplete(() => _receiverPageOpen = false);
     });
@@ -110,8 +108,9 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
   Widget build(BuildContext context) {
     final bigScreen = readSettingOrDefault(SettingsKeys.tvBigScreenMode);
     final dlnaEnabled = readSettingOrDefault(SettingsKeys.dlnaServerEnabled);
-    final receiverEnabled =
-        readSettingOrDefault(SettingsKeys.dlnaReceiverEnabled);
+    final receiverEnabled = readSettingOrDefault(
+      SettingsKeys.dlnaReceiverEnabled,
+    );
     final receiverRunning = DlnaRendererServer.instance.isRunning;
     final running = DlnaServer.instance.isRunning;
     final address = running
@@ -124,9 +123,7 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
         SettingsTile.switchTile(
           leading: AnikumoIcons.tv_rounded,
           title: Text(S.t('大屏模式')),
-          description: Text(
-            S.t('放大字号、按宽度增加海报墙列数，并加强焦点高亮；方向键与手柄导航复用现有焦点逻辑'),
-          ),
+          description: Text(S.t('放大字号、按宽度增加海报墙列数，并加强焦点高亮；方向键与手柄导航复用现有焦点逻辑')),
           initialValue: bigScreen,
           onToggle: (value) async {
             final next = value ?? !bigScreen;
@@ -137,9 +134,7 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
         SettingsTile.switchTile(
           leading: AnikumoIcons.cast_connected,
           title: Text(S.t('DLNA 服务器')),
-          description: Text(
-            S.t('仅局域网只读共享本地视频、下载目录，电视可搜索到本机；不引入原生插件'),
-          ),
+          description: Text(S.t('仅局域网只读共享本地视频、下载目录，电视可搜索到本机；不引入原生插件')),
           initialValue: dlnaEnabled,
           enabled: !_dlnaBusy,
           onToggle: (value) async {
@@ -157,9 +152,7 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
         SettingsTile.switchTile(
           leading: AnikumoIcons.live_tv_rounded,
           title: Text(S.t('投屏接收')),
-          description: Text(
-            S.t('本机作为投屏接收端，同局域网设备可把视频推送到这里播放'),
-          ),
+          description: Text(S.t('本机作为投屏接收端，同局域网设备可把视频推送到这里播放')),
           initialValue: receiverEnabled,
           enabled: !_receiverBusy,
           onToggle: (value) async {
@@ -167,10 +160,7 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
             final next = value ?? !receiverEnabled;
             setState(() => _receiverBusy = true);
             try {
-              await GStorage.putSetting(
-                SettingsKeys.dlnaReceiverEnabled,
-                next,
-              );
+              await GStorage.putSetting(SettingsKeys.dlnaReceiverEnabled, next);
               await _syncReceiver(next);
             } finally {
               if (mounted) setState(() => _receiverBusy = false);
@@ -181,17 +171,17 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
           SettingsTile(
             leading: AnikumoIcons.cast_connected,
             title: Text(S.t('投屏接收状态')),
+            // B346: the URL is far too long for the
+            // tile's intrinsic-width value slot (it
+            // starved/overflowed the row) — it wraps
+            // in the description instead.
             description: Text(
               receiverRunning
-                  ? S.f('等待投屏，端口 {}', [
+                  ? S.f('等待投屏，端口 {} · {}', [
                       DlnaRendererServer.instance.port,
+                      '${DlnaRendererServer.instance.baseUrl}/rendererDesc.xml',
                     ])
                   : S.t('服务未启动'),
-            ),
-            value: Text(
-              receiverRunning
-                  ? '${DlnaRendererServer.instance.baseUrl}/rendererDesc.xml'
-                  : S.t('未启动'),
             ),
           ),
         if (dlnaEnabled || running)
@@ -200,12 +190,12 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
             title: Text(S.t('DLNA 地址')),
             description: Text(
               running
-                  ? S.f('端口 {}，同局域网电视搜索 Anikumo 即可', [
+                  ? S.f('端口 {}，同局域网电视搜索 Anikumo 即可 · {}', [
                       DlnaServer.instance.port,
+                      address,
                     ])
                   : S.t('服务未启动'),
             ),
-            value: Text(address),
           ),
       ],
     );

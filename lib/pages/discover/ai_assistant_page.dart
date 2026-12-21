@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:dio/dio.dart' show CancelToken;
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:image_picker/image_picker.dart';
@@ -12,6 +11,8 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/discover/ai_key_sheet.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart' show openFilmDetail;
 import 'package:anikumo/services/ai/ai_assistant.dart';
+import 'package:anikumo/services/ai/ai_chat_controller.dart';
+import 'package:anikumo/services/ai/ai_conversations.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -25,6 +26,10 @@ import 'package:anikumo/services/ui/immersive_home.dart';
 /// Images ride to the model for recognition; when the
 /// model cannot take images the bubble says so instead
 /// of pretending. History is local and clearable.
+/// B348b: follow streamed replies only when the reader is
+/// already near the bottom (see _onChatChanged).
+bool aiChatShouldAutoScroll(double extentAfter) => extentAfter < 320;
+
 class AiAssistantPage extends StatefulWidget {
   const AiAssistantPage({super.key});
 
@@ -35,16 +40,21 @@ class AiAssistantPage extends StatefulWidget {
 class _AiAssistantPageState extends State<AiAssistantPage> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
-  List<AiChatMessage> _messages = const [];
-  bool _busy = false;
+
+  /// Batch 344: state + in-flight request live in the
+  /// controller singleton; leaving this page neither
+  /// cancels the stream nor loses the conversation.
+  final _chat = AiChatController.instance;
   bool _hasDraft = false;
-  String _preview = '';
-  int _waitSeconds = 0;
-  Timer? _waitTimer;
-  CancelToken? _cancelToken;
   Uint8List? _imageBytes;
   String _imageMime = 'image/jpeg';
   bool _openingFilm = false;
+
+  List<AiChatMessage> get _messages => _chat.messages;
+  bool get _busy => _chat.busyInActive;
+  String get _preview => _chat.preview;
+  int get _waitSeconds => _chat.waitSeconds;
+  String? get _retryText => _chat.retryText;
 
   static const _suggestions = <(String, String, IconData)>[
     ('动漫', '帮我找几个好看的动画', Icons.movie_creation_outlined),
@@ -58,14 +68,30 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   void initState() {
     super.initState();
     _input.addListener(_handleInputChanged);
-    _messages = AiAssistantService.loadHistory();
+    _chat.addListener(_onChatChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToEnd());
+  }
+
+  void _onChatChanged() {
+    if (!mounted) return;
+    setState(() {});
+    // B348b: only follow the stream when already near the
+    // bottom — yanking a user who scrolled up to re-read
+    // history back down on every preview tick (and
+    // restarting a 250ms animateTo each time) was the jank.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scroll.hasClients) return;
+      if (aiChatShouldAutoScroll(_scroll.position.extentAfter)) {
+        _scrollToEnd();
+      }
+    });
   }
 
   @override
   void dispose() {
-    _waitTimer?.cancel();
-    _cancelToken?.cancel();
+    // Deliberately no cancel: the request finishes in
+    // the background and lands in its conversation.
+    _chat.removeListener(_onChatChanged);
     _input.removeListener(_handleInputChanged);
     _input.dispose();
     _scroll.dispose();
@@ -117,22 +143,25 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   Future<void> _attachSheet() async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(AnikumoIcons.photo_library_outlined),
-              title: Text(S.t('从相册选择')),
-              subtitle: Text(S.t('图片会发送给 AI 识别作品与画风')),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
-            ),
-            ListTile(
-              leading: const Icon(AnikumoIcons.photo_camera_outlined),
-              title: Text(S.t('拍照')),
-              onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
-            ),
-          ],
+      builder: (sheetContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: const Icon(AnikumoIcons.photo_library_outlined),
+                title: Text(S.t('从相册选择')),
+                subtitle: Text(S.t('图片会发送给 AI 识别作品与画风')),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.gallery),
+              ),
+              ListTile(
+                leading: const Icon(AnikumoIcons.photo_camera_outlined),
+                title: Text(S.t('拍照')),
+                onTap: () => Navigator.pop(sheetContext, ImageSource.camera),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -141,98 +170,64 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
 
   Future<void> _send([String? preset]) async {
     final text = (preset ?? _input.text).trim();
-    if (_busy || (text.isEmpty && _imageBytes == null)) return;
-    final history = _messages;
-    final userMessage = AiChatMessage(
-      role: 'user',
-      text: text,
-      hasImage: _imageBytes != null,
-      ts: DateTime.now().millisecondsSinceEpoch,
-    );
-    final cancelToken = CancelToken();
-    setState(() {
-      _messages = [...history, userMessage];
-      _busy = true;
-      _preview = '';
-      _waitSeconds = 0;
-      _cancelToken = cancelToken;
-      _input.clear();
-    });
-    _waitTimer?.cancel();
-    _waitTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && _busy) setState(() => _waitSeconds++);
-    });
+    if (_chat.busy || (text.isEmpty && _imageBytes == null)) return;
     final imageBytes = _imageBytes;
     final imageMime = _imageMime;
-    setState(() => _imageBytes = null);
-    await AiAssistantService.saveHistory(_messages);
+    setState(() {
+      _imageBytes = null;
+      _input.clear();
+    });
     _scrollToEnd();
-    try {
-      final answer = await AiAssistantService.ask(
-        history: history,
-        userText: text,
-        imageBytes: imageBytes,
-        imageMime: imageMime,
-        onPreview: (preview) {
-          if (mounted && preview.isNotEmpty) {
-            setState(() => _preview = preview);
-          }
-        },
-        cancelToken: cancelToken,
-      );
-      if (!mounted) return;
-      setState(() {
-        _messages = [
-          ..._messages,
-          AiChatMessage(
-            role: 'assistant',
-            text: answer.reply,
-            cards: answer.cards,
-            notice: answer.notice,
-            ts: DateTime.now().millisecondsSinceEpoch,
-          ),
-        ];
-        _busy = false;
-        _preview = '';
-        _cancelToken = null;
-      });
-      _waitTimer?.cancel();
-    } on AiAssistantException catch (e) {
-      if (!mounted) return;
-      final message = switch (e.kind) {
-        AiAssistantErrorKind.notConfigured => S.t('AI 助手还没配置好，去设置里填自己的 key'),
-        AiAssistantErrorKind.imageUnsupported => S.t(
-          '当前模型不支持图片识别，这张图没有被看过。去掉图片或换个模型再发。',
-        ),
-        AiAssistantErrorKind.quota => S.t(
-          e.quotaMessageKey ?? kAiQuotaMessageKey,
-        ),
-        AiAssistantErrorKind.network => S.t('连不上 AI 服务，请检查网络后重试'),
-        AiAssistantErrorKind.http => S.f('AI 服务返回错误（{}），请稍后再试', [e.detail]),
-        AiAssistantErrorKind.cancelled => S.t('已取消本次请求'),
-      };
-      setState(() {
-        _messages = [
-          ..._messages,
-          AiChatMessage(
-            role: 'assistant',
-            text: message,
-            ts: DateTime.now().millisecondsSinceEpoch,
-          ),
-        ];
-        _busy = false;
-        _preview = '';
-        _cancelToken = null;
-      });
-      _waitTimer?.cancel();
-    }
-    await AiAssistantService.saveHistory(_messages);
-    _scrollToEnd();
+    await _chat.send(
+      text,
+      imageBytes: imageBytes,
+      imageMime: imageMime,
+      errorText: _errorText,
+      genericErrorText: S.t('连不上 AI 服务，请检查网络后重试'),
+    );
   }
 
-  /// Batch 318 waiting state: shown until the first
-  /// streamed token lands (the relay's free fallback can
-  /// think for 1-2 minutes), with a cancel affordance.
+  String _errorText(AiAssistantException e) => switch (e.kind) {
+    AiAssistantErrorKind.notConfigured => S.t('AI 助手还没配置好，去设置里填自己的 key'),
+    AiAssistantErrorKind.imageUnsupported => S.t(
+      '当前模型不支持图片识别，这张图没有被看过。去掉图片再发。',
+    ),
+    AiAssistantErrorKind.quota => S.t(e.quotaMessageKey ?? kAiQuotaMessageKey),
+    AiAssistantErrorKind.network => S.t('连不上 AI 服务，请检查网络后重试'),
+    AiAssistantErrorKind.timeout => S.t('AI 响应超时，请重试'),
+    AiAssistantErrorKind.http => S.f('AI 服务返回错误（{}），请稍后再试', [e.detail]),
+    AiAssistantErrorKind.cancelled => S.t('已取消本次请求'),
+  };
+
+  Widget _retryRow(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(left: 39, bottom: 14),
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          onPressed: _busy
+              ? null
+              : () {
+                  final retry = _retryText;
+                  if (retry == null) return;
+                  unawaited(_send(retry));
+                },
+          icon: const Icon(AnikumoIcons.refresh_rounded, size: 16),
+          label: Text(S.t('重试')),
+          style: OutlinedButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            foregroundColor: scheme.primary,
+            side: BorderSide(color: scheme.primary.withValues(alpha: 0.45)),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Waiting state: shown while busy (even once preview
+  /// text has streamed in), with a cancel affordance so a
+  /// slow or stuck stream can always be stopped.
   Widget _waitingRow(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
@@ -249,7 +244,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
           ),
           const SizedBox(width: 6),
           TextButton.icon(
-            onPressed: () => _cancelToken?.cancel(),
+            onPressed: _chat.cancel,
             icon: const Icon(AnikumoIcons.stop_rounded, size: 15),
             label: Text(S.t('取消请求')),
             style: TextButton.styleFrom(
@@ -262,27 +257,152 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
     );
   }
 
-  Future<void> _clearHistory() async {
+  Future<void> _deleteConversation(AiConversation conv) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(S.t('清空对话')),
-        content: Text(S.t('清空全部对话历史？')),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(S.t('取消')),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(S.t('清空')),
-          ),
-        ],
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: AlertDialog(
+          title: Text(S.t('删除对话')),
+          content: Text(S.t('删除这个对话？')),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(S.t('取消')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(S.t('删除')),
+            ),
+          ],
+        ),
       ),
     );
-    if (confirmed != true) return;
-    await AiAssistantService.clearHistory();
-    if (mounted) setState(() => _messages = const []);
+    if (confirmed == true) _chat.deleteConversation(conv.id);
+  }
+
+  Future<void> _renameConversation(AiConversation conv) async {
+    final controller = TextEditingController(text: conv.title);
+    final title = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: AlertDialog(
+          title: Text(S.t('重命名对话')),
+          content: TextField(controller: controller, autofocus: true),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(S.t('取消')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, controller.text),
+              child: Text(S.t('保存')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (title != null && title.trim().isNotEmpty) {
+      _chat.renameConversation(conv.id, title);
+    }
+  }
+
+  /// Conversation list: switch / new / rename / delete.
+  Future<void> _conversationSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final immersive = immersiveHomeTheme(Theme.of(context));
+        final scheme = immersive.colorScheme;
+        return Theme(
+          data: immersive,
+          child: SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(
+                    leading: Icon(
+                      AnikumoIcons.add_rounded,
+                      color: scheme.primary,
+                    ),
+                    title: Text(S.t('新对话')),
+                    onTap: () {
+                      _chat.newConversation();
+                      Navigator.pop(sheetContext);
+                    },
+                  ),
+                  const Divider(height: 1),
+                  Flexible(
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _chat.conversations.length,
+                      itemBuilder: (context, index) {
+                        final conv = _chat.conversations[index];
+                        final selected = conv.id == _chat.activeId;
+                        final lastText = conv.messages.isEmpty
+                            ? ''
+                            : conv.messages.last.text;
+                        return ListTile(
+                          selected: selected,
+                          leading: Icon(
+                            AnikumoIcons.chat_bubble_outline_rounded,
+                            color: selected ? scheme.primary : null,
+                          ),
+                          title: Text(
+                            conv.title.isEmpty ? S.t('新对话') : conv.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: lastText.isEmpty
+                              ? null
+                              : Text(
+                                  lastText,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                          trailing: PopupMenuButton<String>(
+                            onSelected: (value) async {
+                              if (value == 'rename') {
+                                await _renameConversation(conv);
+                              } else if (value == 'delete') {
+                                await _deleteConversation(conv);
+                              }
+                              if (sheetContext.mounted) {
+                                Navigator.pop(sheetContext);
+                              }
+                            },
+                            itemBuilder: (context) => [
+                              PopupMenuItem(
+                                value: 'rename',
+                                child: Text(S.t('重命名对话')),
+                              ),
+                              PopupMenuItem(
+                                value: 'delete',
+                                child: Text(S.t('删除对话')),
+                              ),
+                            ],
+                          ),
+                          onTap: () {
+                            _chat.switchTo(conv.id);
+                            Navigator.pop(sheetContext);
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _openCard(AiCard card) async {
@@ -290,19 +410,38 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
       case AiZone.anime:
         if (card.bangumiItem != null) {
           context.pushNamed('/info/', arguments: card.bangumiItem);
+        } else {
+          context.pushNamed(
+            '/search/',
+            arguments: Uri(
+              path: '/search/',
+              queryParameters: {'query': card.title},
+            ).toString(),
+          );
         }
       case AiZone.manga:
         if (card.mangaItem != null) {
           context.pushNamed('/manga/detail', arguments: card.mangaItem);
+        } else {
+          context.pushNamed('/manga/search', arguments: card.title);
         }
       case AiZone.novel:
         if (card.novelItem != null) {
           context.pushNamed('/novel/detail', arguments: card.novelItem);
+        } else {
+          context.pushNamed('/novel/search', arguments: card.title);
         }
       case AiZone.film:
         if (_openingFilm) return;
         _openingFilm = true;
         try {
+          if (card.filmItem == null && card.tmdbWork == null) {
+            // Placeholder card: nothing but a title/reason.
+            // Hand it straight to the film search instead of
+            // spinning on metadata lookups.
+            context.pushNamed('/film/search', arguments: card.title);
+            return;
+          }
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(S.t('正在为你找可用线路…')),
@@ -377,20 +516,22 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               AnikumoIcons.key_rounded,
               color: AiAssistantService.usingUserKey ? scheme.primary : null,
             ),
-            onPressed: _busy
-                ? null
-                : () async {
-                    if (await showAiKeySheet(context) && mounted) {
-                      setState(() {});
-                    }
-                  },
+            onPressed: () async {
+              if (await showAiKeySheet(context) && mounted) {
+                setState(() {});
+              }
+            },
           ),
-          if (_messages.isNotEmpty)
-            IconButton(
-              tooltip: S.t('清空对话'),
-              icon: const Icon(AnikumoIcons.delete_outline_rounded),
-              onPressed: _busy ? null : _clearHistory,
-            ),
+          IconButton(
+            tooltip: S.t('对话列表'),
+            icon: const Icon(AnikumoIcons.history_rounded),
+            onPressed: _conversationSheet,
+          ),
+          IconButton(
+            tooltip: S.t('新对话'),
+            icon: const Icon(AnikumoIcons.add_rounded),
+            onPressed: () => _chat.newConversation(),
+          ),
         ],
       ),
       body: Stack(
@@ -435,9 +576,26 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                     : ListView.builder(
                         controller: _scroll,
                         padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-                        itemCount: _messages.length + (_busy ? 1 : 0),
+                        // While streaming, the persisted
+                        // placeholder is shown as the preview
+                        // row instead of a duplicate bubble.
+                        itemCount:
+                            _messages.length -
+                            (_busy &&
+                                    _messages.isNotEmpty &&
+                                    _messages.last.incomplete
+                                ? 1
+                                : 0) +
+                            (_busy ? 1 : 0),
                         itemBuilder: (context, index) {
-                          if (index >= _messages.length) {
+                          final visible =
+                              _messages.length -
+                              (_busy &&
+                                      _messages.isNotEmpty &&
+                                      _messages.last.incomplete
+                                  ? 1
+                                  : 0);
+                          if (index >= visible) {
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -449,11 +607,20 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                                   ),
                                   loading: true,
                                 ),
-                                if (_preview.isEmpty) _waitingRow(context),
+                                _waitingRow(context),
                               ],
                             );
                           }
-                          return _bubble(context, _messages[index]);
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _bubble(context, _messages[index]),
+                              if (index == visible - 1 &&
+                                  _retryText != null &&
+                                  !_busy)
+                                _retryRow(context),
+                            ],
+                          );
                         },
                       ),
               ),
@@ -843,6 +1010,20 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                 ),
               ),
             ),
+          if (message.incomplete && !loading)
+            Padding(
+              padding: EdgeInsets.only(
+                top: 7,
+                left: isUser ? 0 : 39,
+                right: isUser ? 4 : 0,
+              ),
+              child: Text(
+                S.t('回复未完成'),
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
           if (message.cards.isNotEmpty)
             Padding(
               padding: EdgeInsets.only(top: 12, left: isUser ? 0 : 39),
@@ -891,11 +1072,39 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
               children: [
                 Stack(
                   children: [
-                    NetworkImgLayer(
-                      src: card.coverUrl.isEmpty ? null : card.coverUrl,
-                      width: constraints.maxWidth,
-                      height: 126,
-                    ),
+                    if (card.placeholder || card.coverUrl.isEmpty)
+                      Container(
+                        width: constraints.maxWidth,
+                        height: 126,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              zoneColor.withValues(alpha: 0.34),
+                              zoneColor.withValues(alpha: 0.10),
+                            ],
+                          ),
+                        ),
+                        child: Center(
+                          child: Icon(
+                            switch (card.zone) {
+                              AiZone.anime => Icons.movie_creation_outlined,
+                              AiZone.manga => Icons.auto_stories_rounded,
+                              AiZone.novel => Icons.menu_book_rounded,
+                              AiZone.film => Icons.local_movies_outlined,
+                            },
+                            size: 40,
+                            color: zoneColor.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      )
+                    else
+                      NetworkImgLayer(
+                        src: card.coverUrl,
+                        width: constraints.maxWidth,
+                        height: 126,
+                      ),
                     Positioned(
                       left: 8,
                       top: 8,
@@ -970,7 +1179,17 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
                         const SizedBox(height: 2),
                         Row(
                           children: [
-                            if (card.meta.isNotEmpty)
+                            if (card.placeholder)
+                              Expanded(
+                                child: Text(
+                                  S.t('未在本地数据源匹配，点按去搜索'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.labelMedium
+                                      ?.copyWith(color: zoneColor),
+                                ),
+                              )
+                            else if (card.meta.isNotEmpty)
                               Expanded(
                                 child: Text(
                                   card.meta,

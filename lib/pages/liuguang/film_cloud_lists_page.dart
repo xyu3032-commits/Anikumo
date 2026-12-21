@@ -206,12 +206,20 @@ class _FilmCloudListsPageState extends State<FilmCloudListsPage> {
         width: 46,
         height: 64,
         child: url == null || url.isEmpty
-            ? const ColoredBox(color: Colors.black12, child: Icon(AnikumoIcons.movie_rounded))
+            ? const ColoredBox(
+                color: Colors.black12,
+                child: Icon(AnikumoIcons.movie_rounded),
+              )
             : CachedNetworkImage(
                 imageUrl: url,
+                // B348b: 46dp list poster, display-size decode.
+                memCacheWidth: (46 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
                 fit: BoxFit.cover,
-                errorWidget: (_, _, _) =>
-                    const ColoredBox(color: Colors.black12, child: Icon(AnikumoIcons.movie_rounded)),
+                errorWidget: (_, _, _) => const ColoredBox(
+                  color: Colors.black12,
+                  child: Icon(AnikumoIcons.movie_rounded),
+                ),
               ),
       ),
     );

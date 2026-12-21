@@ -12,6 +12,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/file_system.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import '../../utils/error_message.dart';
 
 class DownloadSettingsPage extends StatefulWidget {
   const DownloadSettingsPage({super.key});
@@ -74,7 +75,7 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
     } on FileSystemException catch (e) {
       AnikumoDialog.showToast(message: S.f('无法写入该目录: {}', [e.message]));
     } catch (e) {
-      AnikumoDialog.showToast(message: S.f('选择下载位置失败: {}', [e]));
+      AnikumoDialog.showToast(message: S.f('选择下载位置失败: {}', [friendlyError(e)]));
     } finally {
       if (mounted) {
         setState(() => isSelectingDirectory = false);

@@ -6,6 +6,8 @@ import 'package:saver_gallery/saver_gallery.dart';
 
 import 'package:anikumo/bean/appbar/sys_app_bar.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
+import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/share/poster_wall.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -30,10 +32,12 @@ class _PosterWallPageState extends State<PosterWallPage> {
     try {
       final collectibles = GStorage.collectibles.values.toList()
         ..sort((a, b) => b.time.compareTo(a.time));
-      final dio = Dio(BaseOptions(
-        connectTimeout: const Duration(seconds: 6),
-        receiveTimeout: const Duration(seconds: 8),
-      ));
+      final dio = Dio(
+        BaseOptions(
+          connectTimeout: const Duration(seconds: 6),
+          receiveTimeout: const Duration(seconds: 8),
+        ),
+      );
       final items = <PosterWallItem>[];
       for (final item in collectibles) {
         final work = item.bangumiItem;
@@ -48,28 +52,31 @@ class _PosterWallPageState extends State<PosterWallPage> {
             if (resp.data != null) cover = Uint8List.fromList(resp.data!);
           } catch (_) {}
         }
-        items.add(PosterWallItem(
-          title: work.nameCn.isNotEmpty ? work.nameCn : work.name,
-          rating: work.ratingScore,
-          coverBytes: cover,
-        ));
+        items.add(
+          PosterWallItem(
+            title: work.nameCn.isNotEmpty ? work.nameCn : work.name,
+            rating: work.ratingScore,
+            coverBytes: cover,
+          ),
+        );
       }
-      final watching =
-          collectibles.where((c) => c.type == 1).length;
+      final watching = collectibles.where((c) => c.type == 1).length;
       final watched = collectibles.where((c) => c.type == 4).length;
       final pages = <Uint8List>[];
       final chunks = PosterWallLayout.paginate(items);
       for (var i = 0; i < chunks.length; i++) {
-        pages.add(await PosterWallRenderer.renderPage(
-          heading: S.t('我的收藏海报墙'),
-          subheading: S.f('共 {} 部 · 在看 {} · 看过 {}{}', [
-            items.length,
-            watching,
-            watched,
-            chunks.length > 1 ? ' · ${i + 1}/${chunks.length}' : '',
-          ]),
-          items: chunks[i],
-        ));
+        pages.add(
+          await PosterWallRenderer.renderPage(
+            heading: S.t('我的收藏海报墙'),
+            subheading: S.f('共 {} 部 · 在看 {} · 看过 {}{}', [
+              items.length,
+              watching,
+              watched,
+              chunks.length > 1 ? ' · ${i + 1}/${chunks.length}' : '',
+            ]),
+            items: chunks[i],
+          ),
+        );
       }
       if (mounted) setState(() => _pages = pages);
     } finally {
@@ -89,9 +96,7 @@ class _PosterWallPageState extends State<PosterWallPage> {
       if (result.isSuccess) saved++;
     }
     AnikumoDialog.showToast(
-      message: saved == _pages.length
-          ? S.t('已保存到相册')
-          : S.t('保存失败，请检查相册权限'),
+      message: saved == _pages.length ? S.t('已保存到相册') : S.t('保存失败，请检查相册权限'),
     );
   }
 
@@ -114,14 +119,18 @@ class _PosterWallPageState extends State<PosterWallPage> {
           ],
         ),
         body: _pages.isEmpty
-            ? Center(
-                child: _busy
-                    ? const CircularProgressIndicator()
-                    : FilledButton(
-                        onPressed: _generate,
-                        child: Text(S.t('生成海报墙长图')),
-                      ),
-              )
+            ? _busy
+                  ? const Center(child: CircularProgressIndicator())
+                  : GeneralEmptyState(
+                      icon: AnikumoIcons.grid_view_rounded,
+                      title: S.t('把收藏拼成一张海报墙长图'),
+                      actions: [
+                        FilledButton(
+                          onPressed: _generate,
+                          child: Text(S.t('生成海报墙长图')),
+                        ),
+                      ],
+                    )
             : ListView.builder(
                 padding: const EdgeInsets.all(16),
                 itemCount: _pages.length,

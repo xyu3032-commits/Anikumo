@@ -35,6 +35,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 
 /// Batch 15 control center: the twelve "big features" that are
 /// settings-shaped live here (text scale, start tab, scheduled
@@ -399,17 +400,12 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
               SettingsTile.switchTile(
                 leading: Icons.text_fields_rounded,
                 title: Text(S.t('大字模式')),
-                description: Text(
-                  S.t('全局字号再放大，配合字体缩放使用；过大时卡片文字可能截断'),
-                ),
-                initialValue: readSettingOrDefault(
-                  SettingsKeys.a11yLargeText,
-                ),
+                description: Text(S.t('全局字号再放大，配合字体缩放使用；过大时卡片文字可能截断')),
+                initialValue: readSettingOrDefault(SettingsKeys.a11yLargeText),
                 onToggle: (value) async {
                   await GStorage.putSetting(
                     SettingsKeys.a11yLargeText,
-                    value ??
-                        !readSettingOrDefault(SettingsKeys.a11yLargeText),
+                    value ?? !readSettingOrDefault(SettingsKeys.a11yLargeText),
                   );
                   if (mounted) setState(() {});
                 },
@@ -533,7 +529,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 title: Text(S.t('成就徽章')),
                 description: Text(S.t('集数、连打卡、收藏、下载与弹幕徽章')),
                 onPressed: (context) =>
-                    context.pushNamed('/discover/achievements'),
+                    context.pushNamed('/tab/discover/achievements'),
               ),
               SettingsTile.switchTile(
                 leading: Icons.fast_forward_rounded,
@@ -680,7 +676,11 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                     enabled,
                   );
                   if (enabled) {
-                    await UpdateNotificationService.requestPermission();
+                    if (!await UpdateNotificationService.requestPermission()) {
+                      AnikumoDialog.showToast(
+                        message: S.t('通知权限未开启，请到系统设置里允许 Anikumo 通知'),
+                      );
+                    }
                     unawaited(
                       UpdateNotificationService.runChecksIfEnabled(force: true),
                     );
@@ -706,7 +706,11 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                     enabled,
                   );
                   if (enabled) {
-                    await UpdateNotificationService.requestPermission();
+                    if (!await UpdateNotificationService.requestPermission()) {
+                      AnikumoDialog.showToast(
+                        message: S.t('通知权限未开启，请到系统设置里允许 Anikumo 通知'),
+                      );
+                    }
                   }
                   if (mounted) setState(() {});
                 },
@@ -899,16 +903,23 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   if (mounted) setState(() {});
                 },
               ),
-              // Batch 339: relay model is selectable (auto /
-              // GPT-6.1 Sol / DeepSeek 无审查版) in the key
-              // sheet; a personal key may name any model.
+              // Batch 342: the app relay uses Slexer DeepSeek
+              // only; a personal key may still name any model.
               SettingsTile(
                 leading: AnikumoIcons.auto_awesome_rounded,
                 title: Text(S.t('AI 模型')),
-                description: Text(
-                  S.t('中转可选自动、GPT-6.1 Sol 或 DeepSeek 无审查版；填自己的 key 后可自由填模型名'),
+                description: Text(S.t('应用中转固定使用 DeepSeek；填自己的 key 后可自由填模型名')),
+                // B346: a user-filled model name is
+                // arbitrary-length; cap the value slot.
+                value: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 120),
+                  child: Text(
+                    AiAssistantService.model,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                  ),
                 ),
-                value: Text(AiAssistantService.model),
               ),
               SettingsTile(
                 leading: AnikumoIcons.key_rounded,
@@ -916,7 +927,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 description: Text(
                   AiAssistantService.usingUserKey
                       ? S.t('已用自己的 key 直连，不受应用额度限制')
-                      : S.t('未填时走应用中转自动轮换；填了直连，优先用你的'),
+                      : S.t('未填时走应用中转通道；填了直连，优先用你的'),
                 ),
                 value: Text(
                   AiAssistantService.usingUserKey ? S.t('已设置') : S.t('未设置'),
@@ -1064,7 +1075,12 @@ class _TitleFilterPageState extends State<TitleFilterPage> {
             children: [
               for (final keyword in keywords)
                 Chip(
-                  label: Text(keyword),
+                  deleteButtonTooltipMessage: S.t('删除'),
+                  label: Text(
+                    keyword,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   onDeleted: () async {
                     await TitleFilterStore.saveKeywords([
                       for (final k in keywords)
@@ -1273,9 +1289,10 @@ class _UnifiedHistoryPageState extends State<UnifiedHistoryPage> {
               ),
           ],
           if (anime.isEmpty && manga.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(32),
-              child: Center(child: Text(S.t('没有匹配的历史记录'))),
+            GeneralEmptyState(
+              icon: AnikumoIcons.search_off_rounded,
+              title: S.t('没有匹配的历史记录'),
+              compact: true,
             ),
         ],
       ),
@@ -1294,7 +1311,10 @@ class WatchingProgressPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(S.t('追番进度总览'))),
       body: histories.isEmpty
-          ? Center(child: Text(S.t('还没有观看记录')))
+          ? GeneralEmptyState(
+              icon: AnikumoIcons.history_rounded,
+              title: S.t('还没有观看记录'),
+            )
           : ListView(
               children: [
                 for (final h in histories)

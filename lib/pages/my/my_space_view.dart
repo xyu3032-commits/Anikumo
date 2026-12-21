@@ -123,7 +123,7 @@ class _ProfileHead extends StatelessWidget {
               Text(
                 S.t('PROFILE · 个人档案'),
                 style: theme.textTheme.labelSmall?.copyWith(
-                  color: scheme.outline,
+                  color: scheme.onSurfaceVariant,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 2.4,
                 ),

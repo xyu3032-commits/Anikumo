@@ -56,8 +56,9 @@ abstract final class CloudBackupService {
     if (!enabled) return CloudBackupDecision.disabled;
     if (!webDavConfigured) return CloudBackupDecision.webDavMissing;
     if (!hasPassword) return CloudBackupDecision.passwordMissing;
-    if (lastMs > 0 &&
-        nowMs - lastMs < intervalDays * Duration.millisecondsPerDay) {
+    // B348: zero/corrupt interval = upload on every launch.
+    final days = intervalDays < 1 ? 1 : intervalDays;
+    if (lastMs > 0 && nowMs - lastMs < days * Duration.millisecondsPerDay) {
       return CloudBackupDecision.notDue;
     }
     return CloudBackupDecision.run;
@@ -68,9 +69,10 @@ abstract final class CloudBackupService {
       enabled: GStorage.getSetting(SettingsKeys.cloudBackupEnabled),
       webDavConfigured:
           GStorage.getSetting(SettingsKeys.webDavEnable) &&
-              GStorage.getSetting(SettingsKeys.webDavURL).trim().isNotEmpty,
-      hasPassword:
-          GStorage.getSetting(SettingsKeys.cloudBackupPassword).isNotEmpty,
+          GStorage.getSetting(SettingsKeys.webDavURL).trim().isNotEmpty,
+      hasPassword: GStorage.getSetting(
+        SettingsKeys.cloudBackupPassword,
+      ).isNotEmpty,
       nowMs: nowMs,
       lastMs: GStorage.getSetting(SettingsKeys.lastCloudBackupMs),
       intervalDays: GStorage.getSetting(SettingsKeys.autoBackupIntervalDays),
@@ -91,8 +93,10 @@ abstract final class CloudBackupService {
   /// Which of [remoteNames] the keep-newest-[keepCount]
   /// pruning should delete. Names that are not cloud
   /// backups are never touched.
-  static List<String> pruneDeletions(List<String> remoteNames,
-      {int keep = keepCount}) {
+  static List<String> pruneDeletions(
+    List<String> remoteNames, {
+    int keep = keepCount,
+  }) {
     final backups = [
       for (final name in remoteNames)
         if (name.startsWith(filePrefix) && name.endsWith(fileSuffix)) name,
@@ -121,9 +125,10 @@ abstract final class CloudBackupService {
       enabled: true,
       webDavConfigured:
           GStorage.getSetting(SettingsKeys.webDavEnable) &&
-              GStorage.getSetting(SettingsKeys.webDavURL).trim().isNotEmpty,
-      hasPassword:
-          GStorage.getSetting(SettingsKeys.cloudBackupPassword).isNotEmpty,
+          GStorage.getSetting(SettingsKeys.webDavURL).trim().isNotEmpty,
+      hasPassword: GStorage.getSetting(
+        SettingsKeys.cloudBackupPassword,
+      ).isNotEmpty,
       nowMs: 0,
       lastMs: 0,
       intervalDays: 1,
@@ -195,6 +200,12 @@ abstract final class CloudBackupService {
   }
 }
 
-enum CloudBackupDecision { run, disabled, webDavMissing, passwordMissing, notDue }
+enum CloudBackupDecision {
+  run,
+  disabled,
+  webDavMissing,
+  passwordMissing,
+  notDue,
+}
 
 enum CloudBackupOutcome { uploaded, webDavMissing, passwordMissing, failed }

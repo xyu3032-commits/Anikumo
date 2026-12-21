@@ -6,6 +6,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/profile/github_sync.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 257: the user-center entry — one avatar button
 /// in every zone's top-right corner, opening a small
@@ -31,7 +32,20 @@ class UserCenterAvatarButton extends StatelessWidget {
                 avatar,
                 width: 26,
                 height: 26,
+                // B348b: GitHub avatars are 460px+; decode at 26dp.
+                cacheWidth: (26 * MediaQuery.devicePixelRatioOf(context))
+                    .round(),
                 fit: BoxFit.cover,
+                // B347: themed placeholder, no white flash.
+                loadingBuilder: (context, child, progress) => progress == null
+                    ? child
+                    : Container(
+                        width: 26,
+                        height: 26,
+                        color: Theme.of(
+                          context,
+                        ).colorScheme.surfaceContainerHighest,
+                      ),
                 errorBuilder: (_, _, _) =>
                     const Icon(AnikumoIcons.account_circle_outlined),
               ),
@@ -45,11 +59,17 @@ class UserCenterAvatarButton extends StatelessWidget {
 /// menu and the profile page.
 Future<void> runGithubSync(BuildContext context) async {
   if (!GithubSync.connected) {
-    AnikumoDialog.showToast(context: context, message: S.t('请先在个人信息里登录 GitHub'));
+    AnikumoDialog.showToast(
+      context: context,
+      message: S.t('请先在个人信息里登录 GitHub'),
+    );
     return;
   }
   if (GithubSync.syncRepo.isEmpty) {
-    AnikumoDialog.showToast(context: context, message: S.t('请先在个人信息里选择或创建同步仓库'));
+    AnikumoDialog.showToast(
+      context: context,
+      message: S.t('请先在个人信息里选择或创建同步仓库'),
+    );
     return;
   }
   try {
@@ -91,7 +111,10 @@ Future<void> runGithubSync(BuildContext context) async {
     }
   } catch (e) {
     if (context.mounted) {
-      AnikumoDialog.showToast(context: context, message: S.f('同步失败：{}', [e]));
+      AnikumoDialog.showToast(
+        context: context,
+        message: S.f('同步失败：{}', [friendlyError(e)]),
+      );
     }
   }
 }
@@ -122,7 +145,16 @@ void showUserCenterMenu(BuildContext context) {
               ),
               subtitle: Text(
                 ghName.isNotEmpty
-                    ? S.f('GitHub @{}{}', [ghName, lastSync.isNotEmpty ? S.f(' · 上次同步 {}', [lastSync.substring(0, 16).replaceFirst('T', ' ')]) : ''])
+                    ? S.f('GitHub @{}{}', [
+                        ghName,
+                        lastSync.isNotEmpty
+                            ? S.f(' · 上次同步 {}', [
+                                lastSync
+                                    .substring(0, 16)
+                                    .replaceFirst('T', ' '),
+                              ])
+                            : '',
+                      ])
                     : S.t('尚未登录 GitHub'),
               ),
             ),

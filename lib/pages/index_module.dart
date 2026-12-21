@@ -110,6 +110,8 @@ final indexModule = createModule(
           body: GeneralErrorWidget(
             title: S.t('初始化失败'),
             errMsg: S.t('请重新启动应用后再试。'),
+            // B347: was a dead end — retry re-runs init.
+            onRetry: () => context.navigate('/'),
           ),
         ),
       )
@@ -139,6 +141,28 @@ final indexModule = createModule(
       ..module(localVideoModule)
       ..module(socialModule)
       ..module(insightsModule)
-      ..module(profileModule);
+      ..module(profileModule)
+      // B343: unknown-route fallback. flutter_modular has no
+      // wildcard, so a nested :param chain (registered LAST,
+      // real routes win first) catches any unmatched path up
+      // to 6 segments deep and shows a styled error page
+      // instead of the framework's white "Route not found".
+      ..route(
+        '/:unknown',
+        child: _unknownRoutePage,
+        children: (sub) => _registerUnknownChildren(sub, 5),
+      );
   },
 );
+
+Widget _unknownRoutePage(BuildContext context, RouteState state) =>
+    RouteErrorPage(message: S.f('页面不存在：{}', [state.uri.path]));
+
+void _registerUnknownChildren(ModularContext c, int depth) {
+  if (depth <= 0) return;
+  c.route(
+    '/:unknown$depth',
+    child: _unknownRoutePage,
+    children: (sub) => _registerUnknownChildren(sub, depth - 1),
+  );
+}

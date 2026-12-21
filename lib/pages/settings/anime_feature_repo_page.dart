@@ -4,6 +4,7 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 233: the anime zone's feature repository —
 /// same pattern as the novel (Batch 158) and film
@@ -115,7 +116,7 @@ class _AnimeFeatureRepoPageState extends State<AnimeFeatureRepoPage> {
       await AnimeFeatures.fetchCatalog(url);
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [friendlyError(e)]));
       }
       return;
     }
@@ -149,17 +150,27 @@ class _AnimeFeatureRepoPageState extends State<AnimeFeatureRepoPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // B346: remote repo name/version are
+                  // arbitrary-length — both must yield.
                   Row(
                     children: [
-                      Text(
-                        S.t(def.name),
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Flexible(
+                        child: Text(
+                          S.t(def.name),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
                       ),
                       if (def.version.isNotEmpty) ...[
                         const SizedBox(width: 8),
-                        Text(
-                          'v${def.version}',
-                          style: Theme.of(context).textTheme.bodySmall,
+                        Flexible(
+                          child: Text(
+                            'v${def.version}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         ),
                       ],
                     ],
@@ -177,9 +188,11 @@ class _AnimeFeatureRepoPageState extends State<AnimeFeatureRepoPage> {
             ),
             const SizedBox(width: 8),
             if (!def.supported)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(S.t('此版本暂不支持')),
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(S.t('此版本暂不支持'), textAlign: TextAlign.end),
+                ),
               )
             else if (installed)
               Column(
@@ -250,8 +263,10 @@ class _AnimeFeatureRepoPageState extends State<AnimeFeatureRepoPage> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text(
-              S.t('仓库地址指向一个功能目录文件（JSON 数组，每项含 id / name / description）。'
-                  '只有当前版本已适配的功能可以安装，其余会标注暂不支持。'),
+              S.t(
+                '仓库地址指向一个功能目录文件（JSON 数组，每项含 id / name / description）。'
+                '只有当前版本已适配的功能可以安装，其余会标注暂不支持。',
+              ),
               style: Theme.of(context).textTheme.bodySmall?.copyWith(
                 color: Theme.of(context).colorScheme.outline,
                 height: 1.45,
@@ -263,6 +278,7 @@ class _AnimeFeatureRepoPageState extends State<AnimeFeatureRepoPage> {
               leading: const Icon(AnikumoIcons.link, size: 20),
               title: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
+                tooltip: S.t('删除'),
                 icon: const Icon(AnikumoIcons.delete_outline, size: 20),
                 onPressed: () async {
                   await AnimeFeatures.removeRepo(url);

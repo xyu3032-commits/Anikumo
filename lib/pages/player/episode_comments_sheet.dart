@@ -10,6 +10,7 @@ import 'package:anikumo/pages/video/video_controller.dart';
 import 'package:anikumo/pages/video/video_playback_args.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/utils/error_message.dart';
 
 class EpisodeCommentsSheet extends StatefulWidget {
   const EpisodeCommentsSheet({
@@ -188,7 +189,9 @@ class _ExternalReviewsView extends StatefulWidget {
 }
 
 class _ExternalReviewsViewState extends State<_ExternalReviewsView> {
-  late final Future<List<ExternalReview>> _future = widget.loader();
+  late Future<List<ExternalReview>> _future = widget.loader();
+
+  void _retry() => setState(() => _future = widget.loader());
 
   @override
   Widget build(BuildContext context) {
@@ -197,6 +200,29 @@ class _ExternalReviewsViewState extends State<_ExternalReviewsView> {
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
+        }
+        // B347: a failed load used to fall through to the
+        // empty state ("暂无影评") — silent failure, no retry.
+        if (snapshot.hasError) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Text(
+                    friendlyError(snapshot.error!),
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.tonal(
+                  onPressed: _retry,
+                  child: Text(S.t('重试')),
+                ),
+              ],
+            ),
+          );
         }
         final reviews = snapshot.data ?? const <ExternalReview>[];
         if (reviews.isEmpty) {

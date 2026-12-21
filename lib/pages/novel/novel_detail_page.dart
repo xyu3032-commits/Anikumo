@@ -47,6 +47,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   bool _loadingChapters = true;
   String? _chaptersError;
   bool _isFavorite = false;
+  bool _favoriteBusy = false; // B347 in-flight guard
   bool _descending = false;
   bool _showAllChapters = false;
   bool _introExpanded = false;
@@ -258,6 +259,16 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   }
 
   Future<void> _toggleFavorite() async {
+    if (_favoriteBusy) return;
+    setState(() => _favoriteBusy = true);
+    try {
+      await _toggleFavoriteOnce();
+    } finally {
+      if (mounted) setState(() => _favoriteBusy = false);
+    }
+  }
+
+  Future<void> _toggleFavoriteOnce() async {
     final nowFavorite = await NovelLibraryStore.toggleFavorite(_item);
     if (!mounted) return;
     setState(() => _isFavorite = nowFavorite);
@@ -425,18 +436,15 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                       ),
                     ),
                   ),
-                  ColoredBox(color: Colors.black.withValues(alpha: 0.38)),
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [
-                          Colors.transparent,
-                          ImmersivePalette.background,
-                        ],
-                        stops: const [0.45, 1],
-                      ),
+                  // B340: strong scrim so top icons + title
+                  // stay readable on bright covers.
+                  const Positioned.fill(
+                    child: ImmersiveDetailScrim(
+                      topOpacity: 0.62,
+                      midOpacity: 0.52,
+                      bottomOpacity: 0.97,
+                      midStop: 0.42,
+                      bottomStart: 0.70,
                     ),
                   ),
                   SafeArea(
@@ -452,6 +460,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                               icon: const Icon(
                                 AnikumoIcons.arrow_back_rounded,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                             ),
                             const Spacer(),
@@ -466,14 +475,13 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                                   isFavorite: _isFavorite,
                                   progressLabel: progress == null
                                       ? ''
-                                      : S.f('读到 {}', [
-                                          progress.chapterTitle,
-                                        ]),
+                                      : S.f('读到 {}', [progress.chapterTitle]),
                                 ),
                               ),
                               icon: const Icon(
                                 AnikumoIcons.balance_rounded,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                             ),
                             // Batch 311 (#14): character cards + AI 续写.
@@ -482,6 +490,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                               icon: const Icon(
                                 AnikumoIcons.auto_awesome_rounded,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                               onPressed: () => Navigator.of(context).push(
                                 MaterialPageRoute<void>(
@@ -495,17 +504,17 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                               icon: const Icon(
                                 AnikumoIcons.share_outlined,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
-                              onPressed: () => showWorkQrCode(
-                                context,
-                                title: _item.title,
-                              ),
+                              onPressed: () =>
+                                  showWorkQrCode(context, title: _item.title),
                             ),
                             IconButton(
                               tooltip: S.t('导出全书'),
                               icon: const Icon(
                                 AnikumoIcons.ios_share_rounded,
                                 color: Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
                               onPressed: _chapters.isEmpty ? null : _exportBook,
                             ),
@@ -518,8 +527,9 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                                 color: _isFavorite
                                     ? VioletGlass.lavender
                                     : Colors.white,
+                                shadows: kImmersiveTextShadows,
                               ),
-                              onPressed: _toggleFavorite,
+                              onPressed: _favoriteBusy ? null : _toggleFavorite,
                             ),
                             const SizedBox(width: 8),
                           ],
@@ -550,6 +560,7 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                                             color: Colors.white,
                                             fontWeight: FontWeight.w800,
                                             height: 1.25,
+                                            shadows: kImmersiveTextShadows,
                                           ),
                                     ),
                                     const SizedBox(height: 6),
@@ -557,7 +568,8 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                                       Text(
                                         S.f('作者：{}', [_item.author]),
                                         style: const TextStyle(
-                                          color: Colors.white70,
+                                          color: ImmersivePalette.ink,
+                                          shadows: kImmersiveTextShadows,
                                           fontSize: 13,
                                         ),
                                       ),
@@ -567,7 +579,8 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: const TextStyle(
-                                          color: Colors.white70,
+                                          color: ImmersivePalette.ink,
+                                          shadows: kImmersiveTextShadows,
                                           fontSize: 13,
                                         ),
                                       ),
@@ -575,7 +588,8 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
                                       Text(
                                         S.f('字数：{}', [_item.wordCount]),
                                         style: const TextStyle(
-                                          color: Colors.white70,
+                                          color: ImmersivePalette.ink,
+                                          shadows: kImmersiveTextShadows,
                                           fontSize: 13,
                                         ),
                                       ),

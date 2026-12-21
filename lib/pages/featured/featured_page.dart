@@ -26,6 +26,15 @@ class FeaturedPage extends StatefulWidget {
 }
 
 class _FeaturedPageState extends State<FeaturedPage> {
+  // B348b: the shell outlet destroys this State on every
+  // tab switch; without a session cache each return
+  // refetched both feeds, flashed the spinner and lost
+  // the scroll position (推荐/时间表 keep singletons,
+  // 收藏 keeps a PageStorageKey — 精选 had neither).
+  // Pull-to-refresh / retry still refetch via _load().
+  static FeaturedFeed<BangumiItem>? _cachedFeed;
+  static bool? _cachedMirror;
+
   FeaturedFeed<BangumiItem>? _feed;
   bool _loading = true;
   bool _failed = false;
@@ -33,7 +42,13 @@ class _FeaturedPageState extends State<FeaturedPage> {
   @override
   void initState() {
     super.initState();
-    _load();
+    final mirror = BangumiAcceleration.current == BangumiAcceleration.mirror;
+    if (_cachedFeed != null && _cachedMirror == mirror) {
+      _feed = _cachedFeed;
+      _loading = false;
+    } else {
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -60,6 +75,10 @@ class _FeaturedPageState extends State<FeaturedPage> {
       scoreOf: (item) => item.ratingScore,
       votesOf: (item) => item.votes,
     );
+    if (!feed.isEmpty) {
+      _cachedFeed = feed;
+      _cachedMirror = mirror;
+    }
     setState(() {
       _feed = feed;
       _loading = false;
@@ -73,6 +92,7 @@ class _FeaturedPageState extends State<FeaturedPage> {
       body: RefreshIndicator(
         onRefresh: _load,
         child: CustomScrollView(
+          key: const PageStorageKey('featured-tab'),
           scrollCacheExtent: const ScrollCacheExtent.pixels(600),
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
@@ -84,22 +104,16 @@ class _FeaturedPageState extends State<FeaturedPage> {
                   children: [
                     Text(
                       S.t('FEATURED · 编辑精选'),
-                      style: Theme.of(context)
-                          .textTheme
-                          .labelSmall
-                          ?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.outline,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 2.4,
-                          ),
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 2.4,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       S.t('精选'),
-                      style: Theme.of(context)
-                          .textTheme
-                          .headlineMedium
+                      style: Theme.of(context).textTheme.headlineMedium
                           ?.copyWith(fontWeight: FontWeight.w800),
                     ),
                   ],
@@ -140,26 +154,26 @@ class _FeaturedPageState extends State<FeaturedPage> {
               // (header + rail take no height).
               for (final (i, section) in _feed!.sections.indexed)
                 if (section.items.isNotEmpty) ...[
-                SliverToBoxAdapter(
-                  child: EditorialSectionHeader(
-                    index: (i + 1).toString().padLeft(2, '0'),
-                    label: switch (section.id) {
-                      'trending' => 'TRENDING',
-                      'top_rated' => 'TOP RATED',
-                      'hidden_gems' => 'HIDDEN GEMS',
-                      _ => 'FEATURED',
-                    },
-                    title: section.title,
-                    subtitle: section.subtitle,
-                    actionLabel: S.t('更多'),
-                    onAction: () => context.pushNamed(
-                      '/tab/featured/more',
-                      arguments: section.id,
+                  SliverToBoxAdapter(
+                    child: EditorialSectionHeader(
+                      index: (i + 1).toString().padLeft(2, '0'),
+                      label: switch (section.id) {
+                        'trending' => 'TRENDING',
+                        'top_rated' => 'TOP RATED',
+                        'hidden_gems' => 'HIDDEN GEMS',
+                        _ => 'FEATURED',
+                      },
+                      title: section.title,
+                      subtitle: section.subtitle,
+                      actionLabel: S.t('更多'),
+                      onAction: () => context.pushNamed(
+                        '/tab/featured/more',
+                        arguments: section.id,
+                      ),
                     ),
                   ),
-                ),
-                SliverToBoxAdapter(child: _sectionBody(section)),
-              ],
+                  SliverToBoxAdapter(child: _sectionBody(section)),
+                ],
               const SliverToBoxAdapter(
                 child: SizedBox(height: StyleString.sectionSpace),
               ),
@@ -191,10 +205,7 @@ class _FeaturedPageState extends State<FeaturedPage> {
                   rank: i + 1,
                   item: top[i],
                   showDivider: i != top.length - 1,
-                  onTap: () => context.pushNamed(
-                    '/info/',
-                    arguments: top[i],
-                  ),
+                  onTap: () => context.pushNamed('/info/', arguments: top[i]),
                 ),
               ),
           ],

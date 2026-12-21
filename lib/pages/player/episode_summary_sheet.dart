@@ -120,6 +120,8 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
         setState(
           () => _errorKey = e.kind == AiAssistantErrorKind.quota
               ? (e.quotaMessageKey ?? kAiQuotaMessageKey)
+              : e.kind == AiAssistantErrorKind.timeout
+              ? 'AI 响应超时，请重试'
               : '连不上 AI 服务，请检查网络后重试',
         );
       }

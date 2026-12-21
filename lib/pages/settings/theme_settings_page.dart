@@ -52,23 +52,25 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
 
   void setTheme(Color? color) {
     var defaultDarkTheme = ThemeData(
-        useMaterial3: true,
-        fontFamily: themeProvider.currentFontFamily,
-        brightness: Brightness.dark,
-        colorSchemeSeed: color,
-        progressIndicatorTheme: progressIndicatorTheme2024,
-        sliderTheme: sliderTheme2024,
-        pageTransitionsTheme: pageTransitionsTheme2024);
+      useMaterial3: true,
+      fontFamily: themeProvider.currentFontFamily,
+      brightness: Brightness.dark,
+      colorSchemeSeed: color,
+      progressIndicatorTheme: progressIndicatorTheme2024,
+      sliderTheme: sliderTheme2024,
+      pageTransitionsTheme: pageTransitionsTheme2024,
+    );
     var oledTheme = oledDarkTheme(defaultDarkTheme);
     themeProvider.setTheme(
       ThemeData(
-          useMaterial3: true,
-          fontFamily: themeProvider.currentFontFamily,
-          brightness: Brightness.light,
-          colorSchemeSeed: color,
-          progressIndicatorTheme: progressIndicatorTheme2024,
-          sliderTheme: sliderTheme2024,
-          pageTransitionsTheme: pageTransitionsTheme2024),
+        useMaterial3: true,
+        fontFamily: themeProvider.currentFontFamily,
+        brightness: Brightness.light,
+        colorSchemeSeed: color,
+        progressIndicatorTheme: progressIndicatorTheme2024,
+        sliderTheme: sliderTheme2024,
+        pageTransitionsTheme: pageTransitionsTheme2024,
+      ),
       oledEnhance ? oledTheme : defaultDarkTheme,
     );
     defaultThemeColor = color?.toARGB32().toRadixString(16) ?? 'default';
@@ -77,23 +79,25 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
 
   void resetTheme() {
     var defaultDarkTheme = ThemeData(
-        useMaterial3: true,
-        fontFamily: themeProvider.currentFontFamily,
-        brightness: Brightness.dark,
-        colorSchemeSeed: Signature.primary,
-        progressIndicatorTheme: progressIndicatorTheme2024,
-        sliderTheme: sliderTheme2024,
-        pageTransitionsTheme: pageTransitionsTheme2024);
+      useMaterial3: true,
+      fontFamily: themeProvider.currentFontFamily,
+      brightness: Brightness.dark,
+      colorSchemeSeed: Signature.primary,
+      progressIndicatorTheme: progressIndicatorTheme2024,
+      sliderTheme: sliderTheme2024,
+      pageTransitionsTheme: pageTransitionsTheme2024,
+    );
     var oledTheme = oledDarkTheme(defaultDarkTheme);
     themeProvider.setTheme(
       ThemeData(
-          useMaterial3: true,
-          fontFamily: themeProvider.currentFontFamily,
-          brightness: Brightness.light,
-          colorSchemeSeed: Signature.primary,
-          progressIndicatorTheme: progressIndicatorTheme2024,
-          sliderTheme: sliderTheme2024,
-          pageTransitionsTheme: pageTransitionsTheme2024),
+        useMaterial3: true,
+        fontFamily: themeProvider.currentFontFamily,
+        brightness: Brightness.light,
+        colorSchemeSeed: Signature.primary,
+        progressIndicatorTheme: progressIndicatorTheme2024,
+        sliderTheme: sliderTheme2024,
+        pageTransitionsTheme: pageTransitionsTheme2024,
+      ),
       oledEnhance ? oledTheme : defaultDarkTheme,
     );
     defaultThemeColor = 'default';
@@ -116,15 +120,16 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
               children: [
                 for (var i = 0; i < order.length; i++)
                   ListTile(
+                    // B346: trailing controls starve the
+                    // title on narrow dialogs.
+                    contentPadding: EdgeInsets.zero,
                     leading: Icon(order[i].icon),
                     title: Text(S.t(order[i].label)),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(
-                            AnikumoIcons.arrow_upward_rounded,
-                          ),
+                          icon: const Icon(AnikumoIcons.arrow_upward_rounded),
                           tooltip: S.t('上移'),
                           onPressed: i == 0
                               ? null
@@ -140,9 +145,7 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                                 },
                         ),
                         IconButton(
-                          icon: const Icon(
-                            AnikumoIcons.arrow_downward_rounded,
-                          ),
+                          icon: const Icon(AnikumoIcons.arrow_downward_rounded),
                           tooltip: S.t('下移'),
                           onPressed: i == order.length - 1
                               ? null
@@ -192,9 +195,9 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
       GStorage.getSetting(SettingsKeys.homeSectionsJson),
     );
     Future<void> persist() => GStorage.putSetting(
-          SettingsKeys.homeSectionsJson,
-          encodeHomeSections(sections),
-        );
+      SettingsKeys.homeSectionsJson,
+      encodeHomeSections(sections),
+    );
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -207,6 +210,7 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
               children: [
                 for (var i = 0; i < sections.length; i++)
                   ListTile(
+                    contentPadding: EdgeInsets.zero,
                     title: Text(
                       S.t(homeSectionDef(sections[i].id)?.label ?? ''),
                     ),
@@ -214,9 +218,7 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         IconButton(
-                          icon: const Icon(
-                            AnikumoIcons.arrow_upward_rounded,
-                          ),
+                          icon: const Icon(AnikumoIcons.arrow_upward_rounded),
                           tooltip: S.t('上移'),
                           onPressed: i == 0
                               ? null
@@ -227,9 +229,7 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                                 },
                         ),
                         IconButton(
-                          icon: const Icon(
-                            AnikumoIcons.arrow_downward_rounded,
-                          ),
+                          icon: const Icon(AnikumoIcons.arrow_downward_rounded),
                           tooltip: S.t('下移'),
                           onPressed: i == sections.length - 1
                               ? null
@@ -296,7 +296,8 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
     // Update Windows title bar theme
     if (Platform.isWindows) {
       await windowManager.setBrightness(
-          themeProvider.isEffectiveDark() ? Brightness.dark : Brightness.light);
+        themeProvider.isEffectiveDark() ? Brightness.dark : Brightness.light,
+      );
     }
   }
 
@@ -304,7 +305,7 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
     oledEnhance = GStorage.getSetting(SettingsKeys.oledEnhance);
     final color =
         parseThemeColorSetting(defaultThemeColor?.toString()) ??
-            Signature.primary;
+        Signature.primary;
     setTheme(color);
   }
 
@@ -313,7 +314,8 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
   /// as the global seed color on confirm. The
   /// immersive home palette is scoped and untouched.
   Future<void> _showCustomColorPicker() async {
-    var picked = parseThemeColorSetting(defaultThemeColor?.toString()) ??
+    var picked =
+        parseThemeColorSetting(defaultThemeColor?.toString()) ??
         Signature.primary;
     final hexController = TextEditingController(text: hexColorInput(picked));
     final confirmed = await showDialog<bool>(
@@ -363,12 +365,9 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                     ),
                   ),
                   const SizedBox(height: 8),
-                  slider('R', r,
-                      (v) => update(Color.fromARGB(255, v, g, b))),
-                  slider('G', g,
-                      (v) => update(Color.fromARGB(255, r, v, b))),
-                  slider('B', b,
-                      (v) => update(Color.fromARGB(255, r, g, v))),
+                  slider('R', r, (v) => update(Color.fromARGB(255, v, g, b))),
+                  slider('G', g, (v) => update(Color.fromARGB(255, r, v, b))),
+                  slider('B', b, (v) => update(Color.fromARGB(255, r, g, v))),
                   TextField(
                     controller: hexController,
                     decoration: InputDecoration(
@@ -464,86 +463,90 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                 leading: AnikumoIcons.palette_rounded,
                 enabled: !useDynamicColor,
                 onPressed: (_) async {
-                  AnikumoDialog.show(builder: (context) {
-                    return AlertDialog(
-                      title: Text(S.t('配色方案')),
-                      content: StatefulBuilder(builder:
-                          (BuildContext context, StateSetter setState) {
-                        final List<Map<String, dynamic>> colorThemes =
-                            colorThemeTypes;
-                        return Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: 8,
-                          runSpacing: isDesktop() ? 8 : 0,
-                          children: [
-                            ...colorThemes.map(
-                              (e) {
-                                final index = colorThemes.indexOf(e);
-                                return GestureDetector(
-                                  onTap: () {
-                                    index == 0
-                                        ? resetTheme()
-                                        : setTheme(e['color']);
-                                    AnikumoDialog.dismiss();
-                                  },
-                                  child: Column(
-                                    children: [
-                                      PaletteCard(
-                                        color: e['color'],
-                                        selected: (e['color']
-                                                    .value
-                                                    .toRadixString(16) ==
-                                                defaultThemeColor ||
-                                            (defaultThemeColor == 'default' &&
-                                                index == 0)),
+                  AnikumoDialog.show(
+                    builder: (context) {
+                      return AlertDialog(
+                        title: Text(S.t('配色方案')),
+                        content: StatefulBuilder(
+                          builder:
+                              (BuildContext context, StateSetter setState) {
+                                final List<Map<String, dynamic>> colorThemes =
+                                    colorThemeTypes;
+                                return Wrap(
+                                  alignment: WrapAlignment.center,
+                                  spacing: 8,
+                                  runSpacing: isDesktop() ? 8 : 0,
+                                  children: [
+                                    ...colorThemes.map((e) {
+                                      final index = colorThemes.indexOf(e);
+                                      return GestureDetector(
+                                        onTap: () {
+                                          index == 0
+                                              ? resetTheme()
+                                              : setTheme(e['color']);
+                                          AnikumoDialog.dismiss();
+                                        },
+                                        child: Column(
+                                          children: [
+                                            PaletteCard(
+                                              color: e['color'],
+                                              selected:
+                                                  (e['color'].value
+                                                          .toRadixString(16) ==
+                                                      defaultThemeColor ||
+                                                  (defaultThemeColor ==
+                                                          'default' &&
+                                                      index == 0)),
+                                            ),
+                                            Text(S.t(e['label'])),
+                                          ],
+                                        ),
+                                      );
+                                    }),
+                                    // Batch 297 (#18): custom accent
+                                    // color beyond the presets.
+                                    GestureDetector(
+                                      onTap: () async {
+                                        AnikumoDialog.dismiss();
+                                        await _showCustomColorPicker();
+                                      },
+                                      child: Column(
+                                        children: [
+                                          PaletteCard(
+                                            color:
+                                                parseThemeColorSetting(
+                                                  defaultThemeColor?.toString(),
+                                                ) ??
+                                                Signature.primary,
+                                            selected: isCustomThemeColor(
+                                              defaultThemeColor?.toString(),
+                                              [
+                                                for (final e in colorThemes)
+                                                  e['color'] as Color,
+                                              ],
+                                            ),
+                                          ),
+                                          Text(S.t('自定义')),
+                                        ],
                                       ),
-                                      Text(S.t(e['label'])),
-                                    ],
-                                  ),
+                                    ),
+                                  ],
                                 );
                               },
-                            ),
-                            // Batch 297 (#18): custom accent
-                            // color beyond the presets.
-                            GestureDetector(
-                              onTap: () async {
-                                AnikumoDialog.dismiss();
-                                await _showCustomColorPicker();
-                              },
-                              child: Column(
-                                children: [
-                                  PaletteCard(
-                                    color: parseThemeColorSetting(
-                                          defaultThemeColor?.toString(),
-                                        ) ??
-                                        Signature.primary,
-                                    selected: isCustomThemeColor(
-                                      defaultThemeColor?.toString(),
-                                      [
-                                        for (final e in colorThemes)
-                                          e['color'] as Color,
-                                      ],
-                                    ),
-                                  ),
-                                  Text(S.t('自定义')),
-                                ],
-                              ),
-                            ),
-                          ],
-                        );
-                      }),
-                      actions: [
-                        TextButton(
-                          onPressed: () {
-                            resetTheme();
-                            AnikumoDialog.dismiss();
-                            setState(() {});
-                          },
-                          child: Text(S.t('恢复默认')),
                         ),
-                      ],
-                    );
-                  });
+                        actions: [
+                          TextButton(
+                            onPressed: () {
+                              resetTheme();
+                              AnikumoDialog.dismiss();
+                              setState(() {});
+                            },
+                            child: Text(S.t('恢复默认')),
+                          ),
+                        ],
+                      );
+                    },
+                  );
                 },
                 title: Text(S.t('配色方案')),
               ),
@@ -553,7 +556,9 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                 onToggle: (value) async {
                   useDynamicColor = value ?? !useDynamicColor;
                   await GStorage.putSetting(
-                      SettingsKeys.useDynamicColor, useDynamicColor);
+                    SettingsKeys.useDynamicColor,
+                    useDynamicColor,
+                  );
                   themeProvider.setDynamic(useDynamicColor);
                   setState(() {});
                 },
@@ -565,11 +570,13 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                 onToggle: (value) async {
                   useSystemFont = value ?? !useSystemFont;
                   await GStorage.putSetting(
-                      SettingsKeys.useSystemFont, useSystemFont);
+                    SettingsKeys.useSystemFont,
+                    useSystemFont,
+                  );
                   themeProvider.setFontFamily(useSystemFont);
                   final color =
                       parseThemeColorSetting(defaultThemeColor?.toString()) ??
-                          Signature.primary;
+                      Signature.primary;
                   setTheme(color);
                   setState(() {});
                 },
@@ -588,7 +595,9 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                 onToggle: (value) async {
                   oledEnhance = value ?? !oledEnhance;
                   await GStorage.putSetting(
-                      SettingsKeys.oledEnhance, oledEnhance);
+                    SettingsKeys.oledEnhance,
+                    oledEnhance,
+                  );
                   updateOledEnhance();
                   setState(() {});
                 },
@@ -607,7 +616,9 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                   onToggle: (value) async {
                     showWindowButton = value ?? !showWindowButton;
                     await GStorage.putSetting(
-                        SettingsKeys.showWindowButton, showWindowButton);
+                      SettingsKeys.showWindowButton,
+                      showWindowButton,
+                    );
                     setState(() {});
                   },
                   title: Text(S.t('使用系统标题栏')),

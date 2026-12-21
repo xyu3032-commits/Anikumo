@@ -71,9 +71,7 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
       }),
       leg('film', () async {
         final engine = await VideoEngineService.instance.engine();
-        final page = await engine.search(
-          const SearchRequest(keyword: ''),
-        );
+        final page = await engine.search(const SearchRequest(keyword: ''));
         _films = page.items.take(10).toList();
       }),
     ]);
@@ -104,10 +102,8 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
                             ? _anime[i].nameCn
                             : _anime[i].name,
                         coverUrl: _anime[i].images['common'] ?? '',
-                        onTap: () => context.pushNamed(
-                          '/info/',
-                          arguments: _anime[i],
-                        ),
+                        onTap: () =>
+                            context.pushNamed('/info/', arguments: _anime[i]),
                       ),
                   ],
                 ),
@@ -193,8 +189,9 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
               const SizedBox(width: 8),
               Text(
                 S.t(title),
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -204,8 +201,9 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
               S.t('暂时取不到这一区的热门榜'),
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.outline),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
             ),
           )
         else
@@ -244,11 +242,13 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
                 width: 36,
                 height: 48,
                 child: coverUrl.isEmpty
-                    ? ColoredBox(
-                        color: theme.colorScheme.surfaceContainerHigh,
-                      )
+                    ? ColoredBox(color: theme.colorScheme.surfaceContainerHigh)
                     : CachedNetworkImage(
                         imageUrl: coverUrl,
+                        // B348b: 36dp thumb, display-size decode.
+                        memCacheWidth:
+                            (36 * MediaQuery.devicePixelRatioOf(context))
+                                .round(),
                         fit: BoxFit.cover,
                         errorWidget: (_, __, ___) => ColoredBox(
                           color: theme.colorScheme.surfaceContainerHigh,
@@ -259,11 +259,7 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
           ],
         ),
       ),
-      title: Text(
-        title,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
-      ),
+      title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
       onTap: onTap,
     );
   }

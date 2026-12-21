@@ -242,6 +242,7 @@ class _FilmSourcesTabState extends State<FilmSourcesTab> {
                   suffixIcon: _query.isEmpty
                       ? null
                       : IconButton(
+                          tooltip: S.t('清除'),
                           icon: const Icon(
                             AnikumoIcons.close_rounded,
                             size: 18,

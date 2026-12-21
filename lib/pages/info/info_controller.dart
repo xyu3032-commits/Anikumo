@@ -12,6 +12,7 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/modules/comments/comment_item.dart';
 import 'package:anikumo/modules/characters/character_item.dart';
 import 'package:anikumo/modules/staff/staff_item.dart';
+import '../../utils/error_message.dart';
 
 part 'info_controller.g.dart';
 
@@ -281,7 +282,7 @@ abstract class _InfoController with Store {
         return valueA.compareTo(valueB);
       });
     } catch (e) {
-      AnikumoDialog.showToast(message: '$e');
+      AnikumoDialog.showToast(message: friendlyError(e));
     }
     AnikumoLogger().i(
       'InfoController: loaded character list length ${characterList.length}',

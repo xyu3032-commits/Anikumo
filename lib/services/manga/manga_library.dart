@@ -331,8 +331,9 @@ class MangaLibraryStore {
     _bump();
   }
 
-  /// Batch 83: backup restore merge — backup records win
-  /// per key, local-only records are kept.
+  /// Batch 83: backup restore merge — local-only records are
+  /// kept. Batch 348a: progress is newer-wins per key; an older
+  /// backup used to roll reading progress back.
   static Future<void> mergeBackup({
     required List<MangaFavorite> favorites,
     required Map<String, MangaProgress> progress,
@@ -351,7 +352,13 @@ class MangaLibraryStore {
       _favoritesMemo = list;
     }
     if (progress.isNotEmpty) {
-      final merged = {...loadProgressMap(), ...progress};
+      final merged = {...loadProgressMap()};
+      for (final entry in progress.entries) {
+        final local = merged[entry.key];
+        if (local == null || entry.value.updatedAtMs >= local.updatedAtMs) {
+          merged[entry.key] = entry.value;
+        }
+      }
       final encoded = MangaLibraryCodec.encodeProgress(merged);
       await GStorage.putSetting(SettingsKeys.mangaProgressJson, encoded);
       _progressRaw = encoded;
@@ -407,7 +414,16 @@ class MangaLibraryStore {
       SettingsKeys.mangaFavoritesJson,
       MangaLibraryCodec.encodeFavorites(favorites),
     );
-    final progress = loadProgressMap()..addAll(parsed.progress);
+    // Batch 348a: copy (never mutate the memoized map in place —
+    // a failed write would leave memory ahead of disk) and keep
+    // whichever side read further, by update time.
+    final progress = {...loadProgressMap()};
+    for (final entry in parsed.progress.entries) {
+      final local = progress[entry.key];
+      if (local == null || entry.value.updatedAtMs >= local.updatedAtMs) {
+        progress[entry.key] = entry.value;
+      }
+    }
     await GStorage.putSetting(
       SettingsKeys.mangaProgressJson,
       MangaLibraryCodec.encodeProgress(progress),

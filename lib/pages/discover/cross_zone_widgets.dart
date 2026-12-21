@@ -14,8 +14,7 @@ class CrossZoneContinueRail extends StatefulWidget {
   const CrossZoneContinueRail({super.key});
 
   @override
-  State<CrossZoneContinueRail> createState() =>
-      _CrossZoneContinueRailState();
+  State<CrossZoneContinueRail> createState() => _CrossZoneContinueRailState();
 }
 
 class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
@@ -36,18 +35,18 @@ class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
   }
 
   static IconData _zoneIcon(String zone) => switch (zone) {
-        'manga' => AnikumoIcons.auto_stories_rounded,
-        'novel' => AnikumoIcons.menu_book_rounded,
-        'film' => AnikumoIcons.movie_rounded,
-        _ => AnikumoIcons.smart_display_rounded,
-      };
+    'manga' => AnikumoIcons.auto_stories_rounded,
+    'novel' => AnikumoIcons.menu_book_rounded,
+    'film' => AnikumoIcons.movie_rounded,
+    _ => AnikumoIcons.smart_display_rounded,
+  };
 
   static String _zoneLabel(String zone) => switch (zone) {
-        'manga' => '漫画区',
-        'novel' => '小说区',
-        'film' => '影视区',
-        _ => '动漫区',
-      };
+    'manga' => '漫画区',
+    'novel' => '小说区',
+    'film' => '影视区',
+    _ => '动漫区',
+  };
 
   @override
   Widget build(BuildContext context) {
@@ -68,8 +67,9 @@ class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
               const SizedBox(width: 8),
               Text(
                 S.t('继续观看 · 全部专区'),
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ],
           ),
@@ -98,16 +98,22 @@ class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
                           height: 104,
                           child: entry.coverUrl.isEmpty
                               ? ColoredBox(
-                                  color:
-                                      theme.colorScheme.surfaceContainerHigh,
+                                  color: theme.colorScheme.surfaceContainerHigh,
                                   child: Icon(_zoneIcon(entry.zone)),
                                 )
                               : CachedNetworkImage(
                                   imageUrl: entry.coverUrl,
+                                  // B348b: 104dp tile, display-size decode.
+                                  memCacheWidth:
+                                      (104 *
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ))
+                                          .round(),
                                   fit: BoxFit.cover,
                                   errorWidget: (_, __, ___) => ColoredBox(
-                                    color: theme
-                                        .colorScheme.surfaceContainerHigh,
+                                    color:
+                                        theme.colorScheme.surfaceContainerHigh,
                                     child: Icon(_zoneIcon(entry.zone)),
                                   ),
                                 ),
@@ -118,8 +124,9 @@ class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
                         entry.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(fontWeight: FontWeight.w600),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                       Text(
                         '${S.t(_zoneLabel(entry.zone))} · ${entry.subtitle}',

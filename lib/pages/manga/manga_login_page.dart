@@ -221,6 +221,7 @@ class _MangaLoginPageState extends State<MangaLoginPage> {
                 labelText: S.t('密码'),
                 border: const OutlineInputBorder(),
                 suffixIcon: IconButton(
+                  tooltip: S.t(_obscurePassword ? '显示密码' : '隐藏密码'),
                   icon: Icon(
                     _obscurePassword
                         ? AnikumoIcons.visibility_outlined

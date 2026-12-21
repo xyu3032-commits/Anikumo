@@ -381,7 +381,10 @@ class _SentenceLoopSheetState extends State<_SentenceLoopSheet> {
     return ListView.builder(
       controller: _scroll,
       itemCount: _cues.length,
-      itemExtent: 56,
+      // Batch 346: two cue lines at 1.3x font scale
+      // need more than the fixed 56dp row.
+      itemExtent:
+          56 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5),
       itemBuilder: (context, index) {
         final cue = _cues[index];
         final selected = index >= lo && index <= hi && lo >= 0;

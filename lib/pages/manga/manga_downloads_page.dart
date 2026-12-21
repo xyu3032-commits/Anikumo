@@ -21,6 +21,7 @@ import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import '../../utils/error_message.dart';
 
 /// Downloaded chapters (batch 15, M1): list, open, delete.
 class MangaDownloadsPage extends StatefulWidget {
@@ -139,7 +140,7 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
       }
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('导出失败：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('导出失败：{}', [friendlyError(e)]));
       }
     }
   }

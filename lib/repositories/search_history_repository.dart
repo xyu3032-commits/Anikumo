@@ -63,9 +63,17 @@ class SearchHistoryRepository implements ISearchHistoryRepository {
   @override
   Future<bool> saveHistory(String keyword) async {
     try {
-      final timestamp = DateTime.now().millisecondsSinceEpoch;
+      var timestamp = DateTime.now().millisecondsSinceEpoch;
+      // The box key IS the timestamp; two different keywords saved
+      // in the same millisecond used to overwrite each other.
+      while (true) {
+        final existing = _searchHistoryBox.get(timestamp.toString());
+        if (existing == null || existing.keyword == keyword) break;
+        timestamp++;
+      }
       final history = SearchHistory(keyword, timestamp);
       await _searchHistoryBox.put(timestamp.toString(), history);
+      GStorage.flushSoon(_searchHistoryBox);
       return true;
     } catch (e, stackTrace) {
       AnikumoLogger().e(
@@ -81,6 +89,7 @@ class SearchHistoryRepository implements ISearchHistoryRepository {
   Future<void> deleteHistory(SearchHistory history) async {
     try {
       await _searchHistoryBox.delete(history.key);
+      GStorage.flushSoon(_searchHistoryBox);
     } catch (e, stackTrace) {
       AnikumoLogger().e(
         'GStorage: delete search history failed. key=${history.key}',
@@ -94,6 +103,7 @@ class SearchHistoryRepository implements ISearchHistoryRepository {
   Future<void> clearAllHistories() async {
     try {
       await _searchHistoryBox.clear();
+      await _searchHistoryBox.flush();
     } catch (e, stackTrace) {
       AnikumoLogger().e(
         'GStorage: clear all search histories failed',

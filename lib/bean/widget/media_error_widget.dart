@@ -7,11 +7,16 @@ class MediaErrorWidget extends StatelessWidget {
     required this.title,
     required this.errMsg,
     required this.icon,
+    this.onRetry,
   });
 
   final String title;
   final String errMsg;
   final IconData icon;
+
+  /// B347: media error surfaces had no way back short of
+  /// leaving — callers that can reload pass this.
+  final VoidCallback? onRetry;
 
   @override
   Widget build(BuildContext context) {
@@ -29,6 +34,7 @@ class MediaErrorWidget extends StatelessWidget {
         errMsg: errMsg,
         icon: icon,
         compact: true,
+        onRetry: onRetry,
       ),
     );
   }

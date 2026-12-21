@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/player/skip_library.dart';
 
@@ -162,7 +163,6 @@ class _SkipLibraryPageState extends State<SkipLibraryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return SettingsDetailScaffold(
       title: Text(S.t('片头片尾时间点库')),
       actions: [
@@ -178,17 +178,9 @@ class _SkipLibraryPageState extends State<SkipLibraryPage> {
         ),
       ],
       body: _entries.isEmpty
-          ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(32),
-                child: Text(
-                  S.t('还没有标记。在播放器里打开「跳过片头片尾」为作品设置后，会出现在这里。'),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
+          ? GeneralEmptyState(
+              icon: AnikumoIcons.skip_next_rounded,
+              title: S.t('还没有标记。在播放器里打开「跳过片头片尾」为作品设置后，会出现在这里。'),
             )
           : ListView.separated(
               itemCount: _entries.length,

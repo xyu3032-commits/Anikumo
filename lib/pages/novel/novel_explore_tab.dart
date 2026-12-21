@@ -7,6 +7,7 @@ import '../../models/novel_item.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import '../../services/novel/novel_source.dart';
 import '../../services/novel/novel_sources.dart';
+import '../../utils/error_message.dart';
 import 'novel_widgets.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
@@ -193,6 +194,8 @@ class _NovelBookGridState extends State<NovelBookGrid> {
   bool _hasMore = true;
   String? _errorText;
   int _page = 1;
+  // Batch 348a: refresh/load-more race guard (see _loadMore).
+  int _loadGen = 0;
 
   @override
   void initState() {
@@ -201,41 +204,55 @@ class _NovelBookGridState extends State<NovelBookGrid> {
   }
 
   Future<void> _loadFirst() async {
+    final gen = ++_loadGen;
     setState(() {
       _loading = true;
       _errorText = null;
     });
     try {
       final items = await widget.source.explore(widget.category, page: 1);
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
+        final seen = <String>{};
         _items
           ..clear()
-          ..addAll(items);
+          ..addAll([
+            for (final item in items)
+              if (seen.add(item.storageKey)) item,
+          ]);
         _page = 1;
         _loading = false;
         _hasMore = items.isNotEmpty;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _loading = false;
-        _errorText = e.toString();
+        _errorText = friendlyError(e);
       });
     }
   }
 
   Future<void> _loadMore() async {
-    if (_loadingMore || !_hasMore) return;
+    if (_loading || _loadingMore || !_hasMore) return;
+    // Batch 348a: a refresh landing while this page is in flight
+    // reset _page to 1; appending the stale page then duplicated
+    // entries and skipped page 2. Discard stale pages, and dedupe
+    // overlapping pages from the source.
+    final gen = _loadGen;
     setState(() => _loadingMore = true);
     try {
       final items = await widget.source.explore(
         widget.category,
         page: _page + 1,
       );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
-        _items.addAll(items);
+        final seen = {for (final item in _items) item.storageKey};
+        _items.addAll([
+          for (final item in items)
+            if (seen.add(item.storageKey)) item,
+        ]);
         _page++;
         _hasMore = items.isNotEmpty;
       });
@@ -403,7 +420,7 @@ class _NovelCategoryRailState extends State<_NovelCategoryRail> {
       final items = await widget.source.explore(widget.category);
       if (mounted) setState(() => _items = items);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyError(e));
     }
   }
 

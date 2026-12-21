@@ -128,6 +128,8 @@ class _EpisodeDirectorSheetState extends State<EpisodeDirectorSheet> {
         setState(
           () => _errorKey = e.kind == AiAssistantErrorKind.quota
               ? (e.quotaMessageKey ?? kAiQuotaMessageKey)
+              : e.kind == AiAssistantErrorKind.timeout
+              ? 'AI 响应超时，请重试'
               : '连不上 AI 服务，请检查网络后重试',
         );
       }

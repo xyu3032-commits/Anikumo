@@ -311,7 +311,7 @@ class _SearchFilterSheetState extends State<_SearchFilterSheet> {
                       child: Wrap(spacing: 8, runSpacing: 4, children: [
                         for (var day = 1; day <= 7; day++)
                           FilterChip(
-                            label: Text(S.f('周{}', ['一二三四五六日'[day - 1]])),
+                            label: Text(S.t('周${'一二三四五六日'[day - 1]}')),
                             selected: _draft.weekdays.contains(day),
                             showCheckmark: false,
                             onSelected: (selected) {

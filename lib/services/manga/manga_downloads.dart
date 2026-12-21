@@ -310,12 +310,18 @@ class MangaDownloadStore {
             options: Options(
               headers: page.headers,
               responseType: ResponseType.stream,
+              // B348: bare Dio had no timeouts — one stalled
+              // page hung the chapter (and its queue slot)
+              // forever on a weak network.
+              connectTimeout: const Duration(seconds: 15),
+              receiveTimeout: const Duration(seconds: 60),
             ),
           );
           final sink = part.openWrite();
           try {
-            await for (final chunk
-                in DownloadRateLimiter.throttle(response.data!.stream)) {
+            await for (final chunk in DownloadRateLimiter.throttle(
+              response.data!.stream,
+            )) {
               sink.add(chunk);
             }
           } finally {

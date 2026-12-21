@@ -17,10 +17,17 @@ import 'package:anikumo/services/storage/storage.dart';
 /// user-held password; the settings copy says so.
 abstract final class AutoBackupService {
   static const int keepCount = 3;
+  static bool _running = false;
 
-  static bool isDue({required int nowMs, required int lastMs, required int intervalDays}) {
+  static bool isDue({
+    required int nowMs,
+    required int lastMs,
+    required int intervalDays,
+  }) {
     if (lastMs <= 0) return true;
-    return nowMs - lastMs >= intervalDays * Duration.millisecondsPerDay;
+    // B348: zero/corrupt interval = backup on every launch.
+    final days = intervalDays < 1 ? 1 : intervalDays;
+    return nowMs - lastMs >= days * Duration.millisecondsPerDay;
   }
 
   static Future<Directory> backupDirectory() async {
@@ -55,6 +62,18 @@ abstract final class AutoBackupService {
   /// Runs one automatic backup when due; returns true
   /// when a file was written.
   static Future<bool> runIfDue() async {
+    // B348: launch-scheduled + manual runs racing write the
+    // same minute-stamped file and prune each other's work.
+    if (_running) return false;
+    _running = true;
+    try {
+      return await _runIfDue();
+    } finally {
+      _running = false;
+    }
+  }
+
+  static Future<bool> _runIfDue() async {
     try {
       if (!GStorage.getSetting(SettingsKeys.autoBackupEnabled)) {
         return false;
@@ -63,13 +82,13 @@ abstract final class AutoBackupService {
       final due = isDue(
         nowMs: now.millisecondsSinceEpoch,
         lastMs: GStorage.getSetting(SettingsKeys.lastAutoBackupMs),
-        intervalDays:
-            GStorage.getSetting(SettingsKeys.autoBackupIntervalDays),
+        intervalDays: GStorage.getSetting(SettingsKeys.autoBackupIntervalDays),
       );
       if (!due) return false;
       final json = await LocalBackup.exportJson();
       final dir = await backupDirectory();
-      final stamp = '${now.year}'
+      final stamp =
+          '${now.year}'
           '${now.month.toString().padLeft(2, '0')}'
           '${now.day.toString().padLeft(2, '0')}'
           '-${now.hour.toString().padLeft(2, '0')}'

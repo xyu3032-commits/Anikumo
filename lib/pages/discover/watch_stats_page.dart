@@ -96,7 +96,7 @@ class WatchStatsPage extends StatelessWidget {
                           const SizedBox(width: 12),
                           Expanded(
                             child: Text(
-                              S.f('你最爱在星期{}看番', [S.t('一二三四五六日'[stats.mostWatchedWeekday - 1])]),
+                              S.f('你最爱在星期{}看番', [S.t('周${'一二三四五六日'[stats.mostWatchedWeekday - 1]}')]),
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                           ),

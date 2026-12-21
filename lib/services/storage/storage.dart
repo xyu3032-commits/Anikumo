@@ -141,8 +141,96 @@ class GStorage {
   static Future<void> deleteCollectible(int bangumiId) {
     return _runCollectChangesWriteExclusive(() async {
       await collectibles.delete(bangumiId);
+      // Batch 348a: a backup restore used to write collectibles
+      // under the STRING id, invisible to every int-key lookup and
+      // undeletable from the UI. Clean that legacy twin up too.
+      await collectibles.delete(bangumiId.toString());
       await collectibles.flush();
     });
+  }
+
+  /// Batch 348a: type transition guarded inside the write queue.
+  /// Auto-archive reads an entry, waits on the network, then used
+  /// to write its stale snapshot back — resurrecting a collect the
+  /// user deleted (or reverting a status they changed) meanwhile.
+  /// Returns false when the stored entry is gone or no longer has
+  /// [expectedType].
+  static Future<bool> updateCollectibleTypeIfCurrent(
+    int bangumiId, {
+    required int expectedType,
+    required int newType,
+  }) {
+    return _runCollectChangesWriteExclusive(() async {
+      final current = collectibles.get(bangumiId);
+      if (current == null || current.type != expectedType) return false;
+      current.type = newType;
+      current.time = DateTime.now();
+      await collectibles.put(bangumiId, current);
+      await collectibles.flush();
+      return true;
+    });
+  }
+
+  /// Batch 348a: backup-restore merge for collectibles, inside the
+  /// write queue so a toggle racing the restore cannot be clobbered
+  /// by (or clobber) it. Newer [CollectedBangumi.time] wins per id;
+  /// keys are the int id every other path uses.
+  static Future<void> applyRestoredCollectibles(
+    List<CollectedBangumi> incoming,
+  ) {
+    return _runCollectChangesWriteExclusive(() async {
+      final writes = <int, CollectedBangumi>{};
+      for (final item in incoming) {
+        final id = item.bangumiItem.id;
+        final local = collectibles.get(id);
+        if (local == null || item.time.isAfter(local.time)) {
+          writes[id] = item;
+        }
+      }
+      if (writes.isNotEmpty) {
+        await collectibles.putAll(writes);
+        await collectibles.flush();
+      }
+    });
+  }
+
+  // Batch 348a: coalesced durability flush. Hive's put future
+  // completes once the frame reaches the OS, which survives a
+  // process kill but not a power loss; flush() is the fsync.
+  // Settings sliders write per tick, so fsync-per-write would
+  // jank — instead each box flushes once, shortly after its
+  // writes settle, and flushAll() runs when the app backgrounds.
+  static final Map<Box<dynamic>, Timer> _flushTimers = {};
+
+  static void flushSoon(Box<dynamic> box) {
+    _flushTimers[box]?.cancel();
+    _flushTimers[box] = Timer(const Duration(milliseconds: 500), () {
+      _flushTimers.remove(box);
+      unawaited(box.flush().catchError((_) {}));
+    });
+  }
+
+  /// Flush every box now (app backgrounding / exit). Best-effort
+  /// per box: one failing box must not block the rest.
+  static Future<void> flushAll() async {
+    for (final timer in _flushTimers.values) {
+      timer.cancel();
+    }
+    _flushTimers.clear();
+    for (final box in <Box<dynamic>>[
+      favorites,
+      collectibles,
+      histories,
+      _setting,
+      collectChanges,
+      shieldList,
+      searchHistory,
+      downloads,
+    ]) {
+      try {
+        await box.flush();
+      } catch (_) {}
+    }
   }
 
   static Future init() async {
@@ -243,6 +331,7 @@ class GStorage {
             await histories.put(targetKey, tempHistory);
           }
         }
+        await histories.flush();
       });
     } finally {
       await tempBox.close();
@@ -254,15 +343,32 @@ class GStorage {
     final backupContent = await backupFile.readAsBytes();
     final tempBox =
         await Hive.openBox('tempCollectiblesBox', bytes: backupContent);
-    final tempBoxItems = tempBox.toMap().entries;
-    AnikumoLogger().i(
-        'WebDav: restoring collectibles. tempCollectiblesBox length ${tempBoxItems.length}');
+    try {
+      final tempBoxItems = tempBox.toMap().entries;
+      AnikumoLogger().i(
+          'WebDav: restoring collectibles. tempCollectiblesBox length ${tempBoxItems.length}');
 
-    await collectibles.clear();
-    for (var tempBoxItem in tempBoxItems) {
-      await collectibles.put(tempBoxItem.key, tempBoxItem.value);
+      // Batch 348a: replace without clear()-then-put — a crash or
+      // throw between the two used to leave the collection empty
+      // or half-restored. Write the new set first (int keys, the
+      // only form lookups use), then drop keys it does not cover,
+      // all inside the collect write queue.
+      final restored = <int, CollectedBangumi>{
+        for (final entry in tempBoxItems)
+          (entry.value as CollectedBangumi).bangumiItem.id:
+              entry.value as CollectedBangumi,
+      };
+      await _runCollectChangesWriteExclusive(() async {
+        await collectibles.putAll(restored);
+        final stale = collectibles.keys
+            .where((key) => key is! int || !restored.containsKey(key))
+            .toList();
+        if (stale.isNotEmpty) await collectibles.deleteAll(stale);
+        await collectibles.flush();
+      });
+    } finally {
+      await tempBox.close();
     }
-    await tempBox.close();
   }
 
   static Future<List<CollectedBangumi>> getCollectiblesFromFile(
@@ -312,16 +418,31 @@ class GStorage {
         remoteChanges: remoteChanges,
       );
 
-      // Update local storage
-      await collectibles.clear();
-      for (var collect in mergeResult.collectibles) {
-        await collectibles.put(collect.bangumiItem.id, collect);
+      // Update local storage. Batch 348a: putAll-then-delete-stale
+      // instead of clear()-then-put, so an interruption mid-sync
+      // cannot leave either box empty or half-written.
+      final mergedCollectibles = <int, CollectedBangumi>{
+        for (var collect in mergeResult.collectibles)
+          collect.bangumiItem.id: collect,
+      };
+      await collectibles.putAll(mergedCollectibles);
+      final staleCollectibles = collectibles.keys
+          .where((key) => key is! int || !mergedCollectibles.containsKey(key))
+          .toList();
+      if (staleCollectibles.isNotEmpty) {
+        await collectibles.deleteAll(staleCollectibles);
       }
       await collectibles.flush();
 
-      await collectChanges.clear();
-      for (var change in mergeResult.changes) {
-        await collectChanges.put(change.id, change);
+      final mergedChanges = <int, CollectedBangumiChange>{
+        for (var change in mergeResult.changes) change.id: change,
+      };
+      await collectChanges.putAll(mergedChanges);
+      final staleChanges = collectChanges.keys
+          .where((key) => key is! int || !mergedChanges.containsKey(key))
+          .toList();
+      if (staleChanges.isNotEmpty) {
+        await collectChanges.deleteAll(staleChanges);
       }
       await collectChanges.flush();
 
@@ -344,6 +465,7 @@ class GStorage {
 
   static Future<void> putSetting<T>(SettingKey<T> key, T value) async {
     await _setting.put(key.name, value);
+    flushSoon(_setting);
   }
 
   static Stream<void> watchSettings(Iterable<SettingKey<Object?>> keys) {
@@ -367,6 +489,7 @@ class GStorage {
     List<String> value,
   ) async {
     await _setting.put(key, value);
+    flushSoon(_setting);
   }
 
   static Future<void> resetSettings(Iterable<SettingKey<Object?>> keys) async {

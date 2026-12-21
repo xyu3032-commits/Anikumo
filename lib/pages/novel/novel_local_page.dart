@@ -184,6 +184,7 @@ class _NovelLocalPageState extends State<NovelLocalPage> {
                     ].join(' · '),
                   ),
                   trailing: IconButton(
+                    tooltip: S.t('删除'),
                     icon: const Icon(AnikumoIcons.delete_outline, size: 20),
                     onPressed: () => _remove(book),
                   ),

@@ -134,6 +134,7 @@ class _WatchCalendarPageState extends State<WatchCalendarPage> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     IconButton(
+                      tooltip: S.t('上个月'),
                       onPressed: () => _shiftMonth(-1),
                       icon: const Icon(AnikumoIcons.chevron_left_rounded),
                     ),
@@ -144,6 +145,7 @@ class _WatchCalendarPageState extends State<WatchCalendarPage> {
                       ),
                     ),
                     IconButton(
+                      tooltip: S.t('下个月'),
                       onPressed: () => _shiftMonth(1),
                       icon: const Icon(AnikumoIcons.chevron_right_rounded),
                     ),

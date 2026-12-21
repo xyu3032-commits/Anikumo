@@ -278,6 +278,7 @@ class HistoryRepository implements IHistoryRepository {
 
         // 保存到存储
         await _historiesBox.put(history.key, history);
+        GStorage.flushSoon(_historiesBox);
         if (shouldMigrateLegacy && legacyKey != history.key) {
           await _historiesBox.delete(legacyKey);
         }
@@ -348,6 +349,7 @@ class HistoryRepository implements IHistoryRepository {
             History.legacyKey(history.adapterName, history.bangumiItem),
           );
         }
+        GStorage.flushSoon(_historiesBox);
         await _deleteSyncAppender(history);
       } catch (e, stackTrace) {
         AnikumoLogger().e(
@@ -364,6 +366,7 @@ class HistoryRepository implements IHistoryRepository {
     await _storageCoordinator.run(() async {
       try {
         await _historiesBox.clear();
+        await _historiesBox.flush();
         await _clearSyncAppender();
       } catch (e, stackTrace) {
         AnikumoLogger().e(

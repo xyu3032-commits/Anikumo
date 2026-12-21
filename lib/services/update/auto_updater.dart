@@ -105,8 +105,10 @@ Map<String, dynamic>? pickApkAsset(
 }
 
 Map<String, dynamic>? getUpdateAssetForType(
-    List<dynamic> assets, InstallationType type,
-    {List<String> supportedAbis = const []}) {
+  List<dynamic> assets,
+  InstallationType type, {
+  List<String> supportedAbis = const [],
+}) {
   final patterns = getUpdateFilePatterns(type).map((p) => p.toLowerCase());
 
   try {
@@ -176,6 +178,7 @@ List<String> getUpdateFilePatterns(InstallationType installationType) {
 
 class AutoUpdater {
   static final AutoUpdater _instance = AutoUpdater._internal();
+  bool _checking = false;
 
   factory AutoUpdater() => _instance;
 
@@ -235,78 +238,97 @@ class AutoUpdater {
       downloadUrl: (json['html_url'] as String?) ?? releasesPageUrl,
       releaseNotes: (json['body'] as String?) ?? '',
       publishedAt: (json['published_at'] as String?) ?? '',
-      installationType:
-          types.isEmpty ? InstallationType.unknown : types.first,
+      installationType: types.isEmpty ? InstallationType.unknown : types.first,
       availableInstallationTypes: types,
       assets: assets is List ? assets : const [],
     );
   }
 
-  Future<UpdateInfo?> checkForUpdates() async {
+  /// Null means "checked, nothing newer" (including a 404
+  /// when no release exists yet). Network/parse failures
+  /// THROW (B348): they used to collapse into the same null,
+  /// so a manual check while offline told the user they
+  /// were already on the latest version.
+  Future<UpdateInfo?> checkForUpdates({Dio? dio}) async {
     try {
-      final response = await Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 10),
-          receiveTimeout: const Duration(seconds: 15),
-        ),
-      ).get<dynamic>(
-        releasesApiUrl,
-        options: Options(
-          headers: const {'Accept': 'application/vnd.github+json'},
-        ),
-      );
+      final response =
+          await (dio ??
+                  Dio(
+                    BaseOptions(
+                      connectTimeout: const Duration(seconds: 10),
+                      receiveTimeout: const Duration(seconds: 15),
+                    ),
+                  ))
+              .get<dynamic>(
+                releasesApiUrl,
+                options: Options(
+                  headers: const {'Accept': 'application/vnd.github+json'},
+                ),
+              );
       final data = response.data;
       if (data is! Map<String, dynamic>) {
-        return null;
+        throw const FormatException('update check: bad payload');
       }
       return parseGithubRelease(
         data,
         localVersion: ApiEndpoints.version,
         types: _detectAvailableInstallationTypes(),
       );
-    } catch (_) {
-      // No releases published yet (404), offline, or
-      // rate-limited — all read as "no update". The
-      // manual check reports through the same null.
-      return null;
+    } on DioException catch (e) {
+      // No release published yet (404) is a real "nothing
+      // to update"; offline / rate-limited / 5xx are not.
+      if (e.response?.statusCode == 404) return null;
+      rethrow;
     }
   }
 
   Future<void> autoCheckForUpdates() async {
     final autoUpdate = GStorage.getSetting(SettingsKeys.autoUpdate);
     if (!autoUpdate) return;
-
+    // B348: startup auto-check + a manual tap racing used
+    // to stack two update dialogs.
+    if (_checking) return;
+    _checking = true;
     try {
       final updateInfo = await checkForUpdates();
       if (updateInfo != null) {
-        _showUpdateDialog(updateInfo, isAutoCheck: true);
+        await _showUpdateDialog(updateInfo, isAutoCheck: true);
       }
     } catch (e) {
       AnikumoLogger().w('Update: auto check for updates failed', error: e);
+    } finally {
+      _checking = false;
     }
   }
 
   Future<void> manualCheckForUpdates() async {
+    if (_checking) return;
+    _checking = true;
     try {
       final updateInfo = await checkForUpdates();
       if (updateInfo != null) {
-        _showUpdateDialog(updateInfo, isAutoCheck: false);
+        await _showUpdateDialog(updateInfo, isAutoCheck: false);
       } else {
         AnikumoDialog.showToast(message: S.t('当前已经是最新版本！'));
       }
     } catch (e) {
-      AnikumoDialog.showToast(message: S.t('检查更新失败'));
+      AnikumoDialog.showToast(message: S.t('检查更新失败，请检查网络后重试'));
+    } finally {
+      _checking = false;
     }
   }
 
-  Future<void> _showUpdateDialog(UpdateInfo updateInfo,
-      {bool isAutoCheck = false}) async {
+  Future<void> _showUpdateDialog(
+    UpdateInfo updateInfo, {
+    bool isAutoCheck = false,
+  }) async {
     var disableAutoUpdate = false;
     final choice = await AnikumoDialog.show<UpdateDialogChoice>(
       builder: (context) => UpdateAvailableDialog(
         updateInfo: updateInfo,
-        onDisableAutoUpdateChanged:
-            isAutoCheck ? (value) => disableAutoUpdate = value : null,
+        onDisableAutoUpdateChanged: isAutoCheck
+            ? (value) => disableAutoUpdate = value
+            : null,
       ),
     );
     if (disableAutoUpdate) {
@@ -319,8 +341,10 @@ class AutoUpdater {
   }
 
   Future<void> _downloadUpdateWithType(
-      UpdateInfo updateInfo, InstallationType selectedType,
-      UpdateDownloadSource source) async {
+    UpdateInfo updateInfo,
+    InstallationType selectedType,
+    UpdateDownloadSource source,
+  ) async {
     try {
       if (!selectedType.downloadsInApp) {
         // Batch 85: open the release PAGE. (The inherited
@@ -339,11 +363,16 @@ class AutoUpdater {
       final supportedAbis = selectedType == InstallationType.androidApk
           ? await _supportedAbis()
           : const <String>[];
-      final asset = getUpdateAssetForType(updateInfo.assets, selectedType,
-          supportedAbis: supportedAbis);
+      final asset = getUpdateAssetForType(
+        updateInfo.assets,
+        selectedType,
+        supportedAbis: supportedAbis,
+      );
       final downloadUrl = getUpdateDownloadUrlFromAsset(asset, source);
       if (asset == null || downloadUrl.isEmpty) {
-        AnikumoDialog.showToast(message: S.f('没有找到 {} 的下载链接', [S.t(selectedType.label)]));
+        AnikumoDialog.showToast(
+          message: S.f('没有找到 {} 的下载链接', [S.t(selectedType.label)]),
+        );
         return;
       }
 
@@ -367,70 +396,82 @@ class AutoUpdater {
     }
   }
 
-  Future<void> _downloadUpdate(UpdateInfo updateInfo, String expectedHash,
-      int expectedSize) async {
+  Future<void> _downloadUpdate(
+    UpdateInfo updateInfo,
+    String expectedHash,
+    int expectedSize,
+  ) async {
     if (_downloadDialogs.isRunning) return;
-    await _downloadDialogs.run((task) async {
-      _downloadProgress.value = 0;
-      final cancelToken = CancelToken();
-      final downloadPath = await task.loading(
-        action: () => _downloadFile(updateInfo.downloadUrl, updateInfo.version,
-            expectedHash, expectedSize, cancelToken),
-        onCancel: cancelToken.cancel,
-        builder: (context) {
-          return AlertDialog(
-            title: Text(S.t('正在下载更新')),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ValueListenableBuilder<double>(
-                  valueListenable: _downloadProgress,
-                  builder: (context, value, child) {
-                    return Column(
-                      children: [
-                        LinearProgressIndicator(value: value),
-                        const SizedBox(height: 8),
-                        Text('${(value * 100).toStringAsFixed(1)}%'),
-                      ],
-                    );
-                  },
+    await _downloadDialogs.run(
+      (task) async {
+        _downloadProgress.value = 0;
+        final cancelToken = CancelToken();
+        final downloadPath = await task.loading(
+          action: () => _downloadFile(
+            updateInfo.downloadUrl,
+            updateInfo.version,
+            expectedHash,
+            expectedSize,
+            cancelToken,
+          ),
+          onCancel: cancelToken.cancel,
+          builder: (context) {
+            return AlertDialog(
+              title: Text(S.t('正在下载更新')),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ValueListenableBuilder<double>(
+                    valueListenable: _downloadProgress,
+                    builder: (context, value, child) {
+                      return Column(
+                        children: [
+                          LinearProgressIndicator(value: value),
+                          const SizedBox(height: 8),
+                          Text('${(value * 100).toStringAsFixed(1)}%'),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => AnikumoDialog.dismiss(context: context),
+                  child: Text(S.t('取消')),
                 ),
               ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => AnikumoDialog.dismiss(context: context),
-                child: Text(S.t('取消')),
-              ),
-            ],
-          );
-        },
-      );
+            );
+          },
+        );
 
-      _showDownloadCompleteDialog(downloadPath, updateInfo);
-    }, onError: (e, stackTrace) {
-      final errorMessage = getUpdateDownloadErrorMessage(e);
+        _showDownloadCompleteDialog(downloadPath, updateInfo);
+      },
+      onError: (e, stackTrace) {
+        final errorMessage = getUpdateDownloadErrorMessage(e);
 
-      AnikumoDialog.show(
-        builder: (context) {
-          return AlertDialog(
-            title: Text(S.t('下载失败')),
-            content: Text(errorMessage),
-            actions: [
-              TextButton(
-                onPressed: () => AnikumoDialog.dismiss(context: context),
-                child: Text(S.t('确定')),
-              ),
-            ],
-          );
-        },
-      );
+        AnikumoDialog.show(
+          builder: (context) {
+            return AlertDialog(
+              title: Text(S.t('下载失败')),
+              content: Text(errorMessage),
+              actions: [
+                TextButton(
+                  onPressed: () => AnikumoDialog.dismiss(context: context),
+                  child: Text(S.t('确定')),
+                ),
+              ],
+            );
+          },
+        );
 
-      AnikumoLogger().e(
+        AnikumoLogger().e(
           'Update: download failed | source=${updateInfo.downloadUrl} | '
           '${describeUpdateDownloadError(e, stackTrace)}',
-          error: e);
-    });
+          error: e,
+        );
+      },
+    );
   }
 
   final ValueNotifier<double> _downloadProgress = ValueNotifier(0.0);
@@ -483,9 +524,9 @@ class AutoUpdater {
                     const SizedBox(height: 4),
                     SelectableText(
                       filePath,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            fontFamily: 'monospace',
-                          ),
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
                     ),
                   ],
                 ),
@@ -512,7 +553,9 @@ class AutoUpdater {
               onPressed: () {
                 AnikumoDialog.dismiss();
                 _installUpdate(
-                    filePath, updateInfo.recommendedInstallationType);
+                  filePath,
+                  updateInfo.recommendedInstallationType,
+                );
               },
               child: Text(S.t('立即安装')),
             ),
@@ -522,8 +565,13 @@ class AutoUpdater {
     );
   }
 
-  Future<String> _downloadFile(String url, String version, String expectedHash,
-      int expectedSize, CancelToken cancelToken) async {
+  Future<String> _downloadFile(
+    String url,
+    String version,
+    String expectedHash,
+    int expectedSize,
+    CancelToken cancelToken,
+  ) async {
     final tempDir = await getTemporaryDirectory();
     return downloadUpdateFile(
       url: url,
@@ -538,7 +586,9 @@ class AutoUpdater {
   }
 
   void _installUpdate(
-      String filePath, InstallationType installationType) async {
+    String filePath,
+    InstallationType installationType,
+  ) async {
     try {
       AnikumoDialog.showToast(message: S.t('准备安装更新，应用即将退出...'));
 
@@ -576,14 +626,15 @@ class AutoUpdater {
               canRequestPackageInstalls: canInstall,
             ) ==
             UpdateInstallAction.guideInstallPermission) {
-          AnikumoDialog.showToast(
-              message: S.t('请先允许 Anikumo 安装未知应用，再点立即安装'));
+          AnikumoDialog.showToast(message: S.t('请先允许 Anikumo 安装未知应用，再点立即安装'));
           await _openInstallPermissionSettings();
           return;
         }
         final result = await OpenFilex.open(filePath);
         if (result.type != ResultType.done) {
-          AnikumoDialog.showToast(message: S.f('无法打开安装文件: {}', [result.message]));
+          AnikumoDialog.showToast(
+            message: S.f('无法打开安装文件: {}', [result.message]),
+          );
           return;
         }
       }
@@ -593,14 +644,16 @@ class AutoUpdater {
     }
   }
 
-  static const MethodChannel _updateChannel =
-      MethodChannel('com.anikumo.app/update');
+  static const MethodChannel _updateChannel = MethodChannel(
+    'com.anikumo.app/update',
+  );
 
   Future<List<String>> _supportedAbis() async {
     if (!Platform.isAndroid) return const [];
     try {
-      final abis =
-          await _updateChannel.invokeListMethod<String>('getSupportedAbis');
+      final abis = await _updateChannel.invokeListMethod<String>(
+        'getSupportedAbis',
+      );
       return abis ?? const [];
     } catch (e) {
       AnikumoLogger().w('Update: ABI query failed', error: e);
@@ -610,8 +663,9 @@ class AutoUpdater {
 
   Future<bool> _canRequestPackageInstalls() async {
     try {
-      return await _updateChannel
-              .invokeMethod<bool>('canRequestPackageInstalls') ??
+      return await _updateChannel.invokeMethod<bool>(
+            'canRequestPackageInstalls',
+          ) ??
           true;
     } catch (_) {
       // Older builds without the channel: let the system
@@ -622,8 +676,7 @@ class AutoUpdater {
 
   Future<void> _openInstallPermissionSettings() async {
     try {
-      await _updateChannel.invokeMethod<void>(
-          'openInstallPermissionSettings');
+      await _updateChannel.invokeMethod<void>('openInstallPermissionSettings');
     } catch (e) {
       AnikumoLogger().w('Update: install settings open failed', error: e);
     }
@@ -647,9 +700,9 @@ class AutoUpdater {
           final arg = '/select,${filePath.replaceAll('/', r'\')}';
           await Process.start('explorer.exe', [arg], runInShell: true);
         } else {
-          await Process.start(
-              'explorer.exe', [targetDirOrFile.replaceAll('/', r'\')],
-              runInShell: true);
+          await Process.start('explorer.exe', [
+            targetDirOrFile.replaceAll('/', r'\'),
+          ], runInShell: true);
         }
       } else if (Platform.isMacOS) {
         if (type == FileSystemEntityType.file) {

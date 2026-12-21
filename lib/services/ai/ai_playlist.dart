@@ -237,7 +237,7 @@ abstract final class AiPlaylistService {
     return all;
   }
 
-  /// One generation turn through the assistant rotation;
+  /// One generation turn through the assistant channel;
   /// throws [AiAssistantException] like the assistant.
   static Future<({AiPlaylist playlist, String? notice})> generate({
     String theme = '',

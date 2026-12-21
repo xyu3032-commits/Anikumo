@@ -56,6 +56,8 @@ import 'package:anikumo/services/player/timed_shutdown_service.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/services/platform/player_menu_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
+import '../../utils/error_message.dart';
 
 class PlayerItem extends StatefulWidget {
   const PlayerItem({
@@ -111,6 +113,7 @@ class _PlayerItemState extends State<PlayerItem>
   late bool webDavEnableHistory;
 
   final _danmuKey = GlobalKey();
+  final _panelKey = GlobalKey();
   final _videoSurfaceKey = GlobalKey();
   late bool _border;
   late double _opacity;
@@ -189,6 +192,13 @@ class _PlayerItemState extends State<PlayerItem>
       playerController.screenshots;
   bool _screenshotSheetOpen = false;
 
+  /// Batch 346: sheets/dialogs launched from this State
+  /// must capture the panel's dark immersive theme, not
+  /// the app theme above it — the panel element sits
+  /// under that Theme, this State does not. Falls back
+  /// to this context while the panel is unmounted (PiP).
+  BuildContext get _sheetContext => _panelKey.currentContext ?? context;
+
   double lastPlayerSpeed = 1.0;
   late double longPressPlaySpeed;
   bool? _lastPipPlaying;
@@ -209,6 +219,10 @@ class _PlayerItemState extends State<PlayerItem>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) async {
     super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _savePlaybackProgressNow();
+    }
     if (state == AppLifecycleState.paused && !backgroundPlayback) {
       // Suspend before awaiting pause so a later resume wins; pause alone keeps prefetching.
       final suspend = playerController.playback.setPrefetchSuspended(true);
@@ -563,8 +577,7 @@ class _PlayerItemState extends State<PlayerItem>
         if (!mounted) return;
         final at = _twoFingerDownAt;
         if (at != null &&
-            DateTime.now().difference(at) <
-                const Duration(milliseconds: 600)) {
+            DateTime.now().difference(at) < const Duration(milliseconds: 600)) {
           return;
         }
         _handleTapNow(pointerKind);
@@ -1098,7 +1111,7 @@ class _PlayerItemState extends State<PlayerItem>
         );
       }
     } catch (e) {
-      if (mounted) AnikumoDialog.showToast(message: S.f('截图失败：{}', [e]));
+      if (mounted) AnikumoDialog.showToast(message: S.f('截图失败：{}', [friendlyError(e)]));
     }
   }
 
@@ -1122,7 +1135,7 @@ class _PlayerItemState extends State<PlayerItem>
     try {
       if (resume) await playerController.pause(enableSync: false);
       if (!mounted) return;
-      await showPlayerScreenshotSheet(context, controller: _screenshots);
+      await showPlayerScreenshotSheet(_sheetContext, controller: _screenshots);
     } finally {
       _screenshotSheetOpen = false;
       if (mounted) {
@@ -1556,6 +1569,35 @@ class _PlayerItemState extends State<PlayerItem>
     });
   }
 
+  /// Batch 348a: persist the current position. The 1-second timer
+  /// only saves while playing, so pause -> seek -> back (or
+  /// backgrounding, or closing the page) used to lose the seek
+  /// target entirely; dispose/lifecycle now save once more.
+  /// Position 0 is never written here: before the resume seek
+  /// lands it would clobber the saved progress with a restart.
+  void _savePlaybackProgressNow() {
+    if (videoPageController.loading) return;
+    playerController.syncPlaybackState();
+    final position = playerController.playback.playerPosition;
+    final duration = playerController.playback.playerDuration;
+    if (position <= Duration.zero || duration <= Duration.zero) return;
+    final historyIdentity = videoPageController.currentHistoryIdentity;
+    if (historyIdentity != null && historyIdentity.canRecord) {
+      unawaited(
+        historyController.updateHistory(
+          historyIdentity,
+          position,
+          duration: duration,
+        ),
+      );
+    }
+    // Batch 208: external sessions report progress to their
+    // owning zone instead of the anime history above.
+    if (videoPageController.isExternalPlayback) {
+      videoPageController.reportExternalProgress(position, duration);
+    }
+  }
+
   Timer getPlayerTimer() {
     return Timer.periodic(const Duration(seconds: 1), (timer) {
       playerController.syncPlaybackState();
@@ -1576,26 +1618,8 @@ class _PlayerItemState extends State<PlayerItem>
           playerController.panel.brightness = value;
         });
       }
-      final historyIdentity = videoPageController.currentHistoryIdentity;
-      if (playerController.playback.playerPlaying &&
-          !videoPageController.loading &&
-          historyIdentity != null &&
-          historyIdentity.canRecord) {
-        historyController.updateHistory(
-          historyIdentity,
-          playerController.playback.playerPosition,
-          duration: playerController.playback.playerDuration,
-        );
-      }
-      // Batch 208: external sessions report progress to their
-      // owning zone instead of the anime history above.
-      if (playerController.playback.playerPlaying &&
-          !videoPageController.loading &&
-          videoPageController.isExternalPlayback) {
-        videoPageController.reportExternalProgress(
-          playerController.playback.playerPosition,
-          playerController.playback.playerDuration,
-        );
+      if (playerController.playback.playerPlaying) {
+        _savePlaybackProgressNow();
       }
       final playingSelection = videoPageController.playbackEpisode;
       final playingRoadData =
@@ -1814,7 +1838,7 @@ class _PlayerItemState extends State<PlayerItem>
     if (videoPageController.isExternalPlayback) {
       unawaited(
         mountLocalDanmakuFile(
-          context,
+          _sheetContext,
           danmakuController: playerController.danmaku,
         ),
       );
@@ -1822,7 +1846,7 @@ class _PlayerItemState extends State<PlayerItem>
     }
     unawaited(
       showDanmakuSourceSheet(
-        context,
+        _sheetContext,
         bangumiId: videoPageController.bangumiItem.id,
         initialKeyword: videoPageController.title,
         danmakuController: playerController.danmaku,
@@ -1832,12 +1856,12 @@ class _PlayerItemState extends State<PlayerItem>
   }
 
   void showVideoInfo() {
-    showVideoDetailsSheet(context, playerController: playerController);
+    showVideoDetailsSheet(_sheetContext, playerController: playerController);
   }
 
   void showSyncPlayPanel() {
     showSyncPlaySheet(
-      context,
+      _sheetContext,
       playerController: playerController,
       changeEpisode: widget.changeEpisode,
     );
@@ -1955,6 +1979,7 @@ class _PlayerItemState extends State<PlayerItem>
 
   @override
   void dispose() {
+    _savePlaybackProgressNow();
     // The route-scoped PlayerController owns playback disposal.
     _fullscreenListener();
     _playerSizeListener();
@@ -2067,8 +2092,9 @@ class _PlayerItemState extends State<PlayerItem>
                                   const Duration(milliseconds: 400)) {
                             return;
                           }
-                          final action = PlayerGestures.customMap()
-                              ?.actionFor(PlayerGesture.twoFingerTap);
+                          final action = PlayerGestures.customMap()?.actionFor(
+                            PlayerGesture.twoFingerTap,
+                          );
                           if (action != null &&
                               !playerController.panel.lockPanel) {
                             _runGestureAction(action);
@@ -2079,77 +2105,82 @@ class _PlayerItemState extends State<PlayerItem>
                           _pointerStarts.remove(event.pointer);
                         },
                         child: GestureDetector(
-                        onTapDown: (details) {
-                          _lastTapPointerKind = details.kind;
-                        },
-                        onTap: () {
-                          _handleTap(_lastTapPointerKind);
-                          _lastTapPointerKind = null;
-                        },
-                        onTapCancel: () {
-                          _lastTapPointerKind = null;
-                        },
-                        onDoubleTapDown: (playerController.panel.lockPanel)
-                            ? null
-                            : (details) {
-                                _lastDoubleTapPointerKind = details.kind;
-                                final width = MediaQuery.sizeOf(context).width;
-                                _lastDoubleTapFraction = width > 0
-                                    ? details.globalPosition.dx / width
-                                    : null;
-                              },
-                        onDoubleTap: (playerController.panel.lockPanel)
-                            ? null
-                            : () {
-                                _handleDoubleTap(
-                                  _lastDoubleTapPointerKind ??
-                                      _lastTapPointerKind,
-                                );
-                                _lastDoubleTapPointerKind = null;
-                                _lastTapPointerKind = null;
-                              },
-                        onLongPressStart: (_) {
-                          if (playerController.panel.lockPanel) {
-                            return;
-                          }
-                          // Batch 305 (#19): customized
-                          // long-press runs its action;
-                          // speedBoost (and uncustomized)
-                          // keeps the hold-to-boost.
-                          final action = PlayerGestures.customMap()
-                              ?.actionFor(PlayerGesture.longPress);
-                          if (action != null &&
-                              action != PlayerGestureAction.speedBoost) {
-                            _runGestureAction(action);
-                            return;
-                          }
-                          setState(() {
-                            playerController.panel.showPlaySpeed = true;
-                          });
-                          lastPlayerSpeed =
-                              playerController.playback.playerSpeed;
-                          setPlaybackSpeed(longPressPlaySpeed, remember: false);
-                        },
-                        onLongPressEnd: (_) {
-                          if (playerController.panel.lockPanel) {
-                            return;
-                          }
-                          final action = PlayerGestures.customMap()
-                              ?.actionFor(PlayerGesture.longPress);
-                          if (action != null &&
-                              action != PlayerGestureAction.speedBoost) {
-                            return;
-                          }
-                          setState(() {
-                            playerController.panel.showPlaySpeed = false;
-                          });
-                          setPlaybackSpeed(lastPlayerSpeed, remember: false);
-                        },
-                        child: Container(
-                          color: Colors.transparent,
-                          width: double.infinity,
-                          height: double.infinity,
-                        ),
+                          onTapDown: (details) {
+                            _lastTapPointerKind = details.kind;
+                          },
+                          onTap: () {
+                            _handleTap(_lastTapPointerKind);
+                            _lastTapPointerKind = null;
+                          },
+                          onTapCancel: () {
+                            _lastTapPointerKind = null;
+                          },
+                          onDoubleTapDown: (playerController.panel.lockPanel)
+                              ? null
+                              : (details) {
+                                  _lastDoubleTapPointerKind = details.kind;
+                                  final width = MediaQuery.sizeOf(
+                                    context,
+                                  ).width;
+                                  _lastDoubleTapFraction = width > 0
+                                      ? details.globalPosition.dx / width
+                                      : null;
+                                },
+                          onDoubleTap: (playerController.panel.lockPanel)
+                              ? null
+                              : () {
+                                  _handleDoubleTap(
+                                    _lastDoubleTapPointerKind ??
+                                        _lastTapPointerKind,
+                                  );
+                                  _lastDoubleTapPointerKind = null;
+                                  _lastTapPointerKind = null;
+                                },
+                          onLongPressStart: (_) {
+                            if (playerController.panel.lockPanel) {
+                              return;
+                            }
+                            // Batch 305 (#19): customized
+                            // long-press runs its action;
+                            // speedBoost (and uncustomized)
+                            // keeps the hold-to-boost.
+                            final action = PlayerGestures.customMap()
+                                ?.actionFor(PlayerGesture.longPress);
+                            if (action != null &&
+                                action != PlayerGestureAction.speedBoost) {
+                              _runGestureAction(action);
+                              return;
+                            }
+                            setState(() {
+                              playerController.panel.showPlaySpeed = true;
+                            });
+                            lastPlayerSpeed =
+                                playerController.playback.playerSpeed;
+                            setPlaybackSpeed(
+                              longPressPlaySpeed,
+                              remember: false,
+                            );
+                          },
+                          onLongPressEnd: (_) {
+                            if (playerController.panel.lockPanel) {
+                              return;
+                            }
+                            final action = PlayerGestures.customMap()
+                                ?.actionFor(PlayerGesture.longPress);
+                            if (action != null &&
+                                action != PlayerGestureAction.speedBoost) {
+                              return;
+                            }
+                            setState(() {
+                              playerController.panel.showPlaySpeed = false;
+                            });
+                            setPlaybackSpeed(lastPlayerSpeed, remember: false);
+                          },
+                          child: Container(
+                            color: Colors.transparent,
+                            width: double.infinity,
+                            height: double.infinity,
+                          ),
                         ),
                       ),
                       // Batch 18: isolate the danmaku canvas —
@@ -2200,43 +2231,55 @@ class _PlayerItemState extends State<PlayerItem>
                       (Platform.isAndroid &&
                               (videoPageController.isPip || _pipEnterRequested))
                           ? const SizedBox.shrink()
-                          : PlayerItemPanel(
-                              fillsWindow: widget.fillsWindow,
-                              playerController: playerController,
-                              videoPageController: videoPageController,
-                              onBackPressed: widget.onBackPressed,
-                              setPlaybackSpeed: setPlaybackSpeed,
-                              showDanmakuSwitch: showDanmakuSwitch,
-                              onToggleSidePanel: widget.onToggleSidePanel,
-                              handleFullscreen: handleFullscreen,
-                              enterAndroidPictureInPicture:
-                                  enterAndroidPictureInPicture,
-                              handleProgressBarDragStart:
-                                  handleProgressBarDragStart,
-                              handleProgressBarDragEnd:
-                                  handleProgressBarDragEnd,
-                              handleSuperResolutionChange:
-                                  handleSuperResolutionChange,
-                              onNextEpisode: () => handlePreNextEpisode('next'),
-                              panelVisibilityController:
-                                  _panelVisibilityController,
-                              keyboardFocus: widget.keyboardFocus,
-                              acquirePlayerPanelHold: acquirePlayerPanelHold,
-                              onMenuVisibilityChanged:
-                                  _handlePlayerMenuVisibilityChanged,
-                              handleDanmaku: handleDanmaku,
-                              showVideoInfo: showVideoInfo,
-                              showSyncPlayPanel: showSyncPlayPanel,
-                              pauseForTimedShutdown:
-                                  widget.pauseForTimedShutdown,
-                              disableAnimations: widget.disableAnimations,
-                              showSourceSwitch: widget.onSwitchSource,
-                              handleScreenShot: handleScreenshot,
-                              handleRecordGif: handleRecordGif,
-                              showScreenshotCandidates:
-                                  showScreenshotCandidates,
-                              skipOP: skipOP,
-                              changeEpisode: widget.changeEpisode,
+                          // Batch 346: the player is a dark
+                          // surface; scope the immersive dark
+                          // theme to the panel so its menus,
+                          // HUDs and every sheet/dialog launched
+                          // from it (cast, queue, tracks,
+                          // danmaku settings, PiP, skip editor)
+                          // stop inheriting the light app theme.
+                          : Theme(
+                              data: immersiveHomeTheme(Theme.of(context)),
+                              child: PlayerItemPanel(
+                                key: _panelKey,
+                                fillsWindow: widget.fillsWindow,
+                                playerController: playerController,
+                                videoPageController: videoPageController,
+                                onBackPressed: widget.onBackPressed,
+                                setPlaybackSpeed: setPlaybackSpeed,
+                                showDanmakuSwitch: showDanmakuSwitch,
+                                onToggleSidePanel: widget.onToggleSidePanel,
+                                handleFullscreen: handleFullscreen,
+                                enterAndroidPictureInPicture:
+                                    enterAndroidPictureInPicture,
+                                handleProgressBarDragStart:
+                                    handleProgressBarDragStart,
+                                handleProgressBarDragEnd:
+                                    handleProgressBarDragEnd,
+                                handleSuperResolutionChange:
+                                    handleSuperResolutionChange,
+                                onNextEpisode: () =>
+                                    handlePreNextEpisode('next'),
+                                panelVisibilityController:
+                                    _panelVisibilityController,
+                                keyboardFocus: widget.keyboardFocus,
+                                acquirePlayerPanelHold: acquirePlayerPanelHold,
+                                onMenuVisibilityChanged:
+                                    _handlePlayerMenuVisibilityChanged,
+                                handleDanmaku: handleDanmaku,
+                                showVideoInfo: showVideoInfo,
+                                showSyncPlayPanel: showSyncPlayPanel,
+                                pauseForTimedShutdown:
+                                    widget.pauseForTimedShutdown,
+                                disableAnimations: widget.disableAnimations,
+                                showSourceSwitch: widget.onSwitchSource,
+                                handleScreenShot: handleScreenshot,
+                                handleRecordGif: handleRecordGif,
+                                showScreenshotCandidates:
+                                    showScreenshotCandidates,
+                                skipOP: skipOP,
+                                changeEpisode: widget.changeEpisode,
+                              ),
                             ),
                       ValueListenableBuilder<int?>(
                         valueListenable: _nextCountdownSeconds,
@@ -2345,8 +2388,7 @@ class _PlayerItemState extends State<PlayerItem>
                                       // uncustomized is the
                                       // legacy left-brightness /
                                       // right-volume split.
-                                      final custom =
-                                          PlayerGestures.customMap();
+                                      final custom = PlayerGestures.customMap();
                                       final zoneAction = custom?.actionFor(
                                         tapPosition < sectionWidth
                                             ? PlayerGesture.verticalLeft
@@ -2360,8 +2402,7 @@ class _PlayerItemState extends State<PlayerItem>
                                           zoneAction == null
                                           ? tapPosition < sectionWidth
                                           : zoneAction ==
-                                                PlayerGestureAction
-                                                    .brightness;
+                                                PlayerGestureAction.brightness;
 
                                       if (adjustBrightness) {
                                         playerController
@@ -2422,15 +2463,13 @@ class _PlayerItemState extends State<PlayerItem>
                       LiveTranslateOverlay(playerController: playerController),
                       // Batch 298 (#8): floating subtitle
                       // window bridge (paints nothing).
-                      SubtitleOverlayBridge(
-                          playerController: playerController),
+                      SubtitleOverlayBridge(playerController: playerController),
                       // Batch 314 (#29): lock-screen subtitle
                       // line bridge (paints nothing).
                       LockScreenSubtitleBridge(
                         playerController: playerController,
                         episodeLabel: () {
-                          final selection =
-                              videoPageController.playbackEpisode;
+                          final selection = videoPageController.playbackEpisode;
                           return videoPageController
                                   .resolveEpisode(selection)
                                   ?.displayTitle ??

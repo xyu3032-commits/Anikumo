@@ -1,13 +1,12 @@
 import 'package:dio/dio.dart';
 
-import 'package:anikumo/services/ai/ai_assistant.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 
 /// B328 (#19): AI 选集导演 — recommends where to start,
 /// what may be skipped and must-watch episodes, riding
-/// the existing assistant rotation (user key → relay →
-/// FreeAI → vireonix direct). Evidence is only episode
+/// the existing assistant channel (user key → app relay,
+/// Slexer DeepSeek only). Evidence is only episode
 /// count/titles, synopsis, rating and watch progress;
 /// with no evidence AI is never called and nothing is
 /// fabricated. AI failure degrades to a labelled local

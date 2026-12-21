@@ -4,6 +4,7 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/film_features.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 232: the film zone's feature repository — the
 /// twin of the novel zone's (Batch 158). Optional
@@ -114,7 +115,7 @@ class _FilmFeatureRepoPageState extends State<FilmFeatureRepoPage> {
       await FilmFeatures.fetchCatalog(url);
     } catch (e) {
       if (mounted) {
-        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('仓库不可用：{}', [friendlyError(e)]));
       }
       return;
     }
@@ -264,6 +265,7 @@ class _FilmFeatureRepoPageState extends State<FilmFeatureRepoPage> {
               leading: const Icon(AnikumoIcons.link, size: 20),
               title: Text(url, maxLines: 1, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
+                tooltip: S.t('删除'),
                 icon: const Icon(AnikumoIcons.delete_outline, size: 20),
                 onPressed: () async {
                   await FilmFeatures.removeRepo(url);

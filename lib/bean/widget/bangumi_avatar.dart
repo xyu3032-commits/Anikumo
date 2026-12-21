@@ -3,11 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/services/logging/logger.dart';
 
 class BangumiAvatar extends StatelessWidget {
-  const BangumiAvatar({
-    super.key,
-    required this.imageUrl,
-    this.radius,
-  });
+  const BangumiAvatar({super.key, required this.imageUrl, this.radius});
 
   final String imageUrl;
   final double? radius;
@@ -18,25 +14,23 @@ class BangumiAvatar extends StatelessWidget {
 
     return CachedNetworkImage(
       imageUrl: imageUrl,
+      // B348b: avatars render at radius size in long lists;
+      // decode at display size, not the source's full size.
+      memCacheWidth:
+          ((radius ?? 20) * 2 * MediaQuery.devicePixelRatioOf(context)).round(),
       fadeInDuration: const Duration(milliseconds: 120),
       fadeOutDuration: const Duration(milliseconds: 120),
       imageBuilder: (context, provider) => _avatar(provider),
       placeholder: (context, url) => _fallback(),
       errorWidget: (context, url, error) => _fallback(),
       errorListener: (error) {
-        AnikumoLogger().w(
-          'BangumiAvatar: image load failed',
-          error: error,
-        );
+        AnikumoLogger().w('BangumiAvatar: image load failed', error: error);
       },
     );
   }
 
   Widget _avatar(ImageProvider<Object> provider) {
-    return CircleAvatar(
-      radius: radius,
-      backgroundImage: provider,
-    );
+    return CircleAvatar(radius: radius, backgroundImage: provider);
   }
 
   Widget _fallback() {

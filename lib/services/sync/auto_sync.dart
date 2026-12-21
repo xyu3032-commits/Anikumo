@@ -41,7 +41,10 @@ abstract final class AutoSyncService {
   }) {
     if (!enabled) return false;
     if (lastMs <= 0) return true;
-    final intervalMs = intervalHours * Duration.millisecondsPerHour;
+    // B348: a corrupt/zero interval must not make every
+    // 30-minute re-check a full sync (retry storm).
+    final hours = intervalHours < 1 ? 1 : intervalHours;
+    final intervalMs = hours * Duration.millisecondsPerHour;
     return nowMs - lastMs >= intervalMs;
   }
 
@@ -72,11 +75,18 @@ abstract final class AutoSyncService {
     if (DownloadGate.blockedNow()) return false;
     _running = true;
     try {
-      await _run();
-      await GStorage.putSetting(
-        SettingsKeys.autoSyncLastMs,
-        DateTime.now().millisecondsSinceEpoch,
-      );
+      final reached = await _run();
+      // B348: stamp only when a leg actually reached its
+      // server (or none is configured). An offline run used
+      // to consume the whole interval (up to a day) before
+      // the next attempt; unstamped, the 30-minute periodic
+      // re-check retries once the network is back.
+      if (reached) {
+        await GStorage.putSetting(
+          SettingsKeys.autoSyncLastMs,
+          DateTime.now().millisecondsSinceEpoch,
+        );
+      }
       return true;
     } catch (e) {
       AnikumoLogger().w('AutoSync: run failed', error: e);
@@ -86,20 +96,27 @@ abstract final class AutoSyncService {
     }
   }
 
-  static Future<void> _run() async {
+  /// Returns true when at least one configured leg reached
+  /// its server, or no leg is configured at all.
+  static Future<bool> _run() async {
     var changed = 0;
+    var configured = false;
+    var reached = false;
     final conflicts = <String>[];
 
     // ---- WebDAV zone bundles ----
-    final webDavReady = GStorage.getSetting(SettingsKeys.webDavEnable) &&
+    final webDavReady =
+        GStorage.getSetting(SettingsKeys.webDavEnable) &&
         GStorage.getSetting(SettingsKeys.webDavURL).trim().isNotEmpty;
     if (webDavReady) {
+      configured = true;
       try {
         final webDav = WebDav();
         if (!webDav.initialized) await webDav.init();
         for (final zone in ZoneSyncService.zones) {
           try {
             final outcome = await webDav.syncZoneData(zone);
+            reached = true;
             switch (outcome) {
               case 'uploaded':
               case 'downloaded':
@@ -108,10 +125,7 @@ abstract final class AutoSyncService {
                 conflicts.add(ZoneSyncService.zoneLabel(zone));
             }
           } catch (e) {
-            AnikumoLogger().w(
-              'AutoSync: zone $zone failed',
-              error: e,
-            );
+            AnikumoLogger().w('AutoSync: zone $zone failed', error: e);
           }
         }
       } catch (e) {
@@ -122,6 +136,7 @@ abstract final class AutoSyncService {
     // ---- GitHub (signed-in only) ----
     String? githubOutcome;
     if (GithubSync.connected && GithubSync.syncRepo.isNotEmpty) {
+      configured = true;
       try {
         githubOutcome = await GithubSync.syncNow(
           // An automatic run never applies a newer
@@ -137,9 +152,7 @@ abstract final class AutoSyncService {
     if (conflicts.isNotEmpty) {
       await NotificationInbox.record(
         title: S.t('自动同步发现冲突'),
-        body: S.f('{}出现同步冲突，请到 WebDAV 同步页的冲突页处理', [
-          conflicts.join('、'),
-        ]),
+        body: S.f('{}出现同步冲突，请到 WebDAV 同步页的冲突页处理', [conflicts.join('、')]),
         category: 'sync',
       );
     }
@@ -151,11 +164,13 @@ abstract final class AutoSyncService {
       );
     }
     if (githubOutcome != null) {
+      reached = true;
       await NotificationInbox.record(
         title: S.t('自动同步完成'),
         body: S.f('GitHub：{}', [githubOutcome]),
         category: 'sync',
       );
     }
+    return !configured || reached;
   }
 }

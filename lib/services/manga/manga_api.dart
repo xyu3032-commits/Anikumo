@@ -79,8 +79,7 @@ class MangaApi {
     String keyword, {
     int limit = 30,
     int page = 1,
-  }) =>
-      searchMangaFor(active, keyword, limit: limit, page: page);
+  }) => searchMangaFor(active, keyword, limit: limit, page: page);
 
   /// Batch 97: search ONE chosen source (the search page's
   /// free source switching). Same memo and hard cap as the
@@ -171,29 +170,23 @@ class MangaApi {
     final primary = legs.first;
     bool legUseful(List<MangaItem> leg) =>
         leg.any((item) => _titleMatchesQuery(item.title, keyword));
-    final switchNeeded = primary.isNotEmpty &&
+    final switchNeeded =
+        primary.isNotEmpty &&
         keyword.trim().isNotEmpty &&
         !legUseful(primary) &&
         legs.skip(1).any(legUseful);
     final seen = <String>{};
     List<MangaItem> dedupe(Iterable<MangaItem> items) => [
-          for (final item in items)
-            if (seen.add(item.storageKey)) item,
-        ];
+      for (final item in items)
+        if (seen.add(item.storageKey)) item,
+    ];
     if (!switchNeeded) {
-      return dedupe([
-        for (final leg in legs) ...leg,
-      ]).take(limit).toList();
+      return dedupe([for (final leg in legs) ...leg]).take(limit).toList();
     }
-    final head = dedupe([
-      for (final leg in legs.skip(1)) ...leg,
-    ]);
+    final head = dedupe([for (final leg in legs.skip(1)) ...leg]);
     final tail = dedupe(primary).take(6).toList();
     final headBudget = limit - tail.length;
-    return [
-      ...head.take(headBudget < 0 ? 0 : headBudget),
-      ...tail,
-    ];
+    return [...head.take(headBudget < 0 ? 0 : headBudget), ...tail];
   }
 
   /// Title-vs-query relevance for the auto-switch decision:
@@ -206,9 +199,7 @@ class MangaApi {
     String normalize(String value) => value
         .toLowerCase()
         .replaceAll(
-          RegExp(
-            '[\\s·・、,，.。!！?？:：;；"“”\'「」『』()（）\\[\\]【】\\-—~～]',
-          ),
+          RegExp('[\\s·・、,，.。!！?？:：;；"“”\'「」『』()（）\\[\\]【】\\-—~～]'),
           '',
         )
         .trim();
@@ -227,13 +218,12 @@ class MangaApi {
     String keyword, {
     int limit = 24,
     void Function(List<MangaItem> merged)? onPartial,
-  }) =>
-      _searchMangaLegs(
-        crossSearchSources(),
-        keyword,
-        limit: limit,
-        onPartial: onPartial,
-      );
+  }) => _searchMangaLegs(
+    crossSearchSources(),
+    keyword,
+    limit: limit,
+    onPartial: onPartial,
+  );
 
   /// The 「更多搜索」 widening (batch 75): every installed
   /// source NOT in [excludeIds], in parallel, no trio cap.
@@ -504,7 +494,9 @@ class MangaApi {
     final key = source.id;
     final cached = _tagsCache.get(key);
     if (cached != null) return cached;
-    final result = await source.tags();
+    // B348: no budget — a wedged tags() held the caller
+    // (and its spinner) indefinitely, unlike popular/updated.
+    final result = await source.tags().timeout(const Duration(seconds: 30));
     if (result.isNotEmpty) _tagsCache.put(key, result);
     return result;
   }
@@ -513,7 +505,11 @@ class MangaApi {
     String tagId, {
     int limit = 30,
     int page = 1,
-  }) => active.byTag(tagId, limit: limit, page: page);
+  }) =>
+      // B348: same 30 s budget as the other facade calls.
+      active
+          .byTag(tagId, limit: limit, page: page)
+          .timeout(const Duration(seconds: 30));
 
   /// [fresh] bypasses (and refreshes) the memo — the favorites
   /// new-chapter check uses it so badges never lag the cache.
@@ -657,8 +653,7 @@ class MangaApi {
     final watch = Stopwatch()..start();
     try {
       final result = await retryTransient(
-        () =>
-            source.pages(manga, chapter).timeout(const Duration(seconds: 60)),
+        () => source.pages(manga, chapter).timeout(const Duration(seconds: 60)),
       );
       MangaSourceHealth.record(
         source.id,

@@ -91,6 +91,9 @@ class _InfoPageState extends State<InfoPage>
   bool staffQueryTimeout = false;
   bool staffIsEmpty = false;
   bool _showBangumiInfoSkeleton = false;
+  // B347: rating entry awaits a collect sync before the
+  // dialog opens; a second tap duplicated both.
+  bool _openingReviewEditor = false;
 
   bool get _isShowingBangumiInfoSkeleton =>
       infoController.isLoading || _showBangumiInfoSkeleton;
@@ -201,6 +204,16 @@ class _InfoPageState extends State<InfoPage>
   }
 
   Future<void> _openReviewEditor() async {
+    if (_openingReviewEditor) return;
+    _openingReviewEditor = true;
+    try {
+      await _openReviewEditorOnce();
+    } finally {
+      _openingReviewEditor = false;
+    }
+  }
+
+  Future<void> _openReviewEditorOnce() async {
     final token = GStorage.getSetting(
       SettingsKeys.bangumiAccessToken,
     ).toString().trim();
@@ -442,6 +455,8 @@ class _InfoPageState extends State<InfoPage>
                           infoController.bangumiItem.nameCn == ''
                               ? infoController.bangumiItem.name
                               : infoController.bangumiItem.nameCn,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
                     ),
@@ -449,12 +464,13 @@ class _InfoPageState extends State<InfoPage>
                   automaticallyImplyLeading: false,
                   scrolledUnderElevation: 0.0,
                   leading: EmbeddedNativeControlArea(
-                    child: IconButton(
-                      tooltip: S.t('返回'),
-                      onPressed: () {
-                        context.maybePop();
-                      },
-                      icon: Icon(AnikumoIcons.arrow_back),
+                    child: ImmersiveIconBackdrop(
+                      child: IconButton(
+                        padding: EdgeInsets.zero,
+                        tooltip: S.t('返回'),
+                        onPressed: () => context.maybePop(),
+                        icon: Icon(AnikumoIcons.arrow_back),
+                      ),
                     ),
                   ),
                   actions: [
@@ -468,63 +484,85 @@ class _InfoPageState extends State<InfoPage>
                     // Batch 303 (#5): 前情提要, bounded by
                     // the watched episode count.
                     EmbeddedNativeControlArea(
-                      child: IconButton(
-                        tooltip: S.t('前情提要'),
-                        onPressed: () => EpisodeRecapSheet.show(
-                          context,
-                          bangumiItem: infoController.bangumiItem,
-                          watchedEpisodes:
-                              latestOnlineHistory(
-                                GStorage.histories.values,
-                                infoController.bangumiItem.id,
-                              )?.lastWatchEpisode ??
-                              0,
+                      child: ImmersiveIconBackdrop(
+                        child: IconButton(
+                          tooltip: S.t('前情提要'),
+                          onPressed: () => EpisodeRecapSheet.show(
+                            context,
+                            bangumiItem: infoController.bangumiItem,
+                            watchedEpisodes:
+                                latestOnlineHistory(
+                                  GStorage.histories.values,
+                                  infoController.bangumiItem.id,
+                                )?.lastWatchEpisode ??
+                                0,
+                          ),
+                          icon: const Icon(AnikumoIcons.history_rounded),
+                          style: IconButton.styleFrom(
+                            foregroundColor: ImmersivePalette.ink,
+                          ),
                         ),
-                        icon: const Icon(AnikumoIcons.history_rounded),
                       ),
                     ),
                     // B328 (#19): AI 选集导演.
                     EmbeddedNativeControlArea(
-                      child: IconButton(
-                        tooltip: S.t('AI 选集导演'),
-                        onPressed: () => EpisodeDirectorSheet.show(
-                          context,
-                          bangumiItem: infoController.bangumiItem,
-                          watchedEpisodes:
-                              latestOnlineHistory(
-                                GStorage.histories.values,
-                                infoController.bangumiItem.id,
-                              )?.lastWatchEpisode ??
-                              0,
+                      child: ImmersiveIconBackdrop(
+                        child: IconButton(
+                          tooltip: S.t('AI 选集导演'),
+                          onPressed: () => EpisodeDirectorSheet.show(
+                            context,
+                            bangumiItem: infoController.bangumiItem,
+                            watchedEpisodes:
+                                latestOnlineHistory(
+                                  GStorage.histories.values,
+                                  infoController.bangumiItem.id,
+                                )?.lastWatchEpisode ??
+                                0,
+                          ),
+                          icon: const Icon(AnikumoIcons.movie_filter_rounded),
+                          style: IconButton.styleFrom(
+                            foregroundColor: ImmersivePalette.ink,
+                          ),
                         ),
-                        icon: const Icon(AnikumoIcons.movie_filter_rounded),
                       ),
                     ),
                     // Batch 311 (#10): OP/ED theme songs + 识曲.
                     EmbeddedNativeControlArea(
-                      child: IconButton(
-                        tooltip: S.t('主题曲'),
-                        onPressed: () => ThemeSongsSheet.show(
-                          context,
-                          bangumiItem: infoController.bangumiItem,
+                      child: ImmersiveIconBackdrop(
+                        child: IconButton(
+                          tooltip: S.t('主题曲'),
+                          onPressed: () => ThemeSongsSheet.show(
+                            context,
+                            bangumiItem: infoController.bangumiItem,
+                          ),
+                          icon: const Icon(AnikumoIcons.music_note_rounded),
+                          style: IconButton.styleFrom(
+                            foregroundColor: ImmersivePalette.ink,
+                          ),
                         ),
-                        icon: const Icon(AnikumoIcons.music_note_rounded),
                       ),
                     ),
                     // Batch 305 (#23): add to comparison.
                     EmbeddedNativeControlArea(
-                      child: IconButton(
-                        tooltip: S.t('加入对比'),
-                        onPressed: () => addToCompare(
-                          context,
-                          compareEntryForAnime(infoController.bangumiItem),
+                      child: ImmersiveIconBackdrop(
+                        child: IconButton(
+                          tooltip: S.t('加入对比'),
+                          onPressed: () => addToCompare(
+                            context,
+                            compareEntryForAnime(infoController.bangumiItem),
+                          ),
+                          icon: const Icon(AnikumoIcons.balance_rounded),
+                          style: IconButton.styleFrom(
+                            foregroundColor: ImmersivePalette.ink,
+                          ),
                         ),
-                        icon: const Icon(AnikumoIcons.balance_rounded),
                       ),
                     ),
                     EmbeddedNativeControlArea(
-                      child: InfoActionsMenu(
-                        bangumiItem: infoController.bangumiItem,
+                      child: ImmersiveIconBackdrop(
+                        child: InfoActionsMenu(
+                          bangumiItem: infoController.bangumiItem,
+                        ),
                       ),
                     ),
                     if (isDesktop() && !showWindowButton)
@@ -718,19 +756,16 @@ class _InfoHeaderBackground extends StatelessWidget {
                 fadeOutDuration: Duration.zero,
               ),
             ),
-            const DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    Color(0x8C0B0B10),
-                    Color(0x000B0B10),
-                    Color(0x660B0B10),
-                    ImmersivePalette.background,
-                  ],
-                  stops: [0, 0.28, 0.72, 1],
-                ),
+            // B340: near-opaque scrim behind the whole
+            // title/metadata band (device screenshot:
+            // bright cover washed the text out).
+            const Positioned.fill(
+              child: ImmersiveDetailScrim(
+                topOpacity: 0.80,
+                midOpacity: 0.66,
+                bottomOpacity: 0.98,
+                midStop: 0.40,
+                bottomStart: 0.68,
               ),
             ),
           ],

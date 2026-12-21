@@ -18,6 +18,7 @@ import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/cross_zone/cross_zone_library.dart';
 import 'package:anikumo/pages/popular/immersive_home_widgets.dart';
 import 'package:anikumo/bean/widget/zone_switcher.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 205: 首页 （精选）. The 电视剧 / 电影 toggle switches
 /// the whole shelf: a rotating banner plus rails by 最新 /
@@ -505,7 +506,7 @@ class _FilmHomeTabState extends State<FilmHomeTab> {
         publish();
       }
     } catch (e) {
-      _errors[kind] = S.f('加载失败：{}', [e]);
+      _errors[kind] = S.f('加载失败：{}', [friendlyError(e)]);
     } finally {
       _loading.remove(kind);
       if (mounted) {

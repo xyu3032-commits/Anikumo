@@ -91,6 +91,74 @@ List<String> novelCookieJarHosts(String url) {
   return [host];
 }
 
+/// B346: chrome theme derived from the paper theme. Only the
+/// body text/background used to follow the reader theme — with
+/// 夜间 (#121212) under a light app theme the AppBar, chapter
+/// bar, TTS strip, error/tail text and every sheet stayed light
+/// (and vice versa for 纸黄 under a dark app theme). Brightness,
+/// surface/onSurface, app-bar, sheet and dialog colors now all
+/// come from the paper; the app accent (primary) is kept.
+ThemeData novelReaderChromeTheme(ThemeData base, NovelReaderTheme? reader) {
+  if (reader == null) return base;
+  final dark = reader.background.computeLuminance() < 0.5;
+  final scheme =
+      ColorScheme.fromSeed(
+        seedColor: base.colorScheme.primary,
+        brightness: dark ? Brightness.dark : Brightness.light,
+      ).copyWith(
+        primary: base.colorScheme.primary,
+        onPrimary: base.colorScheme.onPrimary,
+        surface: reader.background,
+        onSurface: reader.foreground,
+        surfaceContainerLowest: reader.background,
+        surfaceContainerLow: reader.background,
+        surfaceContainer: Color.alphaBlend(
+          reader.foreground.withValues(alpha: 0.05),
+          reader.background,
+        ),
+        surfaceContainerHigh: Color.alphaBlend(
+          reader.foreground.withValues(alpha: 0.08),
+          reader.background,
+        ),
+        surfaceContainerHighest: Color.alphaBlend(
+          reader.foreground.withValues(alpha: 0.12),
+          reader.background,
+        ),
+        onSurfaceVariant: reader.foreground.withValues(alpha: 0.75),
+        outline: reader.foreground.withValues(alpha: 0.55),
+        outlineVariant: reader.foreground.withValues(alpha: 0.25),
+      );
+  return base.copyWith(
+    brightness: dark ? Brightness.dark : Brightness.light,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: reader.background,
+    canvasColor: reader.background,
+    textTheme: base.textTheme.apply(
+      bodyColor: reader.foreground,
+      displayColor: reader.foreground,
+    ),
+    iconTheme: base.iconTheme.copyWith(color: reader.foreground),
+    appBarTheme: base.appBarTheme.copyWith(
+      backgroundColor: reader.background,
+      foregroundColor: reader.foreground,
+      surfaceTintColor: Colors.transparent,
+    ),
+    bottomSheetTheme: base.bottomSheetTheme.copyWith(
+      backgroundColor: reader.background,
+      surfaceTintColor: Colors.transparent,
+    ),
+    dialogTheme: base.dialogTheme.copyWith(
+      backgroundColor: reader.background,
+      surfaceTintColor: Colors.transparent,
+    ),
+    popupMenuTheme: base.popupMenuTheme.copyWith(
+      color: reader.background,
+      surfaceTintColor: Colors.transparent,
+    ),
+    dividerTheme: base.dividerTheme.copyWith(color: scheme.outlineVariant),
+  );
+}
+
 /// The novel reader: a scrolling page of text paragraphs
 /// and inline images, chapter by chapter.
 class NovelReaderPage extends StatefulWidget {
@@ -121,7 +189,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   List<NovelBlock> _blocks = const [];
   bool _loading = true;
   String? _fontFamily;
-  List<NovelPurificationRule> _purificationRules = loadMergedPurificationRules();
+  List<NovelPurificationRule> _purificationRules =
+      loadMergedPurificationRules();
   final Map<int, NovelPurifiedText> _displayText = {};
 
   NovelPurifiedText _purified(int index, String source) =>
@@ -129,6 +198,19 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
         index,
         () => NovelPurification.apply(source, _purificationRules),
       );
+
+  /// B346: the active paper theme (same rule as build), so
+  /// sheets/dialogs launched from the State context — above the
+  /// page Theme — can re-wrap in the reader's colors.
+  NovelReaderTheme? get _readerTheme =>
+      NovelFeatures.isInstalled(NovelFeatures.readerThemesId)
+      ? NovelReaderTheme.byId(
+          GStorage.getSetting(SettingsKeys.novelReaderTheme),
+        )
+      : null;
+
+  ThemeData get _chromeTheme =>
+      novelReaderChromeTheme(Theme.of(context), _readerTheme);
 
   Future<void> _reloadFont() async {
     final family = await NovelFonts.loadSelected();
@@ -172,34 +254,39 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.8,
       ),
-      builder: (_) => NovelSelectionSheet(
-        text: display.text,
-        onHighlight: (start, end) async {
-          final range = display.sourceRange(start, end);
-          if (range == null) return;
-          await NovelHighlights.add(
-            key,
-            NovelHighlight(
-              id: DateTime.now().microsecondsSinceEpoch.toString(),
+      // B346: sheet follows the paper theme (dict sheet launched
+      // from inside inherits this wrap).
+      builder: (_) => Theme(
+        data: _chromeTheme,
+        child: NovelSelectionSheet(
+          text: display.text,
+          onHighlight: (start, end) async {
+            final range = display.sourceRange(start, end);
+            if (range == null) return;
+            await NovelHighlights.add(
+              key,
+              NovelHighlight(
+                id: DateTime.now().microsecondsSinceEpoch.toString(),
+                bookTitle: bookTitle,
+                chapterUrl: chapter.url,
+                chapterTitle: chapter.title,
+                blockIndex: blockIndex,
+                start: range.start,
+                end: range.end,
+                quote: source.substring(range.start, range.end),
+                selectedText: display.text.substring(start, end),
+              ),
+            );
+            if (mounted) setState(() {});
+          },
+          onAddVocabulary: (start, end) => NovelVocabulary.add(
+            NovelVocabularyEntry(
+              word: display.text.substring(start, end).trim(),
+              context: NovelVocabulary.contextAround(display.text, start, end),
               bookTitle: bookTitle,
-              chapterUrl: chapter.url,
               chapterTitle: chapter.title,
-              blockIndex: blockIndex,
-              start: range.start,
-              end: range.end,
-              quote: source.substring(range.start, range.end),
-              selectedText: display.text.substring(start, end),
+              addedAtMs: DateTime.now().millisecondsSinceEpoch,
             ),
-          );
-          if (mounted) setState(() {});
-        },
-        onAddVocabulary: (start, end) => NovelVocabulary.add(
-          NovelVocabularyEntry(
-            word: display.text.substring(start, end).trim(),
-            context: NovelVocabulary.contextAround(display.text, start, end),
-            bookTitle: bookTitle,
-            chapterTitle: chapter.title,
-            addedAtMs: DateTime.now().millisecondsSinceEpoch,
           ),
         ),
       ),
@@ -291,6 +378,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   // Batch 315 (#35): selected voice preset + its lane note.
   String _ttsPresetId = '';
   String _ttsPresetNote = '';
+  // B347: cached voice-list future — created in build it
+  // refetched on every sheet rebuild, and loading/error
+  // both rendered as "no voices available".
+  Future<List<Map<String, String>>>? _ttsVoicesFuture;
 
   // Batch 251: reader chrome auto-hide — the app bar
   // and chapter bar used to be on screen for the whole
@@ -518,21 +609,24 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   Future<void> _pickTtsSleep() async {
     final choice = await showDialog<String>(
       context: context,
-      builder: (ctx) => SimpleDialog(
-        title: Text(S.t('定时关闭朗读')),
-        children: [
-          for (final (value, label) in [
-            ('off', S.t('关闭定时')),
-            ('chapter', S.t('读完本章停')),
-            ('15', S.t('15 分钟后停')),
-            ('30', S.t('30 分钟后停')),
-            ('60', S.t('60 分钟后停')),
-          ])
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, value),
-              child: Text(label),
-            ),
-        ],
+      builder: (ctx) => Theme(
+        data: _chromeTheme,
+        child: SimpleDialog(
+          title: Text(S.t('定时关闭朗读')),
+          children: [
+            for (final (value, label) in [
+              ('off', S.t('关闭定时')),
+              ('chapter', S.t('读完本章停')),
+              ('15', S.t('15 分钟后停')),
+              ('30', S.t('30 分钟后停')),
+              ('60', S.t('60 分钟后停')),
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, value),
+                child: Text(label),
+              ),
+          ],
+        ),
       ),
     );
     if (choice == null || !mounted) return;
@@ -610,8 +704,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     if (verification == null) return;
     final solved = await showDialog<bool>(
       context: context,
-      builder: (_) =>
-          NovelVerificationDialog(item: _item, verification: verification),
+      builder: (_) => Theme(
+        data: _chromeTheme,
+        child: NovelVerificationDialog(item: _item, verification: verification),
+      ),
     );
     if (solved == true && mounted) {
       await _load();
@@ -906,43 +1002,62 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     _load();
   }
 
-  void _showChapterList() {
-    showModalBottomSheet<void>(
+  void _showChapterList() async {
+    // B346: opened at chapter 1 every time (a reader at chapter
+    // 500 had to scroll the whole list), inherited the app theme
+    // over the paper theme, and the last row sat under the
+    // gesture bar. ListTile rows are ~56dp; land a little above
+    // the current chapter so context is visible. Also reads the
+    // live _chapters (post source-switch), not the route args.
+    final controller = ScrollController(
+      initialScrollOffset: (_index * 56.0 - 112).clamp(0.0, double.infinity),
+    );
+    await showModalBottomSheet<void>(
       context: context,
-      builder: (context) => ListView.builder(
-        itemCount: _chapters.length,
-        itemBuilder: (context, index) => ListTile(
-          title: Text(
-            widget.args.chapters[index].title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+      builder: (context) => Theme(
+        data: _chromeTheme,
+        child: ListView.builder(
+          controller: controller,
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.paddingOf(context).bottom + 8,
           ),
-          selected: index == _index,
-          onTap: () {
-            Navigator.pop(context);
-            if (index != _index) {
-              _stopTts();
-              setState(() => _index = index);
-              _load();
-            }
-          },
+          itemCount: _chapters.length,
+          itemBuilder: (context, index) => ListTile(
+            title: Text(
+              _chapters[index].title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            selected: index == _index,
+            trailing: index == _index
+                ? const Icon(AnikumoIcons.check_rounded, size: 20)
+                : null,
+            onTap: () {
+              Navigator.pop(context);
+              if (index != _index) {
+                _stopTts();
+                setState(() => _index = index);
+                _load();
+              }
+            },
+          ),
         ),
       ),
     );
+    controller.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final baseTheme = Theme.of(context);
     final highlights = NovelHighlights.forBook(_item.storageKey);
     final fontSize = GStorage.getSetting(SettingsKeys.novelFontSize);
     // Batch 235 （排版主题 pack): the chosen paper theme,
     // only while the pack is installed.
-    final readerTheme = NovelFeatures.isInstalled(NovelFeatures.readerThemesId)
-        ? NovelReaderTheme.byId(
-            GStorage.getSetting(SettingsKeys.novelReaderTheme),
-          )
-        : null;
+    final readerTheme = _readerTheme;
+    // B346: chrome (AppBar/chapter bar/strips/tail/error) follows
+    // the paper theme, not just the body text.
+    final theme = novelReaderChromeTheme(baseTheme, readerTheme);
     // Batch 289 (#6): line height / paragraph spacing
     // overrides — unset follows the theme preset (or
     // the built-in 1.75 / 14 px), so an untouched
@@ -954,336 +1069,389 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     final paragraphSpacing = effectiveNovelParagraphSpacing(
       GStorage.getSetting(SettingsKeys.novelParagraphSpacing),
     );
-    return Scaffold(
-      backgroundColor: readerTheme?.background,
-      appBar: _chromeVisible
-          ? AppBar(
-              title: Text(
-                _chapter.title,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium,
-              ),
-              actions: [
-                PopupMenuButton<String>(
-                  tooltip: S.t('阅读设置'),
-                  onSelected: _readingTools,
-                  itemBuilder: (_) => [
-                    PopupMenuItem(
-                      value: 'highlights',
-                      child: Text(S.t('划线摘抄')),
-                    ),
-                    PopupMenuItem(value: 'rules', child: Text(S.t('小说净化规则'))),
-                    PopupMenuItem(value: 'fonts', child: Text(S.t('小说正文字体'))),
-                  ],
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        backgroundColor: readerTheme?.background,
+        appBar: _chromeVisible
+            ? AppBar(
+                title: Text(
+                  _chapter.title,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium,
                 ),
-                IconButton(
-                  icon: const Icon(AnikumoIcons.bookmark_outline),
-                  tooltip: S.t('书签与批注'),
-                  onPressed: _loading ? null : _showBookmarks,
-                ),
-                if (NovelFeatures.isInstalled(NovelFeatures.ttsId))
+                actions: [
+                  PopupMenuButton<String>(
+                    tooltip: S.t('阅读设置'),
+                    onSelected: _readingTools,
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'highlights',
+                        child: Text(S.t('划线摘抄')),
+                      ),
+                      PopupMenuItem(value: 'rules', child: Text(S.t('小说净化规则'))),
+                      PopupMenuItem(value: 'fonts', child: Text(S.t('小说正文字体'))),
+                    ],
+                  ),
                   IconButton(
-                    icon: Icon(
-                      _tts.speaking
-                          ? AnikumoIcons.stop_rounded
-                          : AnikumoIcons.volume_up_rounded,
-                    ),
-                    tooltip: _tts.speaking ? S.t('停止朗读') : S.t('朗读本章'),
-                    onPressed: _loading
-                        ? null
-                        : () => _tts.speaking ? _stopTts() : _speakChapter(),
+                    icon: const Icon(AnikumoIcons.bookmark_outline),
+                    tooltip: S.t('书签与批注'),
+                    onPressed: _loading ? null : _showBookmarks,
                   ),
-                // Batch 235 （听书定时关闭 pack): the timer button
-                // rides next to the TTS button it extends.
-                if (NovelFeatures.isInstalled(NovelFeatures.ttsId) &&
-                    NovelFeatures.isInstalled(NovelFeatures.ttsSleepId))
-                  IconButton(
-                    icon: Icon(
-                      AnikumoIcons.timer_rounded,
-                      color: (_ttsSleepAfterChapter || _ttsSleepTimer != null)
-                          ? theme.colorScheme.primary
-                          : null,
+                  if (NovelFeatures.isInstalled(NovelFeatures.ttsId))
+                    IconButton(
+                      icon: Icon(
+                        _tts.speaking
+                            ? AnikumoIcons.stop_rounded
+                            : AnikumoIcons.volume_up_rounded,
+                      ),
+                      tooltip: _tts.speaking ? S.t('停止朗读') : S.t('朗读本章'),
+                      onPressed: _loading
+                          ? null
+                          : () => _tts.speaking ? _stopTts() : _speakChapter(),
                     ),
-                    tooltip: S.t('定时关闭朗读'),
-                    onPressed: _tts.speaking ? _pickTtsSleep : null,
-                  ),
-              ],
-            )
-          : null,
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onTap: _toggleChrome,
-        child: _webViewMode && _webView != null
-            ? _webView!.build(context)
-            : _loading
-            ? const Center(child: CircularProgressIndicator())
-            : _errorText != null
-            ? Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  NovelErrorState(message: _errorText!, onRetry: _load),
-                  // Batch 197: a walled chapter with no
-                  // readable preview offers the
-                  // in-place solve here too.
-                  if (_verification != null)
-                    TextButton.icon(
-                      onPressed: _promptVerification,
-                      icon: const Icon(AnikumoIcons.password_rounded, size: 18),
-                      label: Text(S.t('输入验证码')),
+                  // Batch 235 （听书定时关闭 pack): the timer button
+                  // rides next to the TTS button it extends.
+                  if (NovelFeatures.isInstalled(NovelFeatures.ttsId) &&
+                      NovelFeatures.isInstalled(NovelFeatures.ttsSleepId))
+                    IconButton(
+                      icon: Icon(
+                        AnikumoIcons.timer_rounded,
+                        color: (_ttsSleepAfterChapter || _ttsSleepTimer != null)
+                            ? theme.colorScheme.primary
+                            : null,
+                      ),
+                      tooltip: S.t('定时关闭朗读'),
+                      onPressed: _tts.speaking ? _pickTtsSleep : null,
                     ),
-                  TextButton.icon(
-                    onPressed: () {
-                      _forcedWebViewIndex = _index;
-                      _load();
-                    },
-                    icon: const Icon(AnikumoIcons.public, size: 18),
-                    label: Text(S.t('用网页模式打开本章（图片章常用）')),
-                  ),
-                  TextButton.icon(
-                    onPressed: _switchingSource ? null : _switchSource,
-                    icon: const Icon(AnikumoIcons.swap_horiz, size: 18),
-                    label: Text(
-                      _switchingSource ? S.t('正在换源…') : S.t('换个书源继续读'),
-                    ),
-                  ),
                 ],
               )
-            // Batch 73: landscape/wide screens cap the
-            // reading column and center it — full-width
-            // lines at ~900dp are hard to track back
-            // across. Portrait phones are narrower than
-            // the cap and see no change.
-            : Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 760),
-                  child: ListView.builder(
-                    // A fresh scrollable per chapter: the new
-                    // chapter always starts at the top.
-                    key: ValueKey(_index),
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                    // Batch 184: the tail exists only when the
-                    // chapter-end state says so (see
-                    // novelChapterTail) — never as an
-                    // unconditional +1.
-                    itemCount:
-                        _blocks.length +
-                        (novelChapterTail(
-                                  hasContent: novelBlocksHaveContent(_blocks),
-                                  possiblyTruncated: _possiblyTruncated,
-                                  verificationRequired: _verificationRequired,
-                                ) ==
-                                NovelChapterTail.none
-                            ? 0
-                            : 1),
-                    itemBuilder: (context, index) {
-                      if (index == _blocks.length) {
-                        final tail = novelChapterTail(
-                          hasContent: novelBlocksHaveContent(_blocks),
-                          possiblyTruncated: _possiblyTruncated,
-                          verificationRequired: _verificationRequired,
-                        );
-                        // Batch 195: a walled chapter's tail is
-                        // an explanation plus the way through —
-                        // the web view, where the site's check
-                        // can actually be completed.
-                        if (tail == NovelChapterTail.verification) {
+            : null,
+        body: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onTap: _toggleChrome,
+          child: _webViewMode && _webView != null
+              ? _webView!.build(context)
+              : _loading
+              ? const Center(child: CircularProgressIndicator())
+              : _errorText != null
+              // B346: scrollable — long errors + 3 actions
+              // overflowed landscape height in a fixed Column.
+              ? LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight,
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          NovelErrorState(message: _errorText!, onRetry: _load),
+                          // Batch 197: a walled chapter with no
+                          // readable preview offers the
+                          // in-place solve here too.
+                          if (_verification != null)
+                            TextButton.icon(
+                              onPressed: _promptVerification,
+                              icon: const Icon(
+                                AnikumoIcons.password_rounded,
+                                size: 18,
+                              ),
+                              label: Text(S.t('输入验证码')),
+                            ),
+                          TextButton.icon(
+                            onPressed: () {
+                              _forcedWebViewIndex = _index;
+                              _load();
+                            },
+                            icon: const Icon(AnikumoIcons.public, size: 18),
+                            label: Text(S.t('用网页模式打开本章（图片章常用）')),
+                          ),
+                          TextButton.icon(
+                            onPressed: _switchingSource ? null : _switchSource,
+                            icon: const Icon(AnikumoIcons.swap_horiz, size: 18),
+                            label: Text(
+                              _switchingSource ? S.t('正在换源…') : S.t('换个书源继续读'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              // Batch 73: landscape/wide screens cap the
+              // reading column and center it — full-width
+              // lines at ~900dp are hard to track back
+              // across. Portrait phones are narrower than
+              // the cap and see no change.
+              : Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 760),
+                    child: ListView.builder(
+                      // A fresh scrollable per chapter: the new
+                      // chapter always starts at the top.
+                      key: ValueKey(_index),
+                      controller: _scrollController,
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                      // Batch 184: the tail exists only when the
+                      // chapter-end state says so (see
+                      // novelChapterTail) — never as an
+                      // unconditional +1.
+                      itemCount:
+                          _blocks.length +
+                          (novelChapterTail(
+                                    hasContent: novelBlocksHaveContent(_blocks),
+                                    possiblyTruncated: _possiblyTruncated,
+                                    verificationRequired: _verificationRequired,
+                                  ) ==
+                                  NovelChapterTail.none
+                              ? 0
+                              : 1),
+                      itemBuilder: (context, index) {
+                        if (index == _blocks.length) {
+                          final tail = novelChapterTail(
+                            hasContent: novelBlocksHaveContent(_blocks),
+                            possiblyTruncated: _possiblyTruncated,
+                            verificationRequired: _verificationRequired,
+                          );
+                          // Batch 195: a walled chapter's tail is
+                          // an explanation plus the way through —
+                          // the web view, where the site's check
+                          // can actually be completed.
+                          if (tail == NovelChapterTail.verification) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 24),
+                              child: Column(
+                                children: [
+                                  Text(
+                                    S.t('— 源站要求完成验证后才能阅读全文 · 以上只是开头预览 —'),
+                                    textAlign: TextAlign.center,
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.error,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  // Batch 197: when the challenge
+                                  // has the image-code shape, the
+                                  // fastest way through is right
+                                  // here — no browser detour.
+                                  if (_verification != null)
+                                    TextButton.icon(
+                                      onPressed: _promptVerification,
+                                      icon: const Icon(
+                                        AnikumoIcons.password_rounded,
+                                        size: 18,
+                                      ),
+                                      label: Text(S.t('输入验证码')),
+                                    ),
+                                  TextButton.icon(
+                                    onPressed: () {
+                                      _forcedWebViewIndex = _index;
+                                      _load();
+                                    },
+                                    icon: const Icon(
+                                      AnikumoIcons.public,
+                                      size: 18,
+                                    ),
+                                    label: Text(S.t('在网页中打开本章完成验证')),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          final truncated = tail == NovelChapterTail.truncated;
                           return Padding(
                             padding: const EdgeInsets.only(top: 24),
                             child: Column(
                               children: [
-                                Text(
-                                  S.t('— 源站要求完成验证后才能阅读全文 · 以上只是开头预览 —'),
-                                  textAlign: TextAlign.center,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.error,
+                                Center(
+                                  child: Text(
+                                    truncated
+                                        ? S.t('— 内容可能不完整 · 源站分页未取完 —')
+                                        : novelChapterIsImageOnly(_blocks)
+                                        ? S.t('— 本章由源站以图片形式提供 —')
+                                        : S.t('— 本章完 —'),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: truncated
+                                          ? theme.colorScheme.error
+                                          : theme.colorScheme.outline,
+                                    ),
                                   ),
                                 ),
-                                const SizedBox(height: 8),
-                                // Batch 197: when the challenge
-                                // has the image-code shape, the
-                                // fastest way through is right
-                                // here — no browser detour.
-                                if (_verification != null)
+                                // Batch 200: a short chapter can
+                                // also be a wall the engine could
+                                // not describe (its form matched
+                                // nothing) — give the truncated
+                                // tail the same way through as the
+                                // verification tail: the web view,
+                                // whose cookies sync back on exit.
+                                if (truncated) ...[
+                                  const SizedBox(height: 8),
                                   TextButton.icon(
-                                    onPressed: _promptVerification,
+                                    onPressed: () {
+                                      _forcedWebViewIndex = _index;
+                                      _load();
+                                    },
                                     icon: const Icon(
-                                      AnikumoIcons.password_rounded,
+                                      AnikumoIcons.public,
                                       size: 18,
                                     ),
-                                    label: Text(S.t('输入验证码')),
+                                    label: Text(S.t('在网页中打开本章')),
                                   ),
-                                TextButton.icon(
-                                  onPressed: () {
-                                    _forcedWebViewIndex = _index;
-                                    _load();
-                                  },
-                                  icon: const Icon(
-                                    AnikumoIcons.public,
-                                    size: 18,
-                                  ),
-                                  label: Text(S.t('在网页中打开本章完成验证')),
-                                ),
+                                ],
                               ],
                             ),
                           );
                         }
-                        final truncated = tail == NovelChapterTail.truncated;
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 24),
-                          child: Column(
-                            children: [
-                              Center(
-                                child: Text(
-                                  truncated
-                                      ? S.t('— 内容可能不完整 · 源站分页未取完 —')
-                                      : novelChapterIsImageOnly(_blocks)
-                                      ? S.t('— 本章由源站以图片形式提供 —')
-                                      : S.t('— 本章完 —'),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: truncated
-                                        ? theme.colorScheme.error
-                                        : theme.colorScheme.outline,
-                                  ),
-                                ),
+                        final block = _blocks[index];
+                        return switch (block) {
+                          NovelTextBlock(:final text) => Padding(
+                            padding: EdgeInsets.only(bottom: paragraphSpacing),
+                            // Only an actively selected paragraph creates an overlay.
+                            child: _paragraph(
+                              index,
+                              text,
+                              theme.textTheme.bodyLarge?.copyWith(
+                                fontSize: fontSize,
+                                height: lineHeight,
+                                color: readerTheme?.foreground,
+                                fontFamily: _fontFamily,
                               ),
-                              // Batch 200: a short chapter can
-                              // also be a wall the engine could
-                              // not describe (its form matched
-                              // nothing) — give the truncated
-                              // tail the same way through as the
-                              // verification tail: the web view,
-                              // whose cookies sync back on exit.
-                              if (truncated) ...[
-                                const SizedBox(height: 8),
-                                TextButton.icon(
-                                  onPressed: () {
-                                    _forcedWebViewIndex = _index;
-                                    _load();
-                                  },
-                                  icon: const Icon(
-                                    AnikumoIcons.public,
-                                    size: 18,
-                                  ),
-                                  label: Text(S.t('在网页中打开本章')),
-                                ),
-                              ],
-                            ],
-                          ),
-                        );
-                      }
-                      final block = _blocks[index];
-                      return switch (block) {
-                        NovelTextBlock(:final text) => Padding(
-                          padding: EdgeInsets.only(bottom: paragraphSpacing),
-                          // Only an actively selected paragraph creates an overlay.
-                          child: _paragraph(
-                            index,
-                            text,
-                            theme.textTheme.bodyLarge?.copyWith(
-                              fontSize: fontSize,
-                              height: lineHeight,
-                              color: readerTheme?.foreground,
-                              fontFamily: _fontFamily,
+                              highlights,
                             ),
-                            highlights,
                           ),
-                        ),
-                        NovelImageBlock(:final url, :final headers) => Padding(
-                          padding: EdgeInsets.only(bottom: paragraphSpacing),
-                          child: url.startsWith('file://')
-                              ? Image.file(
-                                  File(url.substring('file://'.length)),
-                                  fit: BoxFit.fitWidth,
-                                  errorBuilder: (context, _, _) =>
-                                      const SizedBox(
-                                        height: 120,
-                                        child: Center(
-                                          child: Icon(
-                                            AnikumoIcons.broken_image_outlined,
+                          NovelImageBlock(:final url, :final headers) =>
+                            Padding(
+                              padding: EdgeInsets.only(
+                                bottom: paragraphSpacing,
+                              ),
+                              child: url.startsWith('file://')
+                                  ? Image.file(
+                                      File(url.substring('file://'.length)),
+                                      fit: BoxFit.fitWidth,
+                                      errorBuilder: (context, _, _) =>
+                                          const SizedBox(
+                                            height: 120,
+                                            child: Center(
+                                              child: Icon(
+                                                AnikumoIcons
+                                                    .broken_image_outlined,
+                                              ),
+                                            ),
                                           ),
+                                    )
+                                  : CachedNetworkImage(
+                                      imageUrl: url,
+                                      // Batch 252: completed
+                                      // headers (UA / chapter
+                                      // Referer / jar cookies)
+                                      // — see
+                                      // novelImageRequestHeaders.
+                                      httpHeaders: novelImageRequestHeaders(
+                                        blockHeaders: headers,
+                                        sourceHeaders: NovelApi.headersFor(
+                                          _item,
+                                        ),
+                                        chapterUrl: _chapter.url,
+                                        imageUrl: url,
+                                        cookieHeader: novelCookieHeaderFor(url),
+                                      ),
+                                      fit: BoxFit.fitWidth,
+                                      placeholder: (context, _) => Container(
+                                        height: 180,
+                                        color: theme
+                                            .colorScheme
+                                            .surfaceContainerHighest,
+                                      ),
+                                      errorWidget: (context, _, _) => Container(
+                                        height: 120,
+                                        color: theme
+                                            .colorScheme
+                                            .surfaceContainerHighest,
+                                        child: const Icon(
+                                          AnikumoIcons.broken_image_outlined,
                                         ),
                                       ),
-                                )
-                              : CachedNetworkImage(
-                                  imageUrl: url,
-                                  // Batch 252: completed
-                                  // headers (UA / chapter
-                                  // Referer / jar cookies)
-                                  // — see
-                                  // novelImageRequestHeaders.
-                                  httpHeaders: novelImageRequestHeaders(
-                                    blockHeaders: headers,
-                                    sourceHeaders: NovelApi.headersFor(_item),
-                                    chapterUrl: _chapter.url,
-                                    imageUrl: url,
-                                    cookieHeader: novelCookieHeaderFor(url),
-                                  ),
-                                  fit: BoxFit.fitWidth,
-                                  placeholder: (context, _) => Container(
-                                    height: 180,
-                                    color: theme
-                                        .colorScheme
-                                        .surfaceContainerHighest,
-                                  ),
-                                  errorWidget: (context, _, _) => Container(
-                                    height: 120,
-                                    color: theme
-                                        .colorScheme
-                                        .surfaceContainerHighest,
-                                    child: const Icon(
-                                      AnikumoIcons.broken_image_outlined,
                                     ),
-                                  ),
-                                ),
+                            ),
+                        };
+                      },
+                    ),
+                  ),
+                ),
+        ),
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_webViewMode && _verificationWebView)
+              _buildVerificationStrip(theme),
+            if (_tts.speaking) _buildTtsStrip(theme),
+            // B347: with the chapter bar hidden, a strip is
+            // the bottom-most bar — keep it clear of the
+            // gesture bar (the chapter bar's SafeArea only
+            // covers itself).
+            if (!_chromeVisible &&
+                ((_webViewMode && _verificationWebView) || _tts.speaking))
+              SizedBox(height: MediaQuery.viewPaddingOf(context).bottom),
+            if (_chromeVisible)
+              SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      // B346: Flexible + ellipsis — fixed buttons
+                      // overflowed at 1.3x font / long translations.
+                      Flexible(
+                        child: TextButton.icon(
+                          onPressed: _index > 0 ? () => _go(-1) : null,
+                          icon: const Icon(
+                            AnikumoIcons.arrow_back_ios,
+                            size: 16,
+                          ),
+                          label: Text(
+                            S.t('上一章'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      };
-                    },
+                      ),
+                      Flexible(
+                        child: TextButton.icon(
+                          onPressed: _showChapterList,
+                          icon: const Icon(AnikumoIcons.list, size: 18),
+                          label: Text(
+                            '${_index + 1}/${_chapters.length}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                      Flexible(
+                        child: TextButton.icon(
+                          onPressed: _index < _chapters.length - 1
+                              ? () => _go(1)
+                              : null,
+                          icon: const Icon(
+                            AnikumoIcons.arrow_forward_ios,
+                            size: 16,
+                          ),
+                          label: Text(
+                            S.t('下一章'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
-      ),
-      bottomNavigationBar: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_webViewMode && _verificationWebView)
-            _buildVerificationStrip(theme),
-          if (_tts.speaking) _buildTtsStrip(theme),
-          if (_chromeVisible)
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 6,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    TextButton.icon(
-                      onPressed: _index > 0 ? () => _go(-1) : null,
-                      icon: const Icon(AnikumoIcons.arrow_back_ios, size: 16),
-                      label: Text(S.t('上一章')),
-                    ),
-                    TextButton.icon(
-                      onPressed: _showChapterList,
-                      icon: const Icon(AnikumoIcons.list, size: 18),
-                      label: Text('${_index + 1}/${_chapters.length}'),
-                    ),
-                    TextButton.icon(
-                      onPressed: _index < _chapters.length - 1
-                          ? () => _go(1)
-                          : null,
-                      icon: const Icon(
-                        AnikumoIcons.arrow_forward_ios,
-                        size: 16,
-                      ),
-                      label: Text(S.t('下一章')),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1303,6 +1471,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
             Expanded(
               child: Text(
                 S.t('在网页里完成验证后，点右边按钮用正常模式打开'),
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
@@ -1372,159 +1541,209 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   /// Batch 270: TTS tuning sheet — rate + pitch sliders
   /// and the engine voice picker. All values persist.
   void _showTtsSettings() {
+    _ttsVoicesFuture = _tts.fetchVoices();
     showModalBottomSheet<void>(
       context: context,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          void refresh() {
-            setSheetState(() {});
-            if (mounted) setState(() {});
-          }
+      isScrollControlled: true,
+      // B346: paper-theme colors; scrollable — sliders+chips+voice
+      // list overflowed landscape height.
+      builder: (sheetContext) => Theme(
+        data: _chromeTheme,
+        child: StatefulBuilder(
+          builder: (context, setSheetState) {
+            void refresh() {
+              setSheetState(() {});
+              if (mounted) setState(() {});
+            }
 
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    S.t('朗读设置'),
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(S.f('语速 {}x', [_tts.rate.toStringAsFixed(2)])),
-                  Slider(
-                    value: _tts.rate,
-                    min: 0.5,
-                    max: 2.0,
-                    divisions: 30,
-                    onChanged: (value) async {
-                      await _tts.setRateForBook(_item.storageKey, value);
-                      refresh();
-                    },
-                  ),
-                  Text(S.f('音调 {}x', [_tts.pitch.toStringAsFixed(2)])),
-                  Slider(
-                    value: _tts.pitch,
-                    min: 0.5,
-                    max: 2.0,
-                    divisions: 30,
-                    onChanged: (value) async {
-                      await _tts.setPitch(value);
-                      refresh();
-                    },
-                  ),
-                  // Batch 315 (#35): voice presets + preview.
-                  // A preset sets rate/pitch and picks a
-                  // matching engine voice when one exists;
-                  // otherwise the pitch lane applies and the
-                  // note under the chips says so.
-                  const SizedBox(height: 4),
-                  Text(S.t('音色预设')),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+            return SafeArea(
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final preset in ttsVoicePresets)
-                        ChoiceChip(
-                          label: Text(S.t(preset.label)),
-                          selected: _ttsPresetId == preset.id,
-                          onSelected: (_) async {
-                            final matched = await _tts.applyPreset(preset);
-                            _ttsPresetId = preset.id;
-                            _ttsPresetNote = matched.isEmpty &&
-                                    preset.voiceHints.isNotEmpty
-                                ? S.t('当前引擎没有匹配的音色，已用音调模拟')
-                                : '';
-                            refresh();
-                          },
-                        ),
-                      ActionChip(
-                        avatar: const Icon(
-                          AnikumoIcons.play_arrow_rounded,
-                          size: 18,
-                        ),
-                        label: Text(S.t('试听')),
-                        onPressed: _tts.speaking
-                            ? null
-                            : () => _tts.preview(
-                                  S.t('这是朗读音色试听，祝你阅读愉快。'),
-                                ),
+                      Text(
+                        S.t('朗读设置'),
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
-                    ],
-                  ),
-                  if (_ttsPresetNote.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      _ttsPresetNote,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  // Batch 280 (#14): dialogue in a second
-                  // voice (or a shifted pitch when the
-                  // engine has only one voice).
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(S.t('对话使用不同音色')),
-                    subtitle: Text(S.t('引号内的对话用另一种音色朗读')),
-                    value: _tts.multiVoice,
-                    onChanged: (value) async {
-                      await _tts.setMultiVoice(value);
-                      refresh();
-                    },
-                  ),
-                  const SizedBox(height: 4),
-                  Text(S.t('音色')),
-                  FutureBuilder<List<Map<String, String>>>(
-                    future: _tts.fetchVoices(),
-                    builder: (context, snapshot) {
-                      final voices = snapshot.data ?? const [];
-                      if (voices.isEmpty) {
-                        return ListTile(
-                          dense: true,
-                          title: Text(S.t('默认音色')),
-                          subtitle: Text(S.t('当前引擎没有列出可选音色')),
-                        );
-                      }
-                      return SizedBox(
-                        height: 180,
-                        child: ListView(
-                          children: [
-                            RadioListTile<String>(
-                              dense: true,
-                              value: '',
-                              groupValue: _tts.voiceName,
-                              title: Text(S.t('默认音色')),
-                              onChanged: (value) async {
-                                await _tts.setVoiceForBook(_item.storageKey, '');
+                      const SizedBox(height: 8),
+                      Text(S.f('语速 {}x', [_tts.rate.toStringAsFixed(2)])),
+                      Slider(
+                        value: _tts.rate,
+                        min: 0.5,
+                        max: 2.0,
+                        divisions: 30,
+                        onChanged: (value) async {
+                          await _tts.setRateForBook(_item.storageKey, value);
+                          refresh();
+                        },
+                      ),
+                      Text(S.f('音调 {}x', [_tts.pitch.toStringAsFixed(2)])),
+                      Slider(
+                        value: _tts.pitch,
+                        min: 0.5,
+                        max: 2.0,
+                        divisions: 30,
+                        onChanged: (value) async {
+                          await _tts.setPitch(value);
+                          refresh();
+                        },
+                      ),
+                      // Batch 315 (#35): voice presets + preview.
+                      // A preset sets rate/pitch and picks a
+                      // matching engine voice when one exists;
+                      // otherwise the pitch lane applies and the
+                      // note under the chips says so.
+                      const SizedBox(height: 4),
+                      Text(S.t('音色预设')),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final preset in ttsVoicePresets)
+                            ChoiceChip(
+                              label: Text(S.t(preset.label)),
+                              selected: _ttsPresetId == preset.id,
+                              onSelected: (_) async {
+                                final matched = await _tts.applyPreset(preset);
+                                _ttsPresetId = preset.id;
+                                _ttsPresetNote =
+                                    matched.isEmpty &&
+                                        preset.voiceHints.isNotEmpty
+                                    ? S.t('当前引擎没有匹配的音色，已用音调模拟')
+                                    : '';
                                 refresh();
                               },
                             ),
-                            for (final voice in voices)
-                              RadioListTile<String>(
-                                dense: true,
-                                value: voice['name']!,
-                                groupValue: _tts.voiceName,
-                                title: Text(voice['name']!),
-                                subtitle: Text(voice['locale']!),
-                                onChanged: (value) async {
-                                  await _tts.setVoiceForBook(_item.storageKey, value ?? '');
+                          ActionChip(
+                            avatar: const Icon(
+                              AnikumoIcons.play_arrow_rounded,
+                              size: 18,
+                            ),
+                            label: Text(S.t('试听')),
+                            onPressed: _tts.speaking
+                                ? null
+                                : () => _tts.preview(S.t('这是朗读音色试听，祝你阅读愉快。')),
+                          ),
+                        ],
+                      ),
+                      if (_ttsPresetNote.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          _ttsPresetNote,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                      // Batch 280 (#14): dialogue in a second
+                      // voice (or a shifted pitch when the
+                      // engine has only one voice).
+                      SwitchListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(S.t('对话使用不同音色')),
+                        subtitle: Text(S.t('引号内的对话用另一种音色朗读')),
+                        value: _tts.multiVoice,
+                        onChanged: (value) async {
+                          await _tts.setMultiVoice(value);
+                          refresh();
+                        },
+                      ),
+                      const SizedBox(height: 4),
+                      Text(S.t('音色')),
+                      FutureBuilder<List<Map<String, String>>>(
+                        future: _ttsVoicesFuture,
+                        builder: (context, snapshot) {
+                          if (snapshot.connectionState !=
+                              ConnectionState.done) {
+                            return const ListTile(
+                              dense: true,
+                              title: SizedBox(
+                                height: 20,
+                                width: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            );
+                          }
+                          if (snapshot.hasError) {
+                            return ListTile(
+                              dense: true,
+                              title: Text(S.t('默认音色')),
+                              subtitle: Text(S.t('当前引擎没有列出可选音色')),
+                              trailing: IconButton(
+                                tooltip: S.t('重试'),
+                                icon: const Icon(Icons.refresh_rounded),
+                                onPressed: () {
+                                  _ttsVoicesFuture = _tts.fetchVoices();
                                   refresh();
                                 },
                               ),
-                          ],
-                        ),
-                      );
-                    },
+                            );
+                          }
+                          final voices = snapshot.data ?? const [];
+                          if (voices.isEmpty) {
+                            return ListTile(
+                              dense: true,
+                              title: Text(S.t('默认音色')),
+                              subtitle: Text(S.t('当前引擎没有列出可选音色')),
+                            );
+                          }
+                          return SizedBox(
+                            height: 180,
+                            child: ListView(
+                              children: [
+                                RadioListTile<String>(
+                                  dense: true,
+                                  value: '',
+                                  groupValue: _tts.voiceName,
+                                  title: Text(S.t('默认音色')),
+                                  onChanged: (value) async {
+                                    await _tts.setVoiceForBook(
+                                      _item.storageKey,
+                                      '',
+                                    );
+                                    refresh();
+                                  },
+                                ),
+                                for (final voice in voices)
+                                  RadioListTile<String>(
+                                    dense: true,
+                                    value: voice['name']!,
+                                    groupValue: _tts.voiceName,
+                                    title: Text(
+                                      voice['name']!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    subtitle: Text(
+                                      voice['locale']!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    onChanged: (value) async {
+                                      await _tts.setVoiceForBook(
+                                        _item.storageKey,
+                                        value ?? '',
+                                      );
+                                      refresh();
+                                    },
+                                  ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -1535,138 +1754,146 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          final bookmarks = NovelBookmarks.forBook(_item.storageKey);
-          final hasCurrent = bookmarks.any((b) => b.chapterIndex == _index);
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    children: [
-                      Text(
-                        S.t('书签与批注'),
-                        style: Theme.of(context).textTheme.titleMedium,
-                      ),
-                      const Spacer(),
-                      if (bookmarks.isNotEmpty)
-                        TextButton.icon(
-                          icon: const Icon(
-                            AnikumoIcons.ios_share_rounded,
-                            size: 18,
-                          ),
-                          label: Text(S.t('导出')),
-                          onPressed: _exportBookmarks,
+      builder: (sheetContext) => Theme(
+        data: _chromeTheme,
+        child: StatefulBuilder(
+          builder: (context, setSheetState) {
+            final bookmarks = NovelBookmarks.forBook(_item.storageKey);
+            final hasCurrent = bookmarks.any((b) => b.chapterIndex == _index);
+            return SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          S.t('书签与批注'),
+                          style: Theme.of(context).textTheme.titleMedium,
                         ),
-                    ],
-                  ),
-                  ListTile(
-                    leading: const Icon(AnikumoIcons.bookmark_outline),
-                    title: Text(hasCurrent ? S.t('更新本章书签') : S.t('给本章加书签')),
-                    subtitle: Text(_chapter.title),
-                    onTap: () async {
-                      final excerpt = _blocks
-                          .whereType<NovelTextBlock>()
-                          .map((b) => b.text.trim())
-                          .where((t) => t.isNotEmpty)
-                          .firstOrNull;
-                      await NovelBookmarks.add(
-                        _item.storageKey,
-                        NovelBookmark(
-                          chapterIndex: _index,
-                          chapterTitle: _chapter.title,
-                          excerpt: (excerpt ?? '').length > 80
-                              ? '${(excerpt ?? '').substring(0, 80)}…'
-                              : excerpt ?? '',
-                          note:
-                              bookmarks
-                                  .where((b) => b.chapterIndex == _index)
-                                  .firstOrNull
-                                  ?.note ??
-                              '',
-                          createdAtMs: DateTime.now().millisecondsSinceEpoch,
-                        ),
-                      );
-                      setSheetState(() {});
-                    },
-                  ),
-                  const Divider(height: 1),
-                  if (bookmarks.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 24),
-                      child: Text(S.t('还没有书签')),
-                    )
-                  else
-                    Flexible(
-                      child: ListView(
-                        shrinkWrap: true,
-                        children: [
-                          for (final bookmark in bookmarks)
-                            ListTile(
-                              title: Text(
-                                S.f('第 {} 章 · {}', [
-                                  bookmark.chapterIndex + 1,
-                                  bookmark.chapterTitle,
-                                ]),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              subtitle: Text(
-                                [
-                                  if (bookmark.note.isNotEmpty) bookmark.note,
-                                  if (bookmark.excerpt.isNotEmpty)
-                                    bookmark.excerpt,
-                                ].join('\n'),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              trailing: PopupMenuButton<String>(
-                                onSelected: (value) async {
-                                  if (value == 'note') {
-                                    await _editBookmarkNote(bookmark);
-                                  } else if (value == 'delete') {
-                                    await NovelBookmarks.remove(
-                                      _item.storageKey,
-                                      bookmark.chapterIndex,
-                                    );
-                                  }
-                                  setSheetState(() {});
-                                },
-                                itemBuilder: (context) => [
-                                  PopupMenuItem(
-                                    value: 'note',
-                                    child: Text(S.t('编辑批注')),
-                                  ),
-                                  PopupMenuItem(
-                                    value: 'delete',
-                                    child: Text(S.t('删除书签')),
-                                  ),
-                                ],
-                              ),
-                              onTap: () {
-                                Navigator.pop(sheetContext);
-                                if (bookmark.chapterIndex != _index &&
-                                    bookmark.chapterIndex >= 0 &&
-                                    bookmark.chapterIndex < _chapters.length) {
-                                  _stopTts();
-                                  setState(
-                                    () => _index = bookmark.chapterIndex,
-                                  );
-                                  _load();
-                                }
-                              },
+                        const Spacer(),
+                        if (bookmarks.isNotEmpty)
+                          TextButton.icon(
+                            icon: const Icon(
+                              AnikumoIcons.ios_share_rounded,
+                              size: 18,
                             ),
-                        ],
-                      ),
+                            label: Text(S.t('导出')),
+                            onPressed: _exportBookmarks,
+                          ),
+                      ],
                     ),
-                ],
+                    ListTile(
+                      leading: const Icon(AnikumoIcons.bookmark_outline),
+                      title: Text(hasCurrent ? S.t('更新本章书签') : S.t('给本章加书签')),
+                      subtitle: Text(
+                        _chapter.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () async {
+                        final excerpt = _blocks
+                            .whereType<NovelTextBlock>()
+                            .map((b) => b.text.trim())
+                            .where((t) => t.isNotEmpty)
+                            .firstOrNull;
+                        await NovelBookmarks.add(
+                          _item.storageKey,
+                          NovelBookmark(
+                            chapterIndex: _index,
+                            chapterTitle: _chapter.title,
+                            excerpt: (excerpt ?? '').length > 80
+                                ? '${(excerpt ?? '').substring(0, 80)}…'
+                                : excerpt ?? '',
+                            note:
+                                bookmarks
+                                    .where((b) => b.chapterIndex == _index)
+                                    .firstOrNull
+                                    ?.note ??
+                                '',
+                            createdAtMs: DateTime.now().millisecondsSinceEpoch,
+                          ),
+                        );
+                        setSheetState(() {});
+                      },
+                    ),
+                    const Divider(height: 1),
+                    if (bookmarks.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Text(S.t('还没有书签')),
+                      )
+                    else
+                      Flexible(
+                        child: ListView(
+                          shrinkWrap: true,
+                          children: [
+                            for (final bookmark in bookmarks)
+                              ListTile(
+                                title: Text(
+                                  S.f('第 {} 章 · {}', [
+                                    bookmark.chapterIndex + 1,
+                                    bookmark.chapterTitle,
+                                  ]),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  [
+                                    if (bookmark.note.isNotEmpty) bookmark.note,
+                                    if (bookmark.excerpt.isNotEmpty)
+                                      bookmark.excerpt,
+                                  ].join('\n'),
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: PopupMenuButton<String>(
+                                  onSelected: (value) async {
+                                    if (value == 'note') {
+                                      await _editBookmarkNote(bookmark);
+                                    } else if (value == 'delete') {
+                                      await NovelBookmarks.remove(
+                                        _item.storageKey,
+                                        bookmark.chapterIndex,
+                                      );
+                                    }
+                                    setSheetState(() {});
+                                  },
+                                  itemBuilder: (context) => [
+                                    PopupMenuItem(
+                                      value: 'note',
+                                      child: Text(S.t('编辑批注')),
+                                    ),
+                                    PopupMenuItem(
+                                      value: 'delete',
+                                      child: Text(S.t('删除书签')),
+                                    ),
+                                  ],
+                                ),
+                                onTap: () {
+                                  Navigator.pop(sheetContext);
+                                  if (bookmark.chapterIndex != _index &&
+                                      bookmark.chapterIndex >= 0 &&
+                                      bookmark.chapterIndex <
+                                          _chapters.length) {
+                                    _stopTts();
+                                    setState(
+                                      () => _index = bookmark.chapterIndex,
+                                    );
+                                    _load();
+                                  }
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -1675,25 +1902,28 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     final controller = TextEditingController(text: bookmark.note);
     final note = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(S.t('批注')),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 4,
-          decoration: InputDecoration(hintText: S.t('写点想法…')),
+      builder: (dialogContext) => Theme(
+        data: _chromeTheme,
+        child: AlertDialog(
+          title: Text(S.t('批注')),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLines: 4,
+            decoration: InputDecoration(hintText: S.t('写点想法…')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(S.t('取消')),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, controller.text.trim()),
+              child: Text(S.t('保存')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(S.t('取消')),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim()),
-            child: Text(S.t('保存')),
-          ),
-        ],
       ),
     );
     controller.dispose();

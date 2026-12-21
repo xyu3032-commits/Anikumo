@@ -393,11 +393,18 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
                             ),
                           ),
                           const SizedBox(width: 9),
-                          Text(
-                            'Anikumo',
-                            style: theme.textTheme.titleLarge?.copyWith(
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: 2.5,
+                          // B346: the wordmark yields first on
+                          // narrow widths / large text instead
+                          // of overflowing the masthead row.
+                          Flexible(
+                            child: Text(
+                              'Anikumo',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 2.5,
+                              ),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -487,6 +494,7 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
                       ),
                       const SizedBox(height: 12),
                       FloatingActionButton.small(
+                        tooltip: S.t('搜索'),
                         elevation: 0,
                         heroTag: null,
                         onPressed: () => context.pushNamed('/search/'),

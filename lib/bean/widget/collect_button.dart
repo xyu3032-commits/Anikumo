@@ -36,6 +36,10 @@ class CollectButton extends StatefulWidget {
 
 class _CollectButtonState extends State<CollectButton> {
   final _collectController = inject<CollectController>();
+  // B347: the local type only changes after the Bangumi sync
+  // round-trip, so reopening the menu and picking the same
+  // type again re-synced and appended a duplicate change log.
+  bool _selecting = false;
 
   String _labelFor(CollectType type) =>
       S.t(type == CollectType.none ? '未追' : type.label);
@@ -50,12 +54,17 @@ class _CollectButtonState extends State<CollectButton> {
   };
 
   Future<void> _selectType(CollectType type) async {
-    if (!mounted ||
+    if (_selecting ||
+        !mounted ||
         type.value == _collectController.getCollectType(widget.bangumiItem)) {
       return;
     }
-    await _collectController.addCollect(widget.bangumiItem, type: type.value);
-    if (mounted) setState(() {});
+    setState(() => _selecting = true);
+    try {
+      await _collectController.addCollect(widget.bangumiItem, type: type.value);
+    } finally {
+      if (mounted) setState(() => _selecting = false);
+    }
   }
 
   @override
@@ -83,7 +92,7 @@ class _CollectButtonState extends State<CollectButton> {
           AnikumoMenuItem(
             label: _labelFor(type),
             selected: type == collectType,
-            onPressed: () => _selectType(type),
+            onPressed: _selecting ? null : () => _selectType(type),
           ),
       ],
     );

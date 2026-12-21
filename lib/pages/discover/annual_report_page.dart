@@ -98,6 +98,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
+                tooltip: S.t('上一年'),
                 icon: const Icon(Icons.chevron_left),
                 onPressed: years.indexOf(year) > 0
                     ? () =>
@@ -111,6 +112,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
                 ),
               ),
               IconButton(
+                tooltip: S.t('下一年'),
                 icon: const Icon(Icons.chevron_right),
                 onPressed: years.indexOf(year) < years.length - 1
                     ? () =>

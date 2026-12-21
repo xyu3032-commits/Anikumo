@@ -16,7 +16,11 @@ class CollectGroupsPage extends StatefulWidget {
 class _CollectGroupsPageState extends State<CollectGroupsPage> {
   late CollectGroupsState _state;
   static const _palette = [
-    0xFFDCBFA0, 0xFF7FB2E5, 0xFF9BD1A8, 0xFFE59BB0, 0xFFB9A7E5
+    0xFFDCBFA0,
+    0xFF7FB2E5,
+    0xFF9BD1A8,
+    0xFFE59BB0,
+    0xFFB9A7E5,
   ];
 
   @override
@@ -37,42 +41,44 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
       builder: (c) => AlertDialog(
         title: Text(S.t('新建分组')),
         content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            decoration: InputDecoration(hintText: S.t('分组名称'))),
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: S.t('分组名称')),
+        ),
         actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(S.t('取消'))),
           TextButton(
-              onPressed: () => Navigator.pop(c), child: Text(S.t('取消'))),
-          TextButton(
-              onPressed: () => Navigator.pop(c, ctrl.text.trim()),
-              child: Text(S.t('确定'))),
+            onPressed: () => Navigator.pop(c, ctrl.text.trim()),
+            child: Text(S.t('确定')),
+          ),
         ],
       ),
     );
     if (name == null || name.isEmpty) return;
-    _state.addGroup(
-        name, _palette[_state.groups.length % _palette.length]);
+    _state.addGroup(name, _palette[_state.groups.length % _palette.length]);
     await _persist();
   }
 
   Future<void> _editTags(BangumiItem item) async {
     final key = CollectGroupsState.itemKey('anime', item.id);
-    final ctrl =
-        TextEditingController(text: (_state.tagsOf[key] ?? []).join(' '));
+    final ctrl = TextEditingController(
+      text: (_state.tagsOf[key] ?? []).join(' '),
+    );
     final text = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
         title: Text(S.t('编辑标签')),
         content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            decoration: InputDecoration(hintText: S.t('空格分隔多个标签'))),
+          controller: ctrl,
+          autofocus: true,
+          decoration: InputDecoration(hintText: S.t('空格分隔多个标签')),
+        ),
         actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(S.t('取消'))),
           TextButton(
-              onPressed: () => Navigator.pop(c), child: Text(S.t('取消'))),
-          TextButton(
-              onPressed: () => Navigator.pop(c, ctrl.text),
-              child: Text(S.t('确定'))),
+            onPressed: () => Navigator.pop(c, ctrl.text),
+            child: Text(S.t('确定')),
+          ),
         ],
       ),
     );
@@ -101,19 +107,20 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
             if (_state.groups.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Text(S.t('还没有分组，点右下角新建'),
-                    textAlign: TextAlign.center),
+                child: Text(S.t('还没有分组，点右下角新建'), textAlign: TextAlign.center),
               ),
             for (final g in _state.groups)
               ListTile(
                 leading: CircleAvatar(
-                    backgroundColor: Color(g.colorValue), radius: 10),
+                  backgroundColor: Color(g.colorValue),
+                  radius: 10,
+                ),
                 title: Text(g.name),
-                subtitle: Text(S.f('{} 部作品', [
-                  _state.groupOf.values
-                      .where((l) => l.contains(g.id))
-                      .length
-                ])),
+                subtitle: Text(
+                  S.f('{} 部作品', [
+                    _state.groupOf.values.where((l) => l.contains(g.id)).length,
+                  ]),
+                ),
                 trailing: IconButton(
                   icon: const Icon(Icons.delete_outline),
                   tooltip: S.t('删除分组（不删收藏）'),
@@ -126,30 +133,53 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
             const Divider(height: 32),
             for (final item in items)
               ListTile(
-                title: Text(item.nameCn.isEmpty ? item.name : item.nameCn,
-                    maxLines: 1, overflow: TextOverflow.ellipsis),
-                subtitle: Wrap(spacing: 6, children: [
-                  for (final g in _state.groups)
-                    FilterChip(
-                      label: Text(g.name),
-                      selected: _state.groupOf[
-                                  CollectGroupsState.itemKey(
-                                      'anime', item.id)]
-                              ?.contains(g.id) ??
-                          false,
-                      onSelected: (on) async {
-                        _state.assign(
+                title: Text(
+                  item.nameCn.isEmpty ? item.name : item.nameCn,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Wrap(
+                  spacing: 6,
+                  children: [
+                    for (final g in _state.groups)
+                      FilterChip(
+                        label: Text(
+                          g.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        selected:
+                            _state
+                                .groupOf[CollectGroupsState.itemKey(
+                                  'anime',
+                                  item.id,
+                                )]
+                                ?.contains(g.id) ??
+                            false,
+                        onSelected: (on) async {
+                          _state.assign(
                             CollectGroupsState.itemKey('anime', item.id),
                             g.id,
-                            on);
-                        await _persist();
-                      },
-                    ),
-                  for (final t in _state.tagsOf[
-                          CollectGroupsState.itemKey('anime', item.id)] ??
-                      const <String>[])
-                    Chip(label: Text('#$t')),
-                ]),
+                            on,
+                          );
+                          await _persist();
+                        },
+                      ),
+                    for (final t
+                        in _state.tagsOf[CollectGroupsState.itemKey(
+                              'anime',
+                              item.id,
+                            )] ??
+                            const <String>[])
+                      Chip(
+                        label: Text(
+                          '#$t',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
                 trailing: IconButton(
                   icon: const Icon(Icons.label_outline),
                   tooltip: S.t('编辑标签'),

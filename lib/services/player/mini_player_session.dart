@@ -166,7 +166,54 @@ class MiniPlayerSession extends ChangeNotifier {
     if (_playerPageOpen == open) return;
     _playerPageOpen = open;
     _applyZoneAudio();
+    _syncProgressTimer();
     notifyListeners();
+  }
+
+  // Batch 348a: progress saving lived only in the player page's
+  // 1-second timer, so everything watched in the mini window was
+  // lost — closing it resumed from wherever the full page was
+  // left. The session now ticks while it owns playback (the full
+  // page's timer covers the page-open case) and saves once more
+  // on close.
+  Timer? _progressTimer;
+
+  void _syncProgressTimer() {
+    final shouldRun = hasSession && !_playerPageOpen;
+    if (shouldRun && _progressTimer == null) {
+      _progressTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        final player = _playerController;
+        if (player != null && player.playback.playerPlaying) {
+          _saveProgressNow();
+        }
+      });
+    } else if (!shouldRun) {
+      _progressTimer?.cancel();
+      _progressTimer = null;
+    }
+  }
+
+  void _saveProgressNow() {
+    final player = _playerController;
+    final video = _videoPageController;
+    if (player == null || video == null || video.loading) return;
+    player.syncPlaybackState();
+    final position = player.playback.playerPosition;
+    final duration = player.playback.playerDuration;
+    if (position <= Duration.zero || duration <= Duration.zero) return;
+    final identity = video.currentHistoryIdentity;
+    if (identity != null && identity.canRecord) {
+      unawaited(
+        video.historyController.updateHistory(
+          identity,
+          position,
+          duration: duration,
+        ),
+      );
+    }
+    if (video.isExternalPlayback) {
+      video.reportExternalProgress(position, duration);
+    }
   }
 
   double? _volumeBeforeMute;
@@ -224,10 +271,16 @@ class MiniPlayerSession extends ChangeNotifier {
       playerController: playerController,
       videoPageController: videoPageController,
     );
+    if (hasSession &&
+        !identical(_playerController, playerController)) {
+      // Replacing a live session: keep its final position.
+      _saveProgressNow();
+    }
     _playerController = playerController;
     _videoPageController = videoPageController;
     _args = args;
     _applyZoneAudio();
+    _syncProgressTimer();
     notifyListeners();
   }
 
@@ -309,6 +362,9 @@ class MiniPlayerSession extends ChangeNotifier {
     final player = _playerController;
     final video = _videoPageController;
     if (player == null && video == null) return;
+    _saveProgressNow();
+    _progressTimer?.cancel();
+    _progressTimer = null;
     _playerController = null;
     _videoPageController = null;
     _args = null;

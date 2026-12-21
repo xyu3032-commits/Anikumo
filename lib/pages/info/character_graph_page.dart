@@ -31,57 +31,60 @@ class CharacterGraphPage extends StatelessWidget {
     );
     final positions = layoutCharacterGraph(graph, size: _canvas);
     final byId = {for (final c in characters) c.id: c};
-    return Scaffold(
-      backgroundColor: ImmersivePalette.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: ImmersivePalette.ink,
-        title: Text(S.t('角色关系图')),
-      ),
-      body: graph.isEmpty
-          ? Center(
-              child: Text(
-                S.t('暂无角色信息'),
-                style: const TextStyle(color: ImmersivePalette.muted),
-              ),
-            )
-          : Column(
-              children: [
-                if (!graph.hasActorEdges)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    child: Text(
-                      S.t('暂无声优关联数据，仅显示角色与作品的关系'),
-                      style: const TextStyle(
-                        color: ImmersivePalette.muted,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ),
-                Expanded(
-                  child: InteractiveViewer(
-                    minScale: 0.4,
-                    maxScale: 3,
-                    boundaryMargin: const EdgeInsets.all(120),
-                    child: SizedBox(
-                      width: _canvas,
-                      height: _canvas,
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: CustomPaint(
-                              painter: _EdgePainter(graph, positions),
-                            ),
-                          ),
-                          for (final node in graph.nodes)
-                            _nodeWidget(context, node, positions, byId),
-                        ],
-                      ),
-                    ),
-                  ),
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(S.t('角色关系图')),
+        ),
+        body: graph.isEmpty
+            ? Center(
+                child: Text(
+                  S.t('暂无角色信息'),
+                  style: const TextStyle(color: ImmersivePalette.muted),
                 ),
-              ],
-            ),
+              )
+            : Column(
+                children: [
+                  if (!graph.hasActorEdges)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      child: Text(
+                        S.t('暂无声优关联数据，仅显示角色与作品的关系'),
+                        style: const TextStyle(
+                          color: ImmersivePalette.muted,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  Expanded(
+                    child: InteractiveViewer(
+                      minScale: 0.4,
+                      maxScale: 3,
+                      boundaryMargin: const EdgeInsets.all(120),
+                      child: SizedBox(
+                        width: _canvas,
+                        height: _canvas,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: _EdgePainter(graph, positions),
+                              ),
+                            ),
+                            for (final node in graph.nodes)
+                              _nodeWidget(context, node, positions, byId),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+      ),
     );
   }
 

@@ -23,6 +23,7 @@ import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/plugin/plugin_import_parser.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import '../../utils/error_message.dart';
 
 class PluginViewPage extends StatefulWidget {
   const PluginViewPage({super.key, required this.controller});
@@ -126,7 +127,7 @@ class _PluginViewPageState extends State<PluginViewPage> {
     } catch (error, stackTrace) {
       AnikumoLogger().e('Plugin: failed to import rules from file',
           error: error, stackTrace: stackTrace);
-      AnikumoDialog.showToast(message: S.f('导入规则文件失败：{}', [error]));
+      AnikumoDialog.showToast(message: S.f('导入规则文件失败：{}', [friendlyError(error)]));
     }
   }
 

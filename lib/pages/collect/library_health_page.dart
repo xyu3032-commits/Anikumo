@@ -136,83 +136,90 @@ class _LibraryHealthPageState extends State<LibraryHealthPage> {
   @override
   Widget build(BuildContext context) {
     final report = _report;
-    return Scaffold(
-      backgroundColor: ImmersivePalette.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: ImmersivePalette.ink,
-        title: Text(S.t('收藏健康度')),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: S.t('重新检查'),
-            onPressed: _run,
-          ),
-          IconButton(
-            icon: const Icon(Icons.ios_share_rounded),
-            tooltip: S.t('导出报告'),
-            onPressed: _export,
-          ),
-        ],
-      ),
-      body: report == null
-          ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-              children: [
-                Card(
-                  color: ImmersivePalette.soft,
-                  child: ListTile(
-                    leading: Text(
-                      '${report.score}',
-                      style: const TextStyle(
-                        color: ImmersivePalette.accent,
-                        fontSize: 30,
-                        fontWeight: FontWeight.w700,
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(S.t('收藏健康度')),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              tooltip: S.t('重新检查'),
+              onPressed: _run,
+            ),
+            IconButton(
+              icon: const Icon(Icons.ios_share_rounded),
+              tooltip: S.t('导出报告'),
+              onPressed: _export,
+            ),
+          ],
+        ),
+        body: report == null
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                children: [
+                  Card(
+                    color: ImmersivePalette.soft,
+                    child: ListTile(
+                      leading: Text(
+                        '${report.score}',
+                        style: const TextStyle(
+                          color: ImmersivePalette.accent,
+                          fontSize: 30,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    title: Text(
-                      S.f('共 {} 条收藏，{} 个问题', [
-                        report.total,
-                        report.issues.length,
-                      ]),
-                      style: const TextStyle(color: ImmersivePalette.ink),
-                    ),
-                    subtitle: Text(
-                      S.t('清理只是建议，删除前逐条确认，不会自动删除'),
-                      style: const TextStyle(color: ImmersivePalette.muted),
+                      title: Text(
+                        S.f('共 {} 条收藏，{} 个问题', [
+                          report.total,
+                          report.issues.length,
+                        ]),
+                        style: const TextStyle(color: ImmersivePalette.ink),
+                      ),
+                      subtitle: Text(
+                        S.t('清理只是建议，删除前逐条确认，不会自动删除'),
+                        style: const TextStyle(color: ImmersivePalette.muted),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final kind in HealthIssueKind.values)
-                      Chip(
-                        label: Text(
-                          '${healthKindLabel(kind)} ${report.countOf(kind)}',
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final kind in HealthIssueKind.values)
+                        Chip(
+                          label: Text(
+                            '${healthKindLabel(kind)} ${report.countOf(kind)}',
+                          ),
+                          backgroundColor: ImmersivePalette.capsule,
+                          labelStyle: const TextStyle(
+                            color: ImmersivePalette.ink,
+                          ),
+                          side: BorderSide.none,
                         ),
-                        backgroundColor: ImmersivePalette.capsule,
-                        labelStyle: const TextStyle(
-                          color: ImmersivePalette.ink,
-                        ),
-                        side: BorderSide.none,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Text(
-                      S.t('长期未看判定'),
-                      style: const TextStyle(color: ImmersivePalette.ink),
-                    ),
-                    const SizedBox(width: 12),
-                    for (final days in const [90, 180, 365])
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  // B346: label + three chips overflow a
+                  // 320dp row (worse at 1.3x) — wrap instead.
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: ChoiceChip(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: Text(
+                          S.t('长期未看判定'),
+                          style: const TextStyle(color: ImmersivePalette.ink),
+                        ),
+                      ),
+                      for (final days in const [90, 180, 365])
+                        ChoiceChip(
                           label: Text(S.f('{} 天', [days])),
                           selected: _staleDays == days,
                           onSelected: (_) => _setStaleDays(days),
@@ -225,62 +232,62 @@ class _LibraryHealthPageState extends State<LibraryHealthPage> {
                           ),
                           side: BorderSide.none,
                         ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                if (report.issues.isEmpty)
-                  Text(
-                    S.t('收藏库很健康，没有发现问题'),
-                    style: const TextStyle(color: ImmersivePalette.muted),
-                  )
-                else
-                  for (final kind in HealthIssueKind.values)
-                    if (report.countOf(kind) > 0) ...[
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        child: Text(
-                          '${healthKindLabel(kind)}（${report.countOf(kind)}）',
-                          style: const TextStyle(
-                            color: ImmersivePalette.ink,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      for (final issue in report.issuesOf(kind))
-                        Card(
-                          color: ImmersivePalette.soft,
-                          child: ListTile(
-                            title: Text(
-                              issue.title,
-                              style: const TextStyle(
-                                color: ImmersivePalette.ink,
-                              ),
-                            ),
-                            subtitle: Text(
-                              healthDetailLabel(issue),
-                              style: const TextStyle(
-                                color: ImmersivePalette.muted,
-                              ),
-                            ),
-                            trailing:
-                                report.suggestedRemovalIds.contains(
-                                  issue.entryId,
-                                )
-                                ? IconButton(
-                                    icon: const Icon(
-                                      Icons.delete_outline_rounded,
-                                      color: ImmersivePalette.muted,
-                                    ),
-                                    tooltip: S.t('删除'),
-                                    onPressed: () => _confirmRemove(issue),
-                                  )
-                                : null,
-                          ),
-                        ),
                     ],
-              ],
-            ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (report.issues.isEmpty)
+                    Text(
+                      S.t('收藏库很健康，没有发现问题'),
+                      style: const TextStyle(color: ImmersivePalette.muted),
+                    )
+                  else
+                    for (final kind in HealthIssueKind.values)
+                      if (report.countOf(kind) > 0) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            '${healthKindLabel(kind)}（${report.countOf(kind)}）',
+                            style: const TextStyle(
+                              color: ImmersivePalette.ink,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        for (final issue in report.issuesOf(kind))
+                          Card(
+                            color: ImmersivePalette.soft,
+                            child: ListTile(
+                              title: Text(
+                                issue.title,
+                                style: const TextStyle(
+                                  color: ImmersivePalette.ink,
+                                ),
+                              ),
+                              subtitle: Text(
+                                healthDetailLabel(issue),
+                                style: const TextStyle(
+                                  color: ImmersivePalette.muted,
+                                ),
+                              ),
+                              trailing:
+                                  report.suggestedRemovalIds.contains(
+                                    issue.entryId,
+                                  )
+                                  ? IconButton(
+                                      icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        color: ImmersivePalette.muted,
+                                      ),
+                                      tooltip: S.t('删除'),
+                                      onPressed: () => _confirmRemove(issue),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                      ],
+                ],
+              ),
+      ),
     );
   }
 }

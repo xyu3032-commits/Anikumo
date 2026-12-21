@@ -49,15 +49,14 @@ class _MangaPanelViewState extends State<MangaPanelView> {
   File? _pageFile;
 
   // B336 (#36): panel narration (OCR + TTS queue).
-  late final PanelNarrationController _narration =
-      PanelNarrationController(
-        pageFile: () async => _pageFile,
-        panels: () => _detection?.panels ?? const [],
-        rtl: widget.rtl,
-        onShowPanel: (panel) {
-          if (mounted) setState(() => _panel = panel);
-        },
-      );
+  late final PanelNarrationController _narration = PanelNarrationController(
+    pageFile: () async => _pageFile,
+    panels: () => _detection?.panels ?? const [],
+    rtl: widget.rtl,
+    onShowPanel: (panel) {
+      if (mounted) setState(() => _panel = panel);
+    },
+  );
 
   @override
   void initState() {
@@ -156,10 +155,8 @@ class _MangaPanelViewState extends State<MangaPanelView> {
             ),
           );
         } else {
-          final panel = detection.panels[_panel.clamp(
-            0,
-            detection.panels.length - 1,
-          )];
+          final panel =
+              detection.panels[_panel.clamp(0, detection.panels.length - 1)];
           // Page unit: width 1, height _aspectH.
           final scaleW = vw / panel.width;
           final scaleH = vh / (panel.height * _aspectH);
@@ -167,8 +164,7 @@ class _MangaPanelViewState extends State<MangaPanelView> {
           final imgW = scale;
           final imgH = scale * _aspectH;
           final left = -panel.left * scale + (vw - panel.width * scale) / 2;
-          final top =
-              -panel.top * imgH + (vh - panel.height * imgH) / 2;
+          final top = -panel.top * imgH + (vh - panel.height * imgH) / 2;
           image = Stack(
             clipBehavior: Clip.hardEdge,
             children: [
@@ -211,7 +207,7 @@ class _MangaPanelViewState extends State<MangaPanelView> {
               Positioned.fill(child: image),
               if (detection != null)
                 Positioned(
-                  bottom: 128,
+                  bottom: MediaQuery.paddingOf(context).bottom + 128,
                   left: 16,
                   right: 16,
                   child: Center(
@@ -223,9 +219,9 @@ class _MangaPanelViewState extends State<MangaPanelView> {
                 ),
               if (detection != null)
                 Positioned(
-                  bottom: 88,
-                  left: 0,
-                  right: 0,
+                  bottom: MediaQuery.paddingOf(context).bottom + 88,
+                  left: 16,
+                  right: 16,
                   child: Center(
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -247,6 +243,8 @@ class _MangaPanelViewState extends State<MangaPanelView> {
                                 ? S.t('未能分析本页，已按半页分屏')
                                 : S.t('未检测到格框，已按半页分屏'),
                         ].join(' · '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: ImmersivePalette.ink,
                           fontSize: 12,

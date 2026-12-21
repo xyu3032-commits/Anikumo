@@ -29,6 +29,7 @@ import 'package:anikumo/services/tmdb/tmdb_videos.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/i18n/film_vocab_i18n.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 205: 详情 — header with blurred poster backdrop,
 /// meta / genres / cast, synopsis, favorite toggle (engine
@@ -53,6 +54,11 @@ class _FilmDetailPageState extends State<FilmDetailPage>
   bool _loading = true;
   String? _error;
   bool _favorite = false;
+  // B347: _favorite flips only after the engine write, so a
+  // double tap ran add/remove twice and flipped the label
+  // back out of sync with the store.
+  bool _favoriteBusy = false;
+  bool _syncingBangumiCollection = false;
 
   /// Batch 254: the signed-in TMDB account's marks on
   /// this work (null = not loaded / not applicable) and
@@ -400,7 +406,7 @@ class _FilmDetailPageState extends State<FilmDetailPage>
       _resolveRecommendations();
       _error = detail == null ? S.t('没有取到详情，源可能暂时不可用。') : null;
     } catch (e) {
-      _error = S.f('加载失败：{}', [e]);
+      _error = S.f('加载失败：{}', [friendlyError(e)]);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -601,25 +607,40 @@ class _FilmDetailPageState extends State<FilmDetailPage>
   Future<void> _syncBangumiCollection() async {
     final bgm = _bgm;
     if (bgm == null || bgm.subjectId <= 0) return;
+    // B347: a second tap stacked another sheet and posted
+    // the collection twice.
+    if (_syncingBangumiCollection) return;
+    _syncingBangumiCollection = true;
+    try {
+      await _syncBangumiCollectionOnce(bgm);
+    } finally {
+      _syncingBangumiCollection = false;
+    }
+  }
+
+  Future<void> _syncBangumiCollectionOnce(BangumiFilmData bgm) async {
     final picked = await showModalBottomSheet<int>(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(title: Text(S.t('同步到 Bangumi 收藏'))),
-            for (final entry in const [
-              (2, '想看'),
-              (1, '在看'),
-              (4, '看过'),
-              (3, '搁置'),
-              (5, '抛弃'),
-            ])
-              ListTile(
-                title: Text(S.t(entry.$2)),
-                onTap: () => Navigator.of(sheetContext).pop(entry.$1),
-              ),
-          ],
+      builder: (sheetContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(title: Text(S.t('同步到 Bangumi 收藏'))),
+              for (final entry in const [
+                (2, '想看'),
+                (1, '在看'),
+                (4, '看过'),
+                (3, '搁置'),
+                (5, '抛弃'),
+              ])
+                ListTile(
+                  title: Text(S.t(entry.$2)),
+                  onTap: () => Navigator.of(sheetContext).pop(entry.$1),
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -684,20 +705,26 @@ class _FilmDetailPageState extends State<FilmDetailPage>
                                 Container(
                                   width: 176,
                                   height: 99,
-                                  color:
-                                      theme.colorScheme.surfaceContainerHigh,
+                                  color: theme.colorScheme.surfaceContainerHigh,
                                 )
                               else
                                 CachedNetworkImage(
                                   imageUrl: video.thumbnailUrl,
                                   width: 176,
                                   height: 99,
+                                  // B348b: display-size decode.
+                                  memCacheWidth:
+                                      (176 *
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ))
+                                          .round(),
                                   fit: BoxFit.cover,
                                   errorWidget: (_, _, _) => Container(
                                     width: 176,
                                     height: 99,
-                                    color: theme
-                                        .colorScheme.surfaceContainerHigh,
+                                    color:
+                                        theme.colorScheme.surfaceContainerHigh,
                                   ),
                                 ),
                               Container(
@@ -800,6 +827,13 @@ class _FilmDetailPageState extends State<FilmDetailPage>
                                   imageUrl: entry.posterUrl,
                                   width: 104,
                                   height: 146,
+                                  // B348b: display-size decode.
+                                  memCacheWidth:
+                                      (104 *
+                                              MediaQuery.devicePixelRatioOf(
+                                                context,
+                                              ))
+                                          .round(),
                                   fit: BoxFit.cover,
                                   errorWidget: (_, __, ___) => Container(
                                     width: 104,
@@ -883,13 +917,19 @@ class _FilmDetailPageState extends State<FilmDetailPage>
   }
 
   Future<void> _toggleFavorite() async {
-    final engine = await VideoEngineService.instance.engine();
-    if (_favorite) {
-      await engine.favorites.remove(_item.id);
-    } else {
-      await engine.favorites.add(_item);
+    if (_favoriteBusy) return;
+    setState(() => _favoriteBusy = true);
+    try {
+      final engine = await VideoEngineService.instance.engine();
+      if (_favorite) {
+        await engine.favorites.remove(_item.id);
+      } else {
+        await engine.favorites.add(_item);
+      }
+      if (mounted) setState(() => _favorite = !_favorite);
+    } finally {
+      if (mounted) setState(() => _favoriteBusy = false);
     }
-    if (mounted) setState(() => _favorite = !_favorite);
   }
 
   /// Batch 214: display name of the interface this version
@@ -916,7 +956,10 @@ class _FilmDetailPageState extends State<FilmDetailPage>
     final picked = await showModalBottomSheet<MediaItem>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => FilmSourceSheet(current: _item),
+      builder: (_) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: FilmSourceSheet(current: _item),
+      ),
     );
     if (picked == null || !mounted || picked.id == _item.id) return;
     context.replace('/film/detail', arguments: picked);
@@ -930,135 +973,138 @@ class _FilmDetailPageState extends State<FilmDetailPage>
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          final season = seasons[line];
-          return SafeArea(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                ListTile(title: Text(S.t('选择要下载的集'))),
-                if (seasons.length > 1)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Wrap(
-                      spacing: 7,
-                      children: [
-                        for (var i = 0; i < seasons.length; i++)
-                          ChoiceChip(
-                            label: Text(
-                              seasons[i].title.isEmpty
-                                  ? S.f('线路{}', [seasons[i].seasonNumber])
-                                  : seasons[i].title,
+      builder: (sheetContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: StatefulBuilder(
+          builder: (context, setSheetState) {
+            final season = seasons[line];
+            return SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ListTile(title: Text(S.t('选择要下载的集'))),
+                  if (seasons.length > 1)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Wrap(
+                        spacing: 7,
+                        children: [
+                          for (var i = 0; i < seasons.length; i++)
+                            ChoiceChip(
+                              label: Text(
+                                seasons[i].title.isEmpty
+                                    ? S.f('线路{}', [seasons[i].seasonNumber])
+                                    : seasons[i].title,
+                              ),
+                              selected: line == i,
+                              onSelected: (_) => setSheetState(() {
+                                line = i;
+                                selected.clear();
+                              }),
                             ),
-                            selected: line == i,
-                            onSelected: (_) => setSheetState(() {
-                              line = i;
-                              selected.clear();
-                            }),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: () => setSheetState(() {
-                        selected.addAll([
-                          for (var i = 0; i < season.episodes.length; i++) i,
-                        ]);
-                      }),
-                      child: Text(S.t('全选')),
-                    ),
-                    TextButton(
-                      onPressed: () => setSheetState(selected.clear),
-                      child: Text(S.t('取消全选')),
-                    ),
-                  ],
-                ),
-                Flexible(
-                  child: GridView.builder(
-                    shrinkWrap: true,
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                    gridDelegate:
-                        const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 4,
-                          crossAxisSpacing: 9,
-                          mainAxisSpacing: 9,
-                          childAspectRatio: 1.9,
-                        ),
-                    itemCount: season.episodes.length,
-                    itemBuilder: (context, i) {
-                      final episode = season.episodes[i];
-                      final on = selected.contains(i);
-                      return OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: on
-                              ? Theme.of(context).colorScheme.primaryContainer
-                              : null,
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
+                  Row(
+                    children: [
+                      TextButton(
                         onPressed: () => setSheetState(() {
-                          if (on) {
-                            selected.remove(i);
-                          } else {
-                            selected.add(i);
-                          }
+                          selected.addAll([
+                            for (var i = 0; i < season.episodes.length; i++) i,
+                          ]);
                         }),
-                        child: Text(
-                          _episodeLabel(episode),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                      );
-                    },
+                        child: Text(S.t('全选')),
+                      ),
+                      TextButton(
+                        onPressed: () => setSheetState(selected.clear),
+                        child: Text(S.t('取消全选')),
+                      ),
+                    ],
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-                  child: SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: selected.isEmpty
-                          ? null
-                          : () async {
-                              final picks = selected.toList()..sort();
-                              Navigator.of(sheetContext).pop();
-                              var added = 0;
-                              for (final i in picks) {
-                                final ok = await enqueueFilmDownload(
-                                  item: _item,
-                                  lineIndex: line,
-                                  episode: season.episodes[i],
-                                  episodeIndex: i,
-                                );
-                                if (ok) added++;
-                              }
-                              if (!mounted) return;
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    added == picks.length
-                                        ? S.f('已加入下载：{} 集', [picks.length])
-                                        : S.f('已加入下载：{} 集（其余已在下载列表中或没有地址）', [
-                                            added,
-                                          ]),
-                                  ),
-                                ),
-                              );
-                            },
-                      child: Text(S.f('开始下载（{}）', [selected.length])),
+                  Flexible(
+                    child: GridView.builder(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 4,
+                            crossAxisSpacing: 9,
+                            mainAxisSpacing: 9,
+                            childAspectRatio: 1.9,
+                          ),
+                      itemCount: season.episodes.length,
+                      itemBuilder: (context, i) {
+                        final episode = season.episodes[i];
+                        final on = selected.contains(i);
+                        return OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: on
+                                ? Theme.of(context).colorScheme.primaryContainer
+                                : null,
+                            padding: const EdgeInsets.symmetric(horizontal: 4),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          onPressed: () => setSheetState(() {
+                            if (on) {
+                              selected.remove(i);
+                            } else {
+                              selected.add(i);
+                            }
+                          }),
+                          child: Text(
+                            _episodeLabel(episode),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        );
+                      },
                     ),
                   ),
-                ),
-              ],
-            ),
-          );
-        },
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                    child: SizedBox(
+                      width: double.infinity,
+                      child: FilledButton(
+                        onPressed: selected.isEmpty
+                            ? null
+                            : () async {
+                                final picks = selected.toList()..sort();
+                                Navigator.of(sheetContext).pop();
+                                var added = 0;
+                                for (final i in picks) {
+                                  final ok = await enqueueFilmDownload(
+                                    item: _item,
+                                    lineIndex: line,
+                                    episode: season.episodes[i],
+                                    episodeIndex: i,
+                                  );
+                                  if (ok) added++;
+                                }
+                                if (!mounted) return;
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      added == picks.length
+                                          ? S.f('已加入下载：{} 集', [picks.length])
+                                          : S.f('已加入下载：{} 集（其余已在下载列表中或没有地址）', [
+                                              added,
+                                            ]),
+                                    ),
+                                  ),
+                                );
+                              },
+                        child: Text(S.f('开始下载（{}）', [selected.length])),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -1105,9 +1151,9 @@ class _FilmDetailPageState extends State<FilmDetailPage>
       _load();
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(S.f('播放失败：{}', [e]))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.f('播放失败：{}', [friendlyError(e)]))),
+        );
       }
     } finally {
       _starting = false;
@@ -1151,26 +1197,31 @@ class _FilmDetailPageState extends State<FilmDetailPage>
               flexibleSpace: FlexibleSpaceBar(background: _header(context)),
               actions: [
                 // Batch 305 (#23): add to comparison.
-                IconButton(
-                  tooltip: S.t('加入对比'),
-                  icon: const Icon(AnikumoIcons.balance_rounded),
-                  onPressed: () => addToCompare(
-                    context,
-                    compareEntryForFilm(
-                      _item,
-                      isFavorite: _favorite,
-                      progressLabel: _resume == null ? '' : _resumeLabel(),
-                      displayScore: _displayScore?.score,
+                ImmersiveIconBackdrop(
+                  child: IconButton(
+                    tooltip: S.t('加入对比'),
+                    icon: const Icon(AnikumoIcons.balance_rounded),
+                    onPressed: () => addToCompare(
+                      context,
+                      compareEntryForFilm(
+                        _item,
+                        isFavorite: _favorite,
+                        progressLabel: _resume == null ? '' : _resumeLabel(),
+                        displayScore: _displayScore?.score,
+                      ),
                     ),
                   ),
                 ),
                 // Batch 297 (#24): share QR code.
-                IconButton(
-                  tooltip: S.t('生成二维码'),
-                  icon: const Icon(AnikumoIcons.share_outlined),
-                  onPressed: () =>
-                      showWorkQrCode(context, title: _item.title),
+                ImmersiveIconBackdrop(
+                  child: IconButton(
+                    tooltip: S.t('生成二维码'),
+                    icon: const Icon(AnikumoIcons.share_outlined),
+                    onPressed: () =>
+                        showWorkQrCode(context, title: _item.title),
+                  ),
                 ),
+                const SizedBox(width: 8),
               ],
             ),
             SliverToBoxAdapter(child: _info(context)),
@@ -1239,7 +1290,16 @@ class _FilmDetailPageState extends State<FilmDetailPage>
               errorWidget: (_, _, _) => const SizedBox.shrink(),
             ),
           ),
-        Container(color: Colors.black.withValues(alpha: 0.35)),
+        // B340: strong scrim (was flat 0.35 black).
+        const Positioned.fill(
+          child: ImmersiveDetailScrim(
+            topOpacity: 0.66,
+            midOpacity: 0.55,
+            bottomOpacity: 0.97,
+            midStop: 0.42,
+            bottomStart: 0.72,
+          ),
+        ),
         Positioned(
           left: 16,
           right: 16,
@@ -1367,7 +1427,7 @@ class _FilmDetailPageState extends State<FilmDetailPage>
               ),
               const SizedBox(width: 10),
               OutlinedButton.icon(
-                onPressed: _toggleFavorite,
+                onPressed: _favoriteBusy ? null : _toggleFavorite,
                 icon: Icon(
                   _favorite
                       ? AnikumoIcons.favorite_rounded

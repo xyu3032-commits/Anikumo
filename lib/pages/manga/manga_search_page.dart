@@ -551,7 +551,9 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
         if (!mangaHasInfo(item)) {
           _hiddenKeys.add(item.storageKey);
           _touchHidden();
-        } else if (!known.contains(item.storageKey)) {
+        } else if (known.add(item.storageKey)) {
+          // Batch 348a: known.add also dedupes repeats inside
+          // the incoming page itself.
           fresh.add(item);
         }
       }

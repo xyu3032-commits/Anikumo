@@ -10,6 +10,7 @@ import 'package:anikumo/pages/collect/collect_controller.dart';
 import 'package:anikumo/pages/history/history_controller.dart';
 import 'package:anikumo/services/collect/batch_selection.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/search_stage.dart';
 import 'package:anikumo/pages/history/history_list_view.dart';
 import 'package:anikumo/pages/history/history_other_media.dart';
@@ -67,9 +68,9 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
   }
 
   List<History> _selectedHistories(List<History> entries) => [
-        for (final history in entries)
-          if (_selectedKeys.contains(history.key)) history,
-      ];
+    for (final history in entries)
+      if (_selectedKeys.contains(history.key)) history,
+  ];
 
   Future<void> _batchDelete(List<History> entries) async {
     final selected = _selectedHistories(entries);
@@ -105,10 +106,7 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
       }
     } catch (_) {
       if (mounted) {
-        AnikumoDialog.showToast(
-          context: context,
-          message: S.t('批量删除失败，请稍后重试'),
-        );
+        AnikumoDialog.showToast(context: context, message: S.t('批量删除失败，请稍后重试'));
       }
     } finally {
       if (mounted) {
@@ -141,8 +139,7 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
     try {
       final items = [
         for (final history in selected)
-          if (plan.toMark.contains(history.bangumiItem.id))
-            history.bangumiItem,
+          if (plan.toMark.contains(history.bangumiItem.id)) history.bangumiItem,
       ];
       final changed = await _collectController.applyBatchType(
         items,
@@ -160,10 +157,7 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
       setState(() => _selectedKeys = {});
     } catch (_) {
       if (mounted) {
-        AnikumoDialog.showToast(
-          context: context,
-          message: S.t('批量标记失败，请稍后重试'),
-        );
+        AnikumoDialog.showToast(context: context, message: S.t('批量标记失败，请稍后重试'));
       }
     } finally {
       if (mounted) setState(() => _batchBusy = false);
@@ -172,46 +166,67 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
 
   Widget _batchBar(BuildContext context, List<History> entries) {
     final theme = Theme.of(context);
+    final count = Text(
+      S.f('已选 {} 项', [_selectedKeys.length]),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+    );
+    final actions = <Widget>[
+      TextButton(
+        onPressed: _batchBusy
+            ? null
+            : () => setState(() {
+                _selectedKeys = BatchSelection.selectAll(
+                  entries.map((h) => h.key),
+                );
+              }),
+        child: Text(S.t('全选')),
+      ),
+      TextButton(
+        onPressed: _batchBusy || _selectedKeys.isEmpty
+            ? null
+            : () => _batchMarkWatched(entries),
+        child: Text(S.t('标记已看完')),
+      ),
+      TextButton(
+        onPressed: _batchBusy || _selectedKeys.isEmpty
+            ? null
+            : () => _batchDelete(entries),
+        child: Text(
+          S.t('批量删除'),
+          style: TextStyle(color: theme.colorScheme.error),
+        ),
+      ),
+    ];
     return Material(
       color: theme.colorScheme.surfaceContainer,
       child: SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-          child: Row(
-            children: [
-              Text(
-                S.f('已选 {} 项', [_selectedKeys.length]),
-                style: theme.textTheme.titleSmall
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const Spacer(),
-              TextButton(
-                onPressed: _batchBusy
-                    ? null
-                    : () => setState(() {
-                          _selectedKeys = BatchSelection.selectAll(
-                            entries.map((h) => h.key),
-                          );
-                        }),
-                child: Text(S.t('全选')),
-              ),
-              TextButton(
-                onPressed: _batchBusy || _selectedKeys.isEmpty
-                    ? null
-                    : () => _batchMarkWatched(entries),
-                child: Text(S.t('标记已看完')),
-              ),
-              TextButton(
-                onPressed: _batchBusy || _selectedKeys.isEmpty
-                    ? null
-                    : () => _batchDelete(entries),
-                child: Text(
-                  S.t('批量删除'),
-                  style: TextStyle(color: theme.colorScheme.error),
-                ),
-              ),
-            ],
+          // B346: count + three buttons overflow 320dp
+          // (and English labels at 1.3x) — stack the
+          // actions on their own row when narrow.
+          child: LayoutBuilder(
+            builder: (context, constraints) => constraints.maxWidth < 480
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      count,
+                      Wrap(
+                        alignment: WrapAlignment.end,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: actions,
+                      ),
+                    ],
+                  )
+                : Row(
+                    children: [
+                      Expanded(child: count),
+                      ...actions,
+                    ],
+                  ),
           ),
         ),
       ),
@@ -288,7 +303,9 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
         icon: const Icon(AnikumoIcons.delete_sweep_outlined),
         title: Text(S.t('清空历史记录？')),
         content: Text(
-          S.f('将删除全部 {} 条观看记录，包括在线和缓存记录。此操作无法撤销。', [widget.controller.histories.length]),
+          S.f('将删除全部 {} 条观看记录，包括在线和缓存记录。此操作无法撤销。', [
+            widget.controller.histories.length,
+          ]),
         ),
         actions: [
           TextButton(
@@ -333,17 +350,13 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
               title: Text(
                 S.t('历史记录'),
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
-            body: Center(
-              child: Text(
-                S.t('访客模式下历史记录已隐藏'),
-                style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                      color: Theme.of(context).colorScheme.outline,
-                    ),
-              ),
+            body: GeneralEmptyState(
+              icon: AnikumoIcons.visibility_off_rounded,
+              title: S.t('访客模式下历史记录已隐藏'),
             ),
           );
         }
@@ -411,8 +424,10 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
+                    // B346: five segments exceed phone
+                    // widths — scroll, don't overflow.
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
                       child: PillSwitch<_HistoryView>(
                         value: _view,
                         onChanged: (view) => setState(() {
@@ -579,9 +594,9 @@ class _HistoryCardState extends State<_HistoryCard> with AnikumoDialogOwner {
           onHandoff: widget.editing
               ? null
               : () => showLanHandoffSendDialog(
-                    context,
-                    lanHandoffFromHistory(widget.history),
-                  ),
+                  context,
+                  lanHandoffFromHistory(widget.history),
+                ),
           onDetails: () {
             if (TapDebouncer.accept('info:${widget.history.bangumiItem.id}')) {
               context.pushNamed(

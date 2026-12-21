@@ -293,6 +293,9 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
   /// source landed back on page 1 and repeated itself).
   int _nextPage = 2;
 
+  // Batch 348a: refresh/load-more race guard (see _loadMore).
+  int _loadGen = 0;
+
   @override
   void initState() {
     super.initState();
@@ -328,6 +331,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
   }
 
   Future<void> _loadFirst({bool fresh = false}) async {
+    final gen = ++_loadGen;
     // Batch 198: MangaKit sources stream explore sections —
     // paint each section as it lands instead of holding the
     // whole grid on a skeleton until the slowest section
@@ -340,7 +344,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
         limit: _pageSize,
         fresh: fresh,
         onSectionItems: (sectionItems) {
-          if (!mounted) return;
+          if (!mounted || gen != _loadGen) return;
           setState(() {
             // First streamed section replaces whatever a
             // previous load left on screen.
@@ -355,7 +359,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
           });
         },
       );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         // Batch 90: shuffled on entry and on every manual
         // refresh — the catalogue order is the site's, the
@@ -383,7 +387,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
       });
       widget.onAvailability?.call(widget.source.id, true);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       setState(() {
         _loading = false;
         _lastLoadError = e;
@@ -397,6 +401,10 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
 
   Future<void> _loadMore() async {
     if (_loading || _loadingMore || !_hasMore) return;
+    // Batch 348a: a refresh during this fetch reset _nextPage to
+    // 2; appending the stale page and incrementing skipped page 2
+    // of the refreshed list. Discard pages from before a refresh.
+    final gen = _loadGen;
     setState(() {
       _loadingMore = true;
       _loadMoreFailed = false;
@@ -407,7 +415,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
         limit: _pageSize,
         page: _nextPage,
       );
-      if (!mounted) return;
+      if (!mounted || gen != _loadGen) return;
       final batch = nextMangaPageBatch(
         [for (final item in _items) item.storageKey],
         items,

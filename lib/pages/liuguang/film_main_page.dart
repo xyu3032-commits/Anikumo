@@ -79,41 +79,54 @@ class _FilmMainPageState extends State<FilmMainPage> {
   Widget build(BuildContext context) {
     // Batch 302: same immersive poster-flow treatment
     // as the anime zone.
-    return Theme(
-      data: immersiveHomeTheme(Theme.of(context)),
-      // Batch 308: Builder so the masthead reads the
-      // immersive theme — calling _masthead with the
-      // outer context painted it with the light theme
-      // (white bar over the dark home, device shot).
-      child: Builder(
-        // Batch 309: the film channels ride the same
-        // long-press draggable capsule as the other zones
-        // (was a fixed numbered rail under the masthead).
-        builder: (context) => CapsuleDockHost(
-          items: [
-            for (final (label, icon, selectedIcon) in _channels)
-              CapsuleDockItem(
-                label: label,
-                icon: (selected) => ChannelGlyph(
-                  svg: selected ? selectedIcon : icon,
-                  size: 20,
-                  color: selected
-                      ? ImmersivePalette.accent
-                      : Colors.white.withValues(alpha: 0.62),
+    return PopScope(
+      // B348b: back on a non-home tab returns to the zone
+      // home first (like the anime shell); only home exits
+      // the zone. Before, one back press left the zone.
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          setState(() {
+            _index = 0;
+          });
+        }
+      },
+      child: Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        // Batch 308: Builder so the masthead reads the
+        // immersive theme — calling _masthead with the
+        // outer context painted it with the light theme
+        // (white bar over the dark home, device shot).
+        child: Builder(
+          // Batch 309: the film channels ride the same
+          // long-press draggable capsule as the other zones
+          // (was a fixed numbered rail under the masthead).
+          builder: (context) => CapsuleDockHost(
+            items: [
+              for (final (label, icon, selectedIcon) in _channels)
+                CapsuleDockItem(
+                  label: label,
+                  icon: (selected) => ChannelGlyph(
+                    svg: selected ? selectedIcon : icon,
+                    size: 20,
+                    color: selected
+                        ? ImmersivePalette.accent
+                        : Colors.white.withValues(alpha: 0.62),
+                  ),
                 ),
+            ],
+            selectedIndex: _index,
+            onSelected: (index) => setState(() => _index = index),
+            child: Scaffold(
+              backgroundColor: ImmersivePalette.background,
+              body: Column(
+                children: [
+                  _masthead(context),
+                  Expanded(
+                    child: IndexedStack(index: _index, children: _tabs),
+                  ),
+                ],
               ),
-          ],
-          selectedIndex: _index,
-          onSelected: (index) => setState(() => _index = index),
-          child: Scaffold(
-            backgroundColor: ImmersivePalette.background,
-            body: Column(
-              children: [
-                _masthead(context),
-                Expanded(
-                  child: IndexedStack(index: _index, children: _tabs),
-                ),
-              ],
             ),
           ),
         ),

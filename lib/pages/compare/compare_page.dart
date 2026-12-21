@@ -144,6 +144,13 @@ class _ComparePageState extends State<ComparePage> {
                                 imageUrl: entry.coverUrl,
                                 height: 150,
                                 width: double.infinity,
+                                // B348b: 150dp-tall cover decode cap.
+                                memCacheHeight:
+                                    (150 *
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ))
+                                        .round(),
                                 fit: BoxFit.cover,
                                 errorWidget: (_, _, _) => Container(
                                   height: 150,

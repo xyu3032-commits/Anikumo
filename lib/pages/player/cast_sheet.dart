@@ -8,6 +8,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/cast_dlna.dart';
 import 'package:anikumo/utils/format.dart';
+import '../../utils/error_message.dart';
 
 /// Batch 309 (#1): DLNA casting with a real control
 /// surface. The old dialog only pushed the URL and
@@ -141,17 +142,22 @@ class _CastSheetState extends State<_CastSheet> {
     } catch (e) {
       AnikumoLogger().e('Cast: failed to cast to device', error: e);
       AnikumoDialog.showToast(
-        message: S.f('DLNA 异常: {} \n尝试重新进入 DLNA 投屏或切换设备', [e]),
+        message: S.f('DLNA 异常: {} \n尝试重新进入 DLNA 投屏或切换设备', [friendlyError(e)]),
       );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
+  bool _polling = false;
+
   void _startPolling(DLNADevice device) {
     _poller?.cancel();
     _poller = Timer.periodic(const Duration(seconds: 2), (_) async {
-      if (!mounted || _active != device) return;
+      // B348: a renderer slower than the 2 s tick stacked
+      // overlapping position queries on a weak network.
+      if (!mounted || _active != device || _polling) return;
+      _polling = true;
       try {
         final info = parsePositionInfo(await device.position());
         if (!mounted) return;
@@ -161,6 +167,8 @@ class _CastSheetState extends State<_CastSheet> {
         });
       } catch (_) {
         // Transient renderer hiccups keep the last readout.
+      } finally {
+        _polling = false;
       }
     });
   }
@@ -273,7 +281,11 @@ class _CastSheetState extends State<_CastSheet> {
                     for (final device in _devices)
                       ListTile(
                         leading: const Icon(AnikumoIcons.cast_connected),
-                        title: Text(device.info.friendlyName),
+                        title: Text(
+                          device.info.friendlyName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                         subtitle: Text(_deviceTypeName(device.info.deviceType)),
                         trailing: _busy
                             ? const SizedBox(
@@ -347,7 +359,11 @@ class _CastSheetState extends State<_CastSheet> {
         ListTile(
           contentPadding: EdgeInsets.zero,
           leading: const Icon(AnikumoIcons.cast_connected),
-          title: Text(device.info.friendlyName),
+          title: Text(
+            device.info.friendlyName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           subtitle: Text(
             widget.title,
             maxLines: 1,

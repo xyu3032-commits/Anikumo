@@ -161,9 +161,14 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
     }
   }
 
+  bool _polling = false;
+
   Future<void> _poll() async {
     final client = _client;
-    if (client == null) return;
+    // B348: 2 s timer + a slow host stacked overlapping
+    // polls (each re-ingesting the same events).
+    if (client == null || _polling) return;
+    _polling = true;
     try {
       final fresh = await client.poll();
       if (fresh.isNotEmpty) {
@@ -173,6 +178,8 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
     } catch (_) {
       // Transient LAN hiccup; next poll retries. A dead
       // host surfaces when the user tries to send.
+    } finally {
+      _polling = false;
     }
   }
 
@@ -232,33 +239,36 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: ImmersivePalette.background,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        foregroundColor: ImmersivePalette.ink,
-        title: Text(S.t('双人同看')),
-        actions: [
-          if (_inRoom)
-            TextButton(
-              onPressed: _leave,
-              child: Text(
-                S.t('离开房间'),
-                style: const TextStyle(color: ImmersivePalette.accent),
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(S.t('双人同看')),
+          actions: [
+            if (_inRoom)
+              TextButton(
+                onPressed: _leave,
+                child: Text(
+                  S.t('离开房间'),
+                  style: const TextStyle(color: ImmersivePalette.accent),
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
+        body: _inRoom
+            ? _roomBody()
+            : WatchRoomLobby(
+                nicknameController: _nicknameController,
+                addressController: _addressController,
+                codeController: _codeController,
+                busy: _busy,
+                onCreate: _createRoom,
+                onJoin: _joinRoom,
+              ),
       ),
-      body: _inRoom
-          ? _roomBody()
-          : WatchRoomLobby(
-              nicknameController: _nicknameController,
-              addressController: _addressController,
-              codeController: _codeController,
-              busy: _busy,
-              onCreate: _createRoom,
-              onJoin: _joinRoom,
-            ),
     );
   }
 
@@ -284,6 +294,7 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
                 style: const TextStyle(color: ImmersivePalette.muted),
               ),
               trailing: IconButton(
+                tooltip: S.t('复制'),
                 icon: const Icon(
                   Icons.copy_rounded,
                   color: ImmersivePalette.muted,

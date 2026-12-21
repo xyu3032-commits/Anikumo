@@ -32,6 +32,7 @@ import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/storage/cache_budget_trimmer.dart';
 import 'package:anikumo/services/manga/reader_settings.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -1242,72 +1243,80 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   Future<void> _showAutoScrollSpeedSheet() async {
     await showModalBottomSheet<void>(
       context: context,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) {
-          final speed = GStorage.getSetting(SettingsKeys.mangaAutoScrollSpeed);
-          final theme = Theme.of(context);
-          return SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(S.t('自动滚动速度'), style: theme.textTheme.titleMedium),
-                  const SizedBox(height: 2),
-                  Text(
-                    S.f('{} 像素/秒 · 调整立即生效', [speed]),
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
+      // B346: black reader — sheet must not inherit a light app theme.
+      builder: (sheetContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: StatefulBuilder(
+          builder: (context, setSheetState) {
+            final speed = GStorage.getSetting(
+              SettingsKeys.mangaAutoScrollSpeed,
+            );
+            final theme = Theme.of(context);
+            return SafeArea(
+              child: SingleChildScrollView(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (final (tier, label) in MangaAutoScroll.tiers)
-                        ChoiceChip(
-                          label: Text(S.t(label)),
-                          selected:
-                              MangaAutoScroll.tierForSpeed(speed) == tier,
-                          onSelected: (_) {
-                            GStorage.putSetting(
-                              SettingsKeys.mangaAutoScrollSpeed,
-                              MangaAutoScroll.speedForTier(tier),
-                            );
-                            setSheetState(() {});
-                          },
+                      Text(S.t('自动滚动速度'), style: theme.textTheme.titleMedium),
+                      const SizedBox(height: 2),
+                      Text(
+                        S.f('{} 像素/秒 · 调整立即生效', [speed]),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.outline,
                         ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final (tier, label) in MangaAutoScroll.tiers)
+                            ChoiceChip(
+                              label: Text(S.t(label)),
+                              selected:
+                                  MangaAutoScroll.tierForSpeed(speed) == tier,
+                              onSelected: (_) {
+                                GStorage.putSetting(
+                                  SettingsKeys.mangaAutoScrollSpeed,
+                                  MangaAutoScroll.speedForTier(tier),
+                                );
+                                setSheetState(() {});
+                              },
+                            ),
+                        ],
+                      ),
+                      Slider(
+                        value: speed.toDouble(),
+                        min: 20,
+                        // Batch 252: same 1500 px/s top as
+                        // the settings page.
+                        max: 1500,
+                        divisions: 148,
+                        label: '$speed',
+                        onChanged: (value) {
+                          GStorage.putSetting(
+                            SettingsKeys.mangaAutoScrollSpeed,
+                            value.round(),
+                          );
+                          setSheetState(() {});
+                        },
+                      ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(S.t('慢'), style: theme.textTheme.bodySmall),
+                          Text(S.t('快'), style: theme.textTheme.bodySmall),
+                        ],
+                      ),
                     ],
                   ),
-                  Slider(
-                    value: speed.toDouble(),
-                    min: 20,
-                    // Batch 252: same 1500 px/s top as
-                    // the settings page.
-                    max: 1500,
-                    divisions: 148,
-                    label: '$speed',
-                    onChanged: (value) {
-                      GStorage.putSetting(
-                        SettingsKeys.mangaAutoScrollSpeed,
-                        value.round(),
-                      );
-                      setSheetState(() {});
-                    },
-                  ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(S.t('慢'), style: theme.textTheme.bodySmall),
-                      Text(S.t('快'), style: theme.textTheme.bodySmall),
-                    ],
-                  ),
-                ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
     _pokeChrome();
@@ -1322,40 +1331,48 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     final remembered = MangaReaderModeMemory.modeForWork(workKey);
     final picked = await showModalBottomSheet<String>(
       context: context,
-      builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(
-                S.t('阅读模式（本作）'),
-                style: Theme.of(sheetContext).textTheme.titleMedium,
-              ),
+      isScrollControlled: true,
+      // B346: black reader — sheet must not inherit a light app theme;
+      // scrollable so 5 radio rows fit landscape / 1.3x font.
+      builder: (sheetContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+                  child: Text(
+                    S.t('阅读模式（本作）'),
+                    style: Theme.of(sheetContext).textTheme.titleMedium,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    S.t('只影响这部作品，其它作品仍用全局阅读模式'),
+                    style: Theme.of(sheetContext).textTheme.bodySmall,
+                  ),
+                ),
+                for (final entry in MangaReaderModes.labels.entries)
+                  RadioListTile<String>(
+                    title: Text(S.t(entry.value)),
+                    value: entry.key,
+                    groupValue: remembered ?? '',
+                    onChanged: (value) => Navigator.pop(sheetContext, value),
+                  ),
+                RadioListTile<String>(
+                  title: Text(S.t('跟随全局')),
+                  value: '',
+                  groupValue: remembered ?? '',
+                  onChanged: (value) => Navigator.pop(sheetContext, value),
+                ),
+                const SizedBox(height: 8),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: Text(
-                S.t('只影响这部作品，其它作品仍用全局阅读模式'),
-                style: Theme.of(sheetContext).textTheme.bodySmall,
-              ),
-            ),
-            for (final entry in MangaReaderModes.labels.entries)
-              RadioListTile<String>(
-                title: Text(S.t(entry.value)),
-                value: entry.key,
-                groupValue: remembered ?? '',
-                onChanged: (value) => Navigator.pop(sheetContext, value),
-              ),
-            RadioListTile<String>(
-              title: Text(S.t('跟随全局')),
-              value: '',
-              groupValue: remembered ?? '',
-              onChanged: (value) => Navigator.pop(sheetContext, value),
-            ),
-            const SizedBox(height: 8),
-          ],
+          ),
         ),
       ),
     );
@@ -1436,43 +1453,47 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     var showOriginal = false;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => Dialog(
-          backgroundColor: Colors.black,
-          insetPadding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: AspectRatio(
-                  aspectRatio: translation.aspect,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      Image.memory(bytes, fit: BoxFit.contain),
-                      MangaTranslationOverlay(
-                        translation: translation,
-                        showOriginal: showOriginal,
-                      ),
-                    ],
+      builder: (dialogContext) => Theme(
+        // B346: black dialog — buttons must not use light-theme colors.
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => Dialog(
+            backgroundColor: Colors.black,
+            insetPadding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Flexible(
+                  child: AspectRatio(
+                    aspectRatio: translation.aspect,
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Image.memory(bytes, fit: BoxFit.contain),
+                        MangaTranslationOverlay(
+                          translation: translation,
+                          showOriginal: showOriginal,
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  TextButton(
-                    onPressed: () =>
-                        setDialogState(() => showOriginal = !showOriginal),
-                    child: Text(showOriginal ? S.t('看译文') : S.t('对照原文')),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(S.t('关闭')),
-                  ),
-                ],
-              ),
-            ],
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    TextButton(
+                      onPressed: () =>
+                          setDialogState(() => showOriginal = !showOriginal),
+                      child: Text(showOriginal ? S.t('看译文') : S.t('对照原文')),
+                    ),
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text(S.t('关闭')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1524,88 +1545,108 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     final aiBytes = result.hasImage ? result.bytes : null;
     await showDialog<void>(
       context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => Dialog(
-          backgroundColor: Colors.black,
-          insetPadding: const EdgeInsets.all(12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: Text(
-                  aiBytes != null
-                      ? S.t('AI 上色（拖动对比原图）')
-                      : S.t('未配置可用的 AI 接口，下面是滤镜效果，不是 AI 上色'),
-                  style: const TextStyle(color: Colors.white),
-                ),
-              ),
-              Flexible(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final width = constraints.maxWidth;
-                    return Stack(
-                      children: [
-                        Image.memory(original, fit: BoxFit.contain),
-                        Positioned.fill(
-                          child: ClipRect(
-                            clipper: _SplitClipper(split),
-                            child: aiBytes != null
-                                ? Image.memory(aiBytes, fit: BoxFit.contain)
-                                : ColorFiltered(
-                                    // Warm duotone-ish filter lane,
-                                    // labelled as a filter above.
-                                    colorFilter: const ColorFilter.matrix([
-                                      1.1, 0.2, 0, 0, 18,
-                                      0.1, 0.95, 0.1, 0, 8,
-                                      0, 0.15, 0.85, 0, -6,
-                                      0, 0, 0, 1, 0,
-                                    ]),
-                                    child: Image.memory(
-                                      original,
-                                      fit: BoxFit.contain,
-                                    ),
-                                  ),
-                          ),
-                        ),
-                        Positioned(
-                          left: width * split - 1,
-                          top: 0,
-                          bottom: 0,
-                          child: Container(width: 2, color: Colors.white70),
-                        ),
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onHorizontalDragUpdate: (details) {
-                              setDialogState(() {
-                                split = (details.localPosition.dx / width)
-                                    .clamp(0.0, 1.0);
-                              });
-                            },
-                            onTapDown: (details) {
-                              setDialogState(() {
-                                split = (details.localPosition.dx / width)
-                                    .clamp(0.0, 1.0);
-                              });
-                            },
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(),
-                    child: Text(S.t('关闭')),
+      builder: (dialogContext) => Theme(
+        // B346: black dialog — buttons must not use light-theme colors.
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: StatefulBuilder(
+          builder: (context, setDialogState) => Dialog(
+            backgroundColor: Colors.black,
+            insetPadding: const EdgeInsets.all(12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                  child: Text(
+                    aiBytes != null
+                        ? S.t('AI 上色（拖动对比原图）')
+                        : S.t('未配置可用的 AI 接口，下面是滤镜效果，不是 AI 上色'),
+                    style: const TextStyle(color: Colors.white),
                   ),
-                ],
-              ),
-            ],
+                ),
+                Flexible(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final width = constraints.maxWidth;
+                      return Stack(
+                        children: [
+                          Image.memory(original, fit: BoxFit.contain),
+                          Positioned.fill(
+                            child: ClipRect(
+                              clipper: _SplitClipper(split),
+                              child: aiBytes != null
+                                  ? Image.memory(aiBytes, fit: BoxFit.contain)
+                                  : ColorFiltered(
+                                      // Warm duotone-ish filter lane,
+                                      // labelled as a filter above.
+                                      colorFilter: const ColorFilter.matrix([
+                                        1.1,
+                                        0.2,
+                                        0,
+                                        0,
+                                        18,
+                                        0.1,
+                                        0.95,
+                                        0.1,
+                                        0,
+                                        8,
+                                        0,
+                                        0.15,
+                                        0.85,
+                                        0,
+                                        -6,
+                                        0,
+                                        0,
+                                        0,
+                                        1,
+                                        0,
+                                      ]),
+                                      child: Image.memory(
+                                        original,
+                                        fit: BoxFit.contain,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                          Positioned(
+                            left: width * split - 1,
+                            top: 0,
+                            bottom: 0,
+                            child: Container(width: 2, color: Colors.white70),
+                          ),
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onHorizontalDragUpdate: (details) {
+                                setDialogState(() {
+                                  split = (details.localPosition.dx / width)
+                                      .clamp(0.0, 1.0);
+                                });
+                              },
+                              onTapDown: (details) {
+                                setDialogState(() {
+                                  split = (details.localPosition.dx / width)
+                                      .clamp(0.0, 1.0);
+                                });
+                              },
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                      child: Text(S.t('关闭')),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -1639,197 +1680,245 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         if (mounted) _jumpToCurrentPage();
       });
     }
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: Stack(
-        children: [
-          Positioned.fill(child: _buildContent()),
-          if (_dim > 0)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: ColoredBox(color: Colors.black.withValues(alpha: _dim)),
-              ),
-            ),
-          // Batch 299 (#16): translation overlay for the
-          // current page (paged modes; continuous mode
-          // uses the dialog instead). In spread mode it
-          // aligns to the half holding the current page.
-          if (!_isContinuous && _pageTranslations.isNotEmpty)
-            ValueListenableBuilder<int>(
-              valueListenable: _pageNotifier,
-              builder: (context, page, _) {
-                final translation = _pageTranslations[page];
-                if (translation == null) return const SizedBox.shrink();
-                var left = 0.0;
-                var width = size.width;
-                if (_spreadActive) {
-                  final spread = spreadIndexOfPage(page);
-                  final visual = spreadVisualPages(
-                    spread,
-                    _pages.length,
-                    rtl: _isRtl,
-                  );
-                  final slot = visual.indexOf(page);
-                  width = size.width / visual.length;
-                  left = width * (slot < 0 ? 0 : slot);
-                }
-                return Positioned(
-                  left: left,
-                  top: 0,
-                  width: width,
-                  height: size.height,
-                  child: IgnorePointer(
-                    child: MangaTranslationOverlay(
-                      translation: translation,
-                      showOriginal: _showOriginalText,
-                    ),
+    // B346: whole reader is black; chrome widgets (slider, retry
+    // button, chips) must use dark-theme colors even in light mode.
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          children: [
+            Positioned.fill(child: _buildContent()),
+            if (_dim > 0)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: ColoredBox(
+                    color: Colors.black.withValues(alpha: _dim),
                   ),
-                );
-              },
-            ),
-          if (_showPageNumber && !_loading && _pages.isNotEmpty)
-            Positioned(
-              right: 12,
-              bottom: 12,
-              child: ValueListenableBuilder<int>(
+                ),
+              ),
+            // Batch 299 (#16): translation overlay for the
+            // current page (paged modes; continuous mode
+            // uses the dialog instead). In spread mode it
+            // aligns to the half holding the current page.
+            if (!_isContinuous && _pageTranslations.isNotEmpty)
+              ValueListenableBuilder<int>(
                 valueListenable: _pageNotifier,
                 builder: (context, page, _) {
-                  return Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
+                  final translation = _pageTranslations[page];
+                  if (translation == null) return const SizedBox.shrink();
+                  var left = 0.0;
+                  var width = size.width;
+                  if (_spreadActive) {
+                    final spread = spreadIndexOfPage(page);
+                    final visual = spreadVisualPages(
+                      spread,
+                      _pages.length,
+                      rtl: _isRtl,
+                    );
+                    final slot = visual.indexOf(page);
+                    width = size.width / visual.length;
+                    left = width * (slot < 0 ? 0 : slot);
+                  }
+                  return Positioned(
+                    left: left,
+                    top: 0,
+                    width: width,
+                    height: size.height,
+                    child: IgnorePointer(
+                      child: MangaTranslationOverlay(
+                        translation: translation,
+                        showOriginal: _showOriginalText,
+                      ),
                     ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.55),
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 120),
-                      child: Text(
-                        '${page + 1} / ${_pages.length}',
-                        key: ValueKey(page),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
+                  );
+                },
+              ),
+            if (_showPageNumber && !_loading && _pages.isNotEmpty)
+              ValueListenableBuilder<int>(
+                valueListenable: _pageNotifier,
+                builder: (context, page, _) {
+                  // B346: was fixed bottom:12 — sat on top of the bottom
+                  // toolbar (and its next-chapter button) whenever the
+                  // chrome was visible, and under the gesture bar inset.
+                  final chipVisible =
+                      !_isContinuous && _pageTranslations.containsKey(page);
+                  final bottom =
+                      MediaQuery.paddingOf(context).bottom +
+                      (_overlayVisible ? 68 : 12) +
+                      (chipVisible ? 56 : 0);
+                  return Positioned(
+                    right: 12,
+                    bottom: bottom,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 120),
+                        child: Text(
+                          '${page + 1} / ${_pages.length}',
+                          key: ValueKey(page),
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                          ),
                         ),
                       ),
                     ),
                   );
                 },
               ),
-            ),
-          // Batch 299 (#16): compare/close chip while a
-          // translation overlay is on screen.
-          if (!_isContinuous && _pageTranslations.isNotEmpty)
-            ValueListenableBuilder<int>(
-              valueListenable: _pageNotifier,
-              builder: (context, page, _) {
-                if (!_pageTranslations.containsKey(page)) {
-                  return const SizedBox.shrink();
-                }
-                return Positioned(
-                  bottom: _overlayVisible ? 84 : 16,
-                  left: 0,
-                  right: 0,
-                  child: Center(
-                    child: Material(
-                      color: Colors.black.withValues(alpha: 0.68),
-                      borderRadius: BorderRadius.circular(20),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          TextButton(
-                            onPressed: () => setState(
-                              () => _showOriginalText = !_showOriginalText,
-                            ),
-                            child: Text(
-                              _showOriginalText ? S.t('看译文') : S.t('对照原文'),
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                          ),
-                          IconButton(
-                            onPressed: () => setState(
-                              () => _pageTranslations.remove(page),
-                            ),
-                            icon: const Icon(
-                              AnikumoIcons.close_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                            tooltip: S.t('关闭译文'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          if (_overlayVisible) ...[
-            Positioned(
-              top: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                bottom: false,
-                child: Container(
-                  margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.62),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFFB7A6FF).withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(
-                          AnikumoIcons.arrow_back,
-                          color: Colors.white,
-                        ),
-                      ),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+            // Batch 299 (#16): compare/close chip while a
+            // translation overlay is on screen.
+            if (!_isContinuous && _pageTranslations.isNotEmpty)
+              ValueListenableBuilder<int>(
+                valueListenable: _pageNotifier,
+                builder: (context, page, _) {
+                  if (!_pageTranslations.containsKey(page)) {
+                    return const SizedBox.shrink();
+                  }
+                  return Positioned(
+                    // B346: clear toolbar + gesture-bar inset.
+                    bottom:
+                        MediaQuery.paddingOf(context).bottom +
+                        (_overlayVisible ? 68 : 16),
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: Material(
+                        color: Colors.black.withValues(alpha: 0.68),
+                        borderRadius: BorderRadius.circular(20),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              _manga.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w700,
+                            TextButton(
+                              onPressed: () => setState(
+                                () => _showOriginalText = !_showOriginalText,
+                              ),
+                              child: Text(
+                                _showOriginalText ? S.t('看译文') : S.t('对照原文'),
+                                style: const TextStyle(color: Colors.white),
                               ),
                             ),
-                            Text(
-                              _chapter.displayLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white70,
-                                fontSize: 12,
+                            IconButton(
+                              onPressed: () => setState(
+                                () => _pageTranslations.remove(page),
                               ),
+                              icon: const Icon(
+                                AnikumoIcons.close_rounded,
+                                color: Colors.white,
+                                size: 18,
+                              ),
+                              tooltip: S.t('关闭译文'),
                             ),
                           ],
                         ),
                       ),
-                      IconButton(
-                        onPressed: _showModeSheet,
-                        icon: const Icon(
-                          AnikumoIcons.auto_stories_rounded,
-                          color: Colors.white,
-                        ),
-                        tooltip: S.t('阅读模式（本作）'),
+                    ),
+                  );
+                },
+              ),
+            if (_overlayVisible) ...[
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  bottom: false,
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFFB7A6FF).withValues(alpha: 0.25),
                       ),
-                      // Batch 299 (#16): page translation
-                      // (Android/iOS only — ML Kit).
-                      if (mangaPageTranslationSupported)
+                    ),
+                    child: Row(
+                      children: [
                         IconButton(
-                          onPressed:
-                              _translatingPage ? null : _translateCurrentPage,
-                          icon: _translatingPage
+                          tooltip: S.t('返回'),
+                          // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.of(context).pop(),
+                          icon: const Icon(
+                            AnikumoIcons.arrow_back,
+                            color: Colors.white,
+                          ),
+                        ),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _manga.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                _chapter.displayLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white70,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _showModeSheet,
+                          icon: const Icon(
+                            AnikumoIcons.auto_stories_rounded,
+                            color: Colors.white,
+                          ),
+                          tooltip: S.t('阅读模式（本作）'),
+                        ),
+                        // Batch 299 (#16): page translation
+                        // (Android/iOS only — ML Kit).
+                        if (mangaPageTranslationSupported)
+                          IconButton(
+                            // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _translatingPage
+                                ? null
+                                : _translateCurrentPage,
+                            icon: _translatingPage
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : const Icon(
+                                    AnikumoIcons.translate_rounded,
+                                    color: Colors.white,
+                                  ),
+                            tooltip: S.t('翻译本页'),
+                          ),
+                        // Batch 311 (#13): AI colorize compare.
+                        IconButton(
+                          // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _colorizingPage
+                              ? null
+                              : _colorizeCurrentPage,
+                          icon: _colorizingPage
                               ? const SizedBox(
                                   width: 20,
                                   height: 20,
@@ -1839,213 +1928,207 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                                   ),
                                 )
                               : const Icon(
-                                  AnikumoIcons.translate_rounded,
+                                  AnikumoIcons.palette_rounded,
                                   color: Colors.white,
                                 ),
-                          tooltip: S.t('翻译本页'),
+                          tooltip: S.t('AI 上色'),
                         ),
-                      // Batch 311 (#13): AI colorize compare.
-                      IconButton(
-                        onPressed:
-                            _colorizingPage ? null : _colorizeCurrentPage,
-                        icon: _colorizingPage
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
-                              )
-                            : const Icon(
-                                AnikumoIcons.palette_rounded,
-                                color: Colors.white,
-                              ),
-                        tooltip: S.t('AI 上色'),
-                      ),
-                      // Batch 315 (#34): panel-by-panel mode.
-                      IconButton(
-                        onPressed: () {
-                          setState(() => _panelMode = !_panelMode);
-                          GStorage.putSetting(
-                            SettingsKeys.mangaPanelMode,
-                            _panelMode,
-                          );
-                          if (!_panelMode && _pageController.hasClients) {
-                            _pageController.jumpToPage(
-                              _displayIndexOf(_page),
+                        // Batch 315 (#34): panel-by-panel mode.
+                        IconButton(
+                          // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () {
+                            setState(() => _panelMode = !_panelMode);
+                            GStorage.putSetting(
+                              SettingsKeys.mangaPanelMode,
+                              _panelMode,
                             );
-                          }
-                        },
-                        icon: Icon(
-                          AnikumoIcons.grid_view_rounded,
-                          color: _panelMode
-                              ? const Color(0xFFDCBFA0)
-                              : Colors.white,
-                        ),
-                        tooltip: S.t('分镜模式'),
-                      ),
-                      IconButton(
-                        onPressed: () =>
-                            setState(() => _showDimPanel = !_showDimPanel),
-                        icon: const Icon(
-                          AnikumoIcons.brightness_6_rounded,
-                          color: Colors.white,
-                        ),
-                        tooltip: S.t('亮度遮罩'),
-                      ),
-                      IconButton(
-                        onPressed: _openSettings,
-                        icon: const Icon(
-                          AnikumoIcons.tune_rounded,
-                          color: Colors.white,
-                        ),
-                        tooltip: S.t('阅读设置'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (_showDimPanel)
-              Positioned(
-                bottom: 76,
-                left: 16,
-                right: 16,
-                child: Material(
-                  color: Colors.black.withValues(alpha: 0.72),
-                  borderRadius: BorderRadius.circular(16),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          AnikumoIcons.brightness_low_rounded,
-                          color: Colors.white70,
-                          size: 20,
-                        ),
-                        Expanded(
-                          child: Slider(
-                            value: _dim,
-                            min: 0,
-                            max: 0.7,
-                            onChanged: (value) => setState(() => _dim = value),
-                            onChangeEnd: (value) => GStorage.putSetting(
-                              SettingsKeys.mangaReaderDim,
-                              value,
-                            ),
+                            if (!_panelMode && _pageController.hasClients) {
+                              _pageController.jumpToPage(
+                                _displayIndexOf(_page),
+                              );
+                            }
+                          },
+                          icon: Icon(
+                            AnikumoIcons.grid_view_rounded,
+                            color: _panelMode
+                                ? const Color(0xFFDCBFA0)
+                                : Colors.white,
                           ),
+                          tooltip: S.t('分镜模式'),
                         ),
-                        const Icon(
-                          AnikumoIcons.brightness_high_rounded,
-                          color: Colors.white70,
-                          size: 20,
+                        IconButton(
+                          // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              setState(() => _showDimPanel = !_showDimPanel),
+                          icon: const Icon(
+                            AnikumoIcons.brightness_6_rounded,
+                            color: Colors.white,
+                          ),
+                          tooltip: S.t('亮度遮罩'),
+                        ),
+                        IconButton(
+                          // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
+                          visualDensity: VisualDensity.compact,
+                          onPressed: _openSettings,
+                          icon: const Icon(
+                            AnikumoIcons.tune_rounded,
+                            color: Colors.white,
+                          ),
+                          tooltip: S.t('阅读设置'),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: SafeArea(
-                top: false,
-                child: Container(
-                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.62),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFFB7A6FF).withValues(alpha: 0.25),
-                    ),
-                  ),
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: _pageNotifier,
-                    builder: (context, page, _) {
-                      return Row(
+              if (_showDimPanel)
+                Positioned(
+                  // B346: clear toolbar + gesture-bar inset.
+                  bottom: MediaQuery.paddingOf(context).bottom + 68,
+                  left: 16,
+                  right: 16,
+                  child: Material(
+                    color: Colors.black.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(16),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                      child: Row(
                         children: [
-                          IconButton(
-                            onPressed: _prevChapter,
-                            icon: const Icon(
-                              AnikumoIcons.skip_previous,
-                              color: Colors.white,
-                            ),
-                            tooltip: S.t('上一话'),
+                          const Icon(
+                            AnikumoIcons.brightness_low_rounded,
+                            color: Colors.white70,
+                            size: 20,
                           ),
                           Expanded(
-                            child: _isContinuous
-                                ? Text(
-                                    S.f('第 {} / {} 页（滚动）', [
-                                      page + 1,
-                                      _pages.length,
-                                    ]),
-                                    textAlign: TextAlign.center,
-                                    style: const TextStyle(color: Colors.white),
-                                  )
-                                : Slider(
-                                    value: _pages.isEmpty ? 0 : page.toDouble(),
-                                    min: 0,
-                                    max: _pages.isEmpty
-                                        ? 0
-                                        : (_pages.length - 1).toDouble(),
-                                    onChanged: _pages.isEmpty
-                                        ? null
-                                        : (value) =>
-                                              _goToRealPage(value.round()),
-                                  ),
-                          ),
-                          if (!_isContinuous)
-                            Text(
-                              '${page + 1} / ${_pages.length}',
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                          IconButton(
-                            onPressed: _nextChapter,
-                            icon: const Icon(
-                              AnikumoIcons.skip_next,
-                              color: Colors.white,
-                            ),
-                            tooltip: S.t('下一话'),
-                          ),
-                          if (_isContinuous &&
-                              MangaFeatures.isInstalled(
-                                MangaFeatures.autoScrollId,
-                              ))
-                            IconButton(
-                              onPressed: _toggleAutoScroll,
-                              icon: Icon(
-                                _autoScrolling
-                                    ? AnikumoIcons.pause_rounded
-                                    : AnikumoIcons.play_arrow_rounded,
-                                color: Colors.white,
+                            child: Slider(
+                              value: _dim,
+                              min: 0,
+                              max: 0.7,
+                              onChanged: (value) =>
+                                  setState(() => _dim = value),
+                              onChangeEnd: (value) => GStorage.putSetting(
+                                SettingsKeys.mangaReaderDim,
+                                value,
                               ),
-                              tooltip: _autoScrolling
-                                  ? S.t('停止自动滚动')
-                                  : S.t('自动滚动'),
                             ),
-                          if (_isContinuous &&
-                              MangaFeatures.isInstalled(
-                                MangaFeatures.autoScrollId,
-                              ))
-                            IconButton(
-                              onPressed: _showAutoScrollSpeedSheet,
-                              icon: const Icon(
-                                AnikumoIcons.speed_rounded,
-                                color: Colors.white,
-                              ),
-                              tooltip: S.t('自动滚动速度'),
-                            ),
+                          ),
+                          const Icon(
+                            AnikumoIcons.brightness_high_rounded,
+                            color: Colors.white70,
+                            size: 20,
+                          ),
                         ],
-                      );
-                    },
+                      ),
+                    ),
+                  ),
+                ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: SafeArea(
+                  top: false,
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.62),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFFB7A6FF).withValues(alpha: 0.25),
+                      ),
+                    ),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: _pageNotifier,
+                      builder: (context, page, _) {
+                        return Row(
+                          children: [
+                            IconButton(
+                              onPressed: _prevChapter,
+                              icon: const Icon(
+                                AnikumoIcons.skip_previous,
+                                color: Colors.white,
+                              ),
+                              tooltip: S.t('上一话'),
+                            ),
+                            Expanded(
+                              child: _isContinuous
+                                  ? Text(
+                                      S.f('第 {} / {} 页（滚动）', [
+                                        page + 1,
+                                        _pages.length,
+                                      ]),
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : Slider(
+                                      value: _pages.isEmpty
+                                          ? 0
+                                          : page.toDouble(),
+                                      min: 0,
+                                      max: _pages.isEmpty
+                                          ? 0
+                                          : (_pages.length - 1).toDouble(),
+                                      onChanged: _pages.isEmpty
+                                          ? null
+                                          : (value) =>
+                                                _goToRealPage(value.round()),
+                                    ),
+                            ),
+                            if (!_isContinuous)
+                              Text(
+                                '${page + 1} / ${_pages.length}',
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            IconButton(
+                              onPressed: _nextChapter,
+                              icon: const Icon(
+                                AnikumoIcons.skip_next,
+                                color: Colors.white,
+                              ),
+                              tooltip: S.t('下一话'),
+                            ),
+                            if (_isContinuous &&
+                                MangaFeatures.isInstalled(
+                                  MangaFeatures.autoScrollId,
+                                ))
+                              IconButton(
+                                onPressed: _toggleAutoScroll,
+                                icon: Icon(
+                                  _autoScrolling
+                                      ? AnikumoIcons.pause_rounded
+                                      : AnikumoIcons.play_arrow_rounded,
+                                  color: Colors.white,
+                                ),
+                                tooltip: _autoScrolling
+                                    ? S.t('停止自动滚动')
+                                    : S.t('自动滚动'),
+                              ),
+                            if (_isContinuous &&
+                                MangaFeatures.isInstalled(
+                                  MangaFeatures.autoScrollId,
+                                ))
+                              IconButton(
+                                onPressed: _showAutoScrollSpeedSheet,
+                                icon: const Icon(
+                                  AnikumoIcons.speed_rounded,
+                                  color: Colors.white,
+                                ),
+                                tooltip: S.t('自动滚动速度'),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -2061,7 +2144,18 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
           children: [
             const CircularProgressIndicator(color: Colors.white),
             const SizedBox(height: 16),
-            Text(_chapter.title, style: const TextStyle(color: Colors.white70)),
+            // B346: long chapter titles wrapped unbounded (landscape
+            // overflow / edge-to-edge text).
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Text(
+                _chapter.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70),
+              ),
+            ),
           ],
         ),
       );

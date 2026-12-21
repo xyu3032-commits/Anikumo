@@ -74,7 +74,7 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
       final (added, probe) = await NovelSources.importFromUrlDiagnosed(url);
       AnikumoDialog.showToast(message: _importMessage(added, probe));
     } catch (e) {
-      AnikumoDialog.showToast(message: S.f('导入失败：{}', [e]));
+      AnikumoDialog.showToast(message: S.f('导入失败：{}', [friendlyError(e)]));
     } finally {
       if (mounted) setState(() => _busyKey = null);
     }
@@ -177,7 +177,7 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
         message: _importMessage(added, NovelSources.probeImport(text)),
       );
     } catch (e) {
-      AnikumoDialog.showToast(message: S.f('导入失败：{}', [e]));
+      AnikumoDialog.showToast(message: S.f('导入失败：{}', [friendlyError(e)]));
     } finally {
       if (mounted) setState(() => _busyKey = null);
     }
@@ -221,7 +221,7 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
           message: _importMessage(added, NovelSources.probeImport(text)),
         );
       } catch (e) {
-        AnikumoDialog.showToast(message: S.f('导入失败：{}', [e]));
+        AnikumoDialog.showToast(message: S.f('导入失败：{}', [friendlyError(e)]));
       } finally {
         if (mounted) setState(() => _busyKey = null);
       }
@@ -680,7 +680,11 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
             onChanged: (value) async {
               await GStorage.putSetting(SettingsKeys.notifyNovelUpdates, value);
               if (value) {
-                await UpdateNotificationService.requestPermission();
+                if (!await UpdateNotificationService.requestPermission()) {
+                  AnikumoDialog.showToast(
+                    message: S.t('通知权限未开启，请到系统设置里允许 Anikumo 通知'),
+                  );
+                }
                 unawaited(
                   UpdateNotificationService.runChecksIfEnabled(force: true),
                 );

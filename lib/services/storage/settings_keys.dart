@@ -3076,13 +3076,13 @@ class SettingsKeys {
   );
 
   /// Batch 316: AI recommendation assistant — discover
-  /// entry toggle, model choice, the user's own OpenMinds
-  /// key (direct channel, wins over the relay; stays
-  /// on-device, never logged or exported), the random
-  /// per-device id sent to the relay for rate limiting,
-  /// and the local chat history JSON. No AI key ships
-  /// inside the app (user ruling): the default channel is
-  /// the Supabase relay.
+  /// entry toggle, the user's own provider key (direct
+  /// channel, wins over the relay; stays on-device, never
+  /// logged or exported), the random per-device id sent to
+  /// the relay for rate limiting, and the local chat
+  /// history JSON. No AI key ships inside the app (user
+  /// ruling): the default channel is the Supabase relay
+  /// (Batch 342: Slexer DeepSeek only).
   static const aiAssistantEntryEnabled = SettingKey<bool>(
     'aiAssistantEntryEnabled',
     true,
@@ -3090,7 +3090,7 @@ class SettingsKeys {
   );
   static const aiAssistantModel = SettingKey<String>(
     'aiAssistantModel',
-    'gpt-6.1-sol',
+    'deepseek-v4.1-flash-1214',
     group: SettingGroup.misc,
   );
   static const aiAssistantApiKey = SettingKey<String>(
@@ -3113,7 +3113,15 @@ class SettingsKeys {
   /// base URL (empty = OpenMinds prefill), API format
   /// ('responses' default or 'chat'), plus the key/model
   /// above. Only used on the direct channel; clearing
-  /// the key returns to the auto-rotating relay.
+  /// the key returns to the app relay.
+  /// Batch 344: multi-conversation payload (JSON), see
+  /// ai_conversations.dart. Legacy single history above
+  /// is migrated into it on first load.
+  static const aiAssistantConversationsJson = SettingKey<String>(
+    'aiAssistantConversationsJson',
+    '',
+    group: SettingGroup.misc,
+  );
   static const aiAssistantBaseUrl = SettingKey<String>(
     'aiAssistantBaseUrl',
     '',
@@ -3125,26 +3133,15 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
-  /// Batch 339 (user ruling 2026-12-21): selectable relay
-  /// model — 'auto' (default, unchanged rotation), 'gpt61'
-  /// (gpt-6.1-sol only), 'deepseek' (DeepSeek uncensored on
-  /// the relay's salgr channel). Ignored when a direct key
-  /// is set.
-  static const aiAssistantModelChoice = SettingKey<String>(
-    'aiAssistantModelChoice',
-    'auto',
-    group: SettingGroup.misc,
-  );
-
   static final List<SettingKey<Object?>> all = [
     aiAssistantEntryEnabled,
     aiAssistantModel,
     aiAssistantApiKey,
     aiAssistantDeviceId,
     aiAssistantHistoryJson,
+    aiAssistantConversationsJson,
     aiAssistantBaseUrl,
     aiAssistantApiFormat,
-    aiAssistantModelChoice,
     ostPlaylistJson,
     mangaPanelMode,
     novelTtsPreset,
