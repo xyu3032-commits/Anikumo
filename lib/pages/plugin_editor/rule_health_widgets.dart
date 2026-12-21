@@ -67,12 +67,12 @@ class RuleHealthCard extends StatelessWidget {
         : S.t(ruleHealthStatusLabelKey(value.status));
     final host = Uri.tryParse(plugin.baseUrl)?.host ?? plugin.baseUrl;
     final suggestion = failed
-        ? (value.status == RuleHealthStatus.timeout && host.isNotEmpty
+        ? (value!.status == RuleHealthStatus.timeout && host.isNotEmpty
             ? S.f(
                 '规则站点响应超时：可检查网络或代理、稍后重测；也可编辑规则，把站点地址（{}）换成可访问的镜像。',
                 [plugin.baseUrl.trim()],
               )
-            : S.t(ruleHealthSuggestionKey(value.status)))
+            : S.t(ruleHealthSuggestionKey(value!.status)))
         : '';
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -177,9 +177,9 @@ class RuleHealthCard extends StatelessWidget {
                 ),
                 if (failed) ...[
                   const SizedBox(height: 10),
-                  if (value.detail.isNotEmpty) ...[
+                  if (value!.detail.isNotEmpty) ...[
                     Text(
-                      value.detail,
+                      value!.detail,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.error,
                         fontWeight: FontWeight.w600,

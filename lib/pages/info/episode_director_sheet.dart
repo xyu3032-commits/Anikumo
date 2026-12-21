@@ -9,6 +9,7 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/ai/ai_assistant.dart';
+import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/ai/episode_director.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -80,7 +81,7 @@ class _EpisodeDirectorSheetState extends State<EpisodeDirectorSheet> {
         for (final e in list)
           if (e.type == 0)
             DirectorEpisode(
-              episode: e.episode,
+              episode: e.episode.toInt(),
               name: e.nameCn.isNotEmpty ? e.nameCn : e.name,
             ),
       ];

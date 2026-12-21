@@ -736,7 +736,7 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                 // unwatched episodes beyond the furthest
                 // widget.watched one (widget.title + still).
                 final masked = SpoilerGuard.maskEpisode(
-                  widget.workKey: widget.workKey,
+                  workKey: widget.workKey,
                   episode: episode,
                   watchedEpisodes: widget.watched.keys.toSet(),
                 );
@@ -756,7 +756,7 @@ class _EpisodePickerViewState extends State<_EpisodePickerView> {
                     ? 0.0
                     : watchFraction(watchedDuration, totalMinutes);
                 final durationLabel = episodeDurationLabel(
-                  widget.watched: watchedDuration,
+                  watched: watchedDuration,
                   totalMinutes: totalMinutes,
                 );
                 final isWatched = watchedDuration != null;
