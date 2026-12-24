@@ -236,10 +236,13 @@ A：记下设备型号、系统版本、App 版本和复现步骤，到 [Issues]
 - **感谢 hive**：本项目持久化储存能力来自 hive。
 - **感谢 QuickJS-NG**：本项目漫画区的 JavaScript 引擎核心来自 QuickJS-NG。
 - **感谢 QuickJS**：本项目小说区的 JavaScript 引擎核心来自 QuickJS。
-
+   
 ## 说明
 
 - Anikumo 本身不提供任何内置片库，内容来自你自己导入的规则与源。
 - 本项目界面（UI）由 AI 辅助设计完成；若与任何现有作品存在雷同，纯属巧合。
 - 本仓库截图仅用于展示界面，作品名与海报均已示例化处理。
 - 本项目按 GPL-3.0 许可证开源，详见 [LICENSE](LICENSE)。
+- 免费ai
+- https://vsllm.cc
+
