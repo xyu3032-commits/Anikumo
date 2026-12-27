@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -58,6 +60,18 @@ abstract final class PrivacyGate {
     }
   }
 
+  /// B375: bumped whenever guest mode flips so built
+  /// pages hide / restore personal surfaces at once.
+  static final ValueNotifier<int> guestRevision =
+      ValueNotifier<int>(0);
+
+  static Future<void> setGuestMode(bool on) async {
+    try {
+      await GStorage.putSetting(SettingsKeys.guestMode, on);
+    } catch (_) {}
+    guestRevision.value++;
+  }
+
   static final LocalAuthentication _auth = LocalAuthentication();
 
   /// True when this device can authenticate at all
@@ -82,6 +96,33 @@ abstract final class PrivacyGate {
       AnikumoLogger().w('AppLock: authenticate failed', error: e);
       return false;
     }
+  }
+}
+
+/// B376: whole-page guest guard for personal pages.
+/// Wrap a page's build body: in guest mode the body is
+/// never built (direct routes included) and an
+/// unavailable notice shows instead; flipping guest
+/// mode while the page is open re-evaluates at once via
+/// [PrivacyGate.guestRevision].
+class GuestGuard extends StatelessWidget {
+  const GuestGuard({super.key, required this.title, required this.builder});
+
+  final String title;
+  final WidgetBuilder builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<int>(
+      valueListenable: PrivacyGate.guestRevision,
+      builder: (context, _, child) {
+        if (!PrivacyGate.guestMode) return builder(context);
+        return Scaffold(
+          appBar: AppBar(title: Text(title)),
+          body: Center(child: Text(S.t('访客模式下此页面已隐藏'))),
+        );
+      },
+    );
   }
 }
 
@@ -220,4 +261,99 @@ class _BiometricLockGateState extends State<BiometricLockGate>
     if (!_active || _unlocked) return widget.child;
     return AppLockScreen(onRetry: _prompt);
   }
+}
+
+/// B375: leaving guest mode must be verified — the whole
+/// point is handing the phone over. With a privacy-space
+/// PIN set, exit requires that PIN (attempt-limited via
+/// [PrivacySpace.verifyPin]); without one, exit is allowed
+/// only after an explicit warning that anyone holding the
+/// phone can do the same. Returns true when exit may
+/// proceed; the caller flips the setting.
+Future<bool> confirmExitGuestMode(BuildContext context) async {
+  final state = PrivacySpace.load();
+  if (!state.hasPin) {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(dialogContext)),
+        child: Builder(
+          builder: (dialogContext) => AlertDialog(
+            title: Text(S.t('退出访客模式？')),
+            content: Text(
+              S.t('尚未设置隐私空间 PIN，任何拿到手机的人都能退出访客模式看到你的收藏与历史。建议先在隐私空间设置 PIN。'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(S.t('继续访客模式')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: Text(S.t('仍要退出')),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return ok ?? false;
+  }
+  final controller = TextEditingController();
+  final pin = await showDialog<String>(
+    context: context,
+    builder: (dialogContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(dialogContext)),
+      child: Builder(
+        builder: (dialogContext) => AlertDialog(
+          title: Text(S.t('输入隐私空间 PIN 退出访客模式')),
+          content: TextField(
+            controller: controller,
+            obscureText: true,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: InputDecoration(labelText: S.t('4-8 位数字 PIN')),
+            onSubmitted: (v) => Navigator.pop(dialogContext, v),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(S.t('取消')),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, controller.text),
+              child: Text(S.t('确定')),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  controller.dispose();
+  if (pin == null || !context.mounted) return false;
+  final wait = PrivacySpace.pinLockRemainingSeconds();
+  if (wait > 0) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(S.f('PIN 输入错误次数过多，请 {} 秒后再试', [wait]))),
+    );
+    return false;
+  }
+  // Verifying for guest exit must not also unlock the
+  // privacy space itself.
+  if (await PrivacySpace.verifyPin(pin, unlock: false)) return true;
+  if (context.mounted) {
+    final waitAfter = PrivacySpace.pinLockRemainingSeconds();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          waitAfter > 0
+              ? S.f('PIN 输入错误次数过多，请 {} 秒后再试', [waitAfter])
+              : S.t('PIN 不正确'),
+        ),
+      ),
+    );
+  }
+  return false;
 }

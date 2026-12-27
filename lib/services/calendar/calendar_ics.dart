@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
+import 'package:anikumo/services/calendar/watch_calendar.dart';
 import 'package:anikumo/services/liuguang/tvmaze_calendar.dart';
 
 /// Batch 287 (#17): 追番/追剧日历 export as an iCalendar
@@ -134,8 +135,7 @@ abstract final class IcsBuilder {
         lines.add('DTEND;VALUE=DATE:${formatDate(end)}');
       } else {
         lines.add('DTSTART:${formatFloating(event.start)}');
-        final end = event.end ??
-            event.start.add(const Duration(hours: 1));
+        final end = event.end ?? event.start.add(const Duration(hours: 1));
         lines.add('DTEND:${formatFloating(end)}');
       }
       if (event.rrule != null) lines.add('RRULE:${event.rrule}');
@@ -169,8 +169,7 @@ abstract final class IcsBuilder {
     required int weekday,
     required DateTime from,
   }) {
-    final title =
-        item.nameCn.isNotEmpty ? item.nameCn : item.name;
+    final title = item.nameCn.isNotEmpty ? item.nameCn : item.name;
     return IcsEvent(
       uid: 'anime-${item.id}@anikumo',
       summary: title,
@@ -193,7 +192,8 @@ abstract final class IcsBuilder {
       entry.code,
       if (entry.episodeName.isNotEmpty) entry.episodeName,
     ].join(' ');
-    final uid = 'film-${_uidPart(entry.showTitle)}'
+    final uid =
+        'film-${_uidPart(entry.showTitle)}'
         '-s${entry.season}e${entry.number}'
         '-${formatDate(entry.airDate)}@anikumo';
     final match = _airTimePattern.firstMatch(entry.airTime.trim());
@@ -212,9 +212,7 @@ abstract final class IcsBuilder {
           uid: uid,
           summary: summary,
           start: start,
-          end: start.add(
-            Duration(minutes: entry.runtimeMinutes ?? 60),
-          ),
+          end: start.add(Duration(minutes: entry.runtimeMinutes ?? 60)),
         );
       }
     }
@@ -243,11 +241,7 @@ List<IcsEvent> animeCalendarEvents(
   for (var i = 0; i < calendar.length && i < 7; i++) {
     for (final item in calendar[i]) {
       events.add(
-        IcsBuilder.animeWeeklyEvent(
-          item: item,
-          weekday: i + 1,
-          from: from,
-        ),
+        IcsBuilder.animeWeeklyEvent(item: item, weekday: i + 1, from: from),
       );
     }
   }
@@ -279,6 +273,49 @@ Future<({int count, File file})> exportFilmCalendarFile(
   final events = [for (final e in entries) IcsBuilder.filmEpisodeEvent(e)];
   final docs = await getApplicationDocumentsDirectory();
   final file = File('${docs.path}/anikumo_film_calendar.ics');
+  await file.writeAsString(
+    IcsBuilder.buildCalendar(events: events, dtstamp: DateTime.now()),
+  );
+  return (count: events.length, file: file);
+}
+
+/// Batch 352 (#13): followed shows only — one weekly
+/// all-day event per broadcast slot (the source data
+/// has a weekday, no time of day, so all-day rather
+/// than an invented hour). Duplicate ids keep the
+/// first slot; invalid weekdays are dropped.
+List<IcsEvent> followedCalendarEvents(
+  List<BroadcastSlot> slots, {
+  required DateTime from,
+}) {
+  final seen = <int>{};
+  final events = <IcsEvent>[];
+  for (final slot in slots) {
+    if (slot.weekday < 1 || slot.weekday > 7) continue;
+    if (!seen.add(slot.bangumiId)) continue;
+    events.add(
+      IcsEvent(
+        uid: 'anime-${slot.bangumiId}@anikumo',
+        summary: slot.title,
+        start: IcsBuilder.nextWeekdayOnOrAfter(from, slot.weekday),
+        allDay: true,
+        rrule: 'FREQ=WEEKLY',
+      ),
+    );
+  }
+  return events;
+}
+
+/// Writes the followed shows as
+/// `anikumo_followed_calendar.ics` in the documents
+/// folder — same landing as the other exports (path
+/// copied to the clipboard + toast by the page).
+Future<({int count, File file})> exportFollowedCalendarFile(
+  List<BroadcastSlot> slots,
+) async {
+  final events = followedCalendarEvents(slots, from: DateTime.now());
+  final docs = await getApplicationDocumentsDirectory();
+  final file = File('${docs.path}/anikumo_followed_calendar.ics');
   await file.writeAsString(
     IcsBuilder.buildCalendar(events: events, dtstamp: DateTime.now()),
   );

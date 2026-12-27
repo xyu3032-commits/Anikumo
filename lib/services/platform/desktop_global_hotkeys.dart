@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -8,14 +9,15 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/device.dart';
 
-/// B325 #13: desktop playback hotkeys.
+/// B325 #13 + B350 (#8): desktop playback hotkeys.
 ///
-/// Degradation (explicit in settings UI): no native OS-global hotkey
-/// plugin is bundled, so these combos work app-wide — on any page
-/// while Anikumo is the foreground window — but not while another
-/// app has focus. Actions dispatch to whichever player is currently
-/// mounted (registered by PlayerKeyboardShortcuts); with no player
-/// active the combo is ignored.
+/// Windows registers real OS-global hotkeys via
+/// RegisterHotKey (runner MethodChannel), so combos work
+/// while another app has focus. macOS/Linux have no
+/// native registration yet and stay app-wide in the
+/// foreground window — stated in settings UI. Actions
+/// dispatch to whichever player is currently mounted;
+/// with no player active the combo is ignored.
 abstract final class DesktopHotkeyActions {
   static const playOrPause = 'playorpause';
   static const next = 'next';
@@ -105,11 +107,63 @@ abstract final class DesktopHotkeyCombo {
   }
 }
 
+/// B350 (#8): combo -> Win32 (modifiers, virtual-key).
+/// Modifier bits: MOD_ALT 1, MOD_CONTROL 2, MOD_SHIFT 4,
+/// MOD_WIN 8. Null for keys we cannot map natively (the
+/// app-wide handler still covers those in-foreground).
+(int, int)? windowsHotkeySpec(String combo) {
+  final normalized = DesktopHotkeyCombo.normalize(combo);
+  if (normalized == null) return null;
+  final parts = normalized.split('+');
+  var mods = 0;
+  for (final mod in parts.sublist(0, parts.length - 1)) {
+    mods |= switch (mod) {
+      'alt' => 1,
+      'ctrl' => 2,
+      'shift' => 4,
+      'meta' => 8,
+      _ => 0,
+    };
+  }
+  final key = parts.last;
+  final vk = switch (key) {
+    'space' => 0x20,
+    'arrow up' => 0x26,
+    'arrow down' => 0x28,
+    'arrow left' => 0x25,
+    'arrow right' => 0x27,
+    'enter' => 0x0D,
+    'escape' => 0x1B,
+    'tab' => 0x09,
+    _ => null,
+  };
+  if (vk != null) return (mods, vk);
+  if (key.length == 1) {
+    final code = key.toUpperCase().codeUnitAt(0);
+    if ((code >= 0x41 && code <= 0x5A) || (code >= 0x30 && code <= 0x39)) {
+      return (mods, code);
+    }
+    return null;
+  }
+  final f = RegExp(r'^f(\d{1,2})$').firstMatch(key);
+  if (f != null) {
+    final n = int.parse(f.group(1)!);
+    if (n >= 1 && n <= 24) return (mods, 0x6F + n);
+  }
+  return null;
+}
+
 class DesktopGlobalHotkeys {
   DesktopGlobalHotkeys._();
   static final DesktopGlobalHotkeys instance = DesktopGlobalHotkeys._();
 
   final ValueNotifier<int> revision = ValueNotifier(0);
+  static const _nativeChannel = MethodChannel('com.anikumo.app/hotkeys');
+
+  /// True once Windows accepted at least one OS-global
+  /// registration; settings UI states the real scope.
+  bool nativeGlobalActive = false;
+  bool get nativeGlobalSupported => Platform.isWindows;
   final Map<String, FutureOr<void> Function()> _activeActions = {};
   bool _installed = false;
 
@@ -144,6 +198,53 @@ class DesktopGlobalHotkeys {
       AnikumoLogger().w('Hotkeys: save enabled failed', error: e);
     }
     revision.value++;
+    unawaited(_syncNative());
+  }
+
+  /// B350 (#8): (re)registers OS-global hotkeys on
+  /// Windows; unregisters when disabled. Failures (combo
+  /// taken by another app) leave the app-wide handler as
+  /// the fallback and flip [nativeGlobalActive] off.
+  Future<void> _syncNative() async {
+    if (!nativeGlobalSupported) return;
+    try {
+      if (!enabled) {
+        await _nativeChannel.invokeMethod('unregisterAll');
+        nativeGlobalActive = false;
+        return;
+      }
+      final specs = <Map<String, Object>>[];
+      var id = 1;
+      for (final entry in bindings.entries) {
+        final spec = windowsHotkeySpec(entry.value);
+        if (spec == null) continue;
+        specs.add({
+          'id': id++,
+          'action': entry.key,
+          'modifiers': spec.$1,
+          'vk': spec.$2,
+        });
+      }
+      final registered = await _nativeChannel.invokeMethod<int>(
+        'registerAll',
+        specs,
+      );
+      nativeGlobalActive = (registered ?? 0) > 0;
+    } catch (e) {
+      nativeGlobalActive = false;
+      AnikumoLogger().w('Hotkeys: native register failed', error: e);
+    }
+    revision.value++;
+  }
+
+  void _dispatch(String action) {
+    final fn = _activeActions[action];
+    if (fn == null) return;
+    unawaited(
+      Future.sync(fn).catchError((Object e) {
+        AnikumoLogger().w('Hotkeys: action failed', error: e);
+      }),
+    );
   }
 
   /// Returns the conflicting action name, or null on success/invalid
@@ -168,6 +269,7 @@ class DesktopGlobalHotkeys {
       AnikumoLogger().w('Hotkeys: save bindings failed', error: e);
     }
     revision.value++;
+    unawaited(_syncNative());
     return null;
   }
 
@@ -194,6 +296,16 @@ class DesktopGlobalHotkeys {
     if (_installed || !supported) return;
     _installed = true;
     HardwareKeyboard.instance.addHandler(_handle);
+    if (nativeGlobalSupported) {
+      _nativeChannel.setMethodCallHandler((call) async {
+        if (call.method == 'onHotkey' && enabled) {
+          final action = call.arguments;
+          if (action is String) _dispatch(action);
+        }
+        return null;
+      });
+      unawaited(_syncNative());
+    }
   }
 
   bool _handle(KeyEvent event) {
@@ -219,13 +331,8 @@ class DesktopGlobalHotkeys {
     if (combo.isEmpty) return false;
     for (final entry in bindings.entries) {
       if (entry.value == combo) {
-        final action = _activeActions[entry.key];
-        if (action == null) return false;
-        unawaited(
-          Future.sync(action).catchError((Object e) {
-            AnikumoLogger().w('Hotkeys: action failed', error: e);
-          }),
-        );
+        if (!_activeActions.containsKey(entry.key)) return false;
+        _dispatch(entry.key);
         return true;
       }
     }

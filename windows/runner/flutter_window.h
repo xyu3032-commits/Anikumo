@@ -4,7 +4,11 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 
+#include <map>
 #include <memory>
+#include <string>
+
+#include <flutter/method_channel.h>
 
 #include "win32_window.h"
 
@@ -37,6 +41,13 @@ class FlutterWindow : public Win32Window {
 
   // Register Shortcut MethodChannel
   void RegisterShortcutChannel();
+
+  // B350 (#8): OS-global hotkeys (RegisterHotKey).
+  void RegisterHotkeyChannel();
+  void UnregisterAllHotkeys();
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      hotkey_channel_;
+  std::map<int, std::string> hotkey_actions_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

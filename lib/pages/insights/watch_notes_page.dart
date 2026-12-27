@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/notes/watch_notes.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -23,7 +24,14 @@ class _WatchNotesPageState extends State<WatchNotesPage> {
   String _query = '';
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('观看笔记'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final notes = WatchNotes.sorted(
       WatchNotes.search(WatchNotes.all(), _query),
     );

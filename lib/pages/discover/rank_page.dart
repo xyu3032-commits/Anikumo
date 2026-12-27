@@ -12,6 +12,8 @@ import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/network/bangumi_acceleration.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 /// 排行榜 (hub 区一）: currently trending subjects re-ordered by their
 /// Bangumi rank, so the list reads as a leaderboard instead of a feed.
@@ -30,7 +32,21 @@ class _RankPageState extends State<RankPage> {
   @override
   void initState() {
     super.initState();
+    // B376: privacy/guest flips re-filter the chart.
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
     _load();
+  }
+
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -65,6 +81,12 @@ class _RankPageState extends State<RankPage> {
 
   @override
   Widget build(BuildContext context) {
+    // B376: hidden works stay off the chart while locked.
+    final hidden = PrivacySpace.hiddenChecker();
+    final items = [
+      for (final item in _items)
+        if (!hidden('anime:${item.id}')) item,
+    ];
     return Scaffold(
       appBar: SysAppBar(title: Text(S.t('排行榜'))),
       body: _loading
@@ -79,10 +101,10 @@ class _RankPageState extends State<RankPage> {
                     horizontal: StyleString.pagePadding,
                     vertical: StyleString.safeSpace,
                   ),
-                  itemCount: _items.length,
+                  itemCount: items.length,
                   separatorBuilder: (context, index) => const SizedBox(height: 4),
                   itemBuilder: (context, index) =>
-                      _RankRow(item: _items[index], position: index + 1),
+                      _RankRow(item: items[index], position: index + 1),
                 ),
     );
   }

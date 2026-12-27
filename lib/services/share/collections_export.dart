@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batch 324 (#11): export all four zones' collections as
@@ -107,8 +108,11 @@ class CollectionsExport {
 
   static Future<List<CollectionExportRow>> gather() async {
     final rows = <CollectionExportRow>[];
+    // B375: locked privacy-space works are excluded.
+    final hidden = PrivacySpace.hiddenChecker();
 
     for (final c in GStorage.collectibles.values) {
+      if (hidden('anime:${c.bangumiItem.id}')) continue;
       final item = c.bangumiItem;
       rows.add(CollectionExportRow(
         zone: 'anime',
@@ -125,6 +129,7 @@ class CollectionsExport {
       for (final p in MangaLibraryStore.loadProgressList()) p.key: p,
     };
     for (final f in MangaLibraryStore.loadFavorites()) {
+      if (hidden('manga:${f.key}')) continue;
       final p = mangaProgress[f.key];
       rows.add(CollectionExportRow(
         zone: 'manga',
@@ -141,6 +146,7 @@ class CollectionsExport {
         p.item.storageKey: p,
     };
     for (final f in NovelLibraryStore.loadFavorites()) {
+      if (hidden('novel:${f.storageKey}')) continue;
       final p = novelProgress[f.storageKey];
       rows.add(CollectionExportRow(
         zone: 'novel',
@@ -156,6 +162,7 @@ class CollectionsExport {
       if (service.hasSources) {
         final engine = await service.engine();
         for (final favorite in await engine.favorites.list()) {
+          if (hidden('film:${favorite.mediaId}')) continue;
           final snapshot = favorite.mediaSnapshot;
           if (snapshot.isNotEmpty) rows.add(filmRow(snapshot));
         }

@@ -20,6 +20,7 @@ import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/services/player/pip_gestures.dart';
 
 /// The in-app picture-in-picture floating window (batch 113),
 /// reworked in batch 116 (bigger, pinchable, seek controls,
@@ -42,8 +43,7 @@ double miniPlayerBaseWidth(double screenWidth) =>
 /// zero durations.
 double miniPlayerSeekFraction(Duration position, Duration duration) {
   if (duration <= Duration.zero) return 0;
-  return (position.inMicroseconds / duration.inMicroseconds)
-      .clamp(0.0, 1.0);
+  return (position.inMicroseconds / duration.inMicroseconds).clamp(0.0, 1.0);
 }
 
 /// Where a seek-bar drag lands, clamped into the media.
@@ -125,10 +125,10 @@ double miniPlayerAspect({required int videoWidth, required int videoHeight}) {
 /// Batch 117: the scale a fresh window starts with, from the
 /// default-size setting (0 small, 1 standard, 2 large).
 double miniPlayerDefaultScale(int sizeSetting) => switch (sizeSetting) {
-      0 => 0.9,
-      2 => 1.25,
-      _ => 1.0,
-    };
+  0 => 0.9,
+  2 => 1.25,
+  _ => 1.0,
+};
 
 /// Batch 117: glass panel colours per theme. [opacity] is the
 /// user's control-bar opacity multiplier.
@@ -157,37 +157,37 @@ MiniPlayerThemeData miniPlayerTheme(int theme, double opacity) {
   // muddy see-through panel.
   return switch (theme) {
     1 => MiniPlayerThemeData(
-        // Moon white: a light glass bar, dark ink on top.
-        panelTop: Color.fromRGBO(250, 250, 252, 0.40 * o),
-        panelBottom: Color.fromRGBO(238, 240, 246, 0.95 * o),
-        foreground: const Color(0xFF23242B),
-        accent: const Color(0xFF5B6ABF),
-        isLight: true,
-      ),
+      // Moon white: a light glass bar, dark ink on top.
+      panelTop: Color.fromRGBO(250, 250, 252, 0.40 * o),
+      panelBottom: Color.fromRGBO(238, 240, 246, 0.95 * o),
+      foreground: const Color(0xFF23242B),
+      accent: const Color(0xFF5B6ABF),
+      isLight: true,
+    ),
     2 => MiniPlayerThemeData(
-        // Fog blue.
-        panelTop: Color.fromRGBO(30, 44, 68, 0.12 * o),
-        panelBottom: Color.fromRGBO(11, 17, 29, 0.88 * o),
-        foreground: Colors.white,
-        accent: const Color(0xFF9CC4FF),
-        isLight: false,
-      ),
+      // Fog blue.
+      panelTop: Color.fromRGBO(30, 44, 68, 0.12 * o),
+      panelBottom: Color.fromRGBO(11, 17, 29, 0.88 * o),
+      foreground: Colors.white,
+      accent: const Color(0xFF9CC4FF),
+      isLight: false,
+    ),
     3 => MiniPlayerThemeData(
-        // Light purple.
-        panelTop: Color.fromRGBO(46, 36, 74, 0.12 * o),
-        panelBottom: Color.fromRGBO(17, 12, 32, 0.88 * o),
-        foreground: Colors.white,
-        accent: const Color(0xFFCDB4FF),
-        isLight: false,
-      ),
+      // Light purple.
+      panelTop: Color.fromRGBO(46, 36, 74, 0.12 * o),
+      panelBottom: Color.fromRGBO(17, 12, 32, 0.88 * o),
+      foreground: Colors.white,
+      accent: const Color(0xFFCDB4FF),
+      isLight: false,
+    ),
     _ => MiniPlayerThemeData(
-        // Dark glass (default).
-        panelTop: Color.fromRGBO(0, 0, 0, 0.0),
-        panelBottom: Color.fromRGBO(0, 0, 0, 0.82 * o),
-        foreground: Colors.white,
-        accent: Colors.white,
-        isLight: false,
-      ),
+      // Dark glass (default).
+      panelTop: Color.fromRGBO(0, 0, 0, 0.0),
+      panelBottom: Color.fromRGBO(0, 0, 0, 0.82 * o),
+      foreground: Colors.white,
+      accent: Colors.white,
+      isLight: false,
+    ),
   };
 }
 
@@ -325,10 +325,12 @@ class _MiniPlayerHostState extends State<MiniPlayerHost>
     if (playerController == null) return;
     pushPlayerPageFromOverlay(args);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(PipUtils.enterAndroidPIPWindow(
-        width: playerController.debug.playerWidth,
-        height: playerController.debug.playerHeight,
-      ));
+      unawaited(
+        PipUtils.enterAndroidPIPWindow(
+          width: playerController.debug.playerWidth,
+          height: playerController.debug.playerHeight,
+        ),
+      );
     });
   }
 
@@ -355,189 +357,211 @@ class _MiniPlayerHostState extends State<MiniPlayerHost>
           });
         }
         final visible = session.visible;
-        final animations = GStorage.getSetting(SettingsKeys.pipAnimations) &&
+        final animations =
+            GStorage.getSetting(SettingsKeys.pipAnimations) &&
             !MediaQuery.disableAnimationsOf(context);
         final fadeDuration = animations
             ? const Duration(milliseconds: 180)
             : Duration.zero;
         return LayoutBuilder(
           builder: (context, constraints) {
-            final screen =
-                Size(constraints.maxWidth, constraints.maxHeight);
+            final screen = Size(constraints.maxWidth, constraints.maxHeight);
             final baseWidth = miniPlayerBaseWidth(screen.width);
             return Stack(
               children: [
-                Observer(builder: (context) {
-                  // Reading the video size here re-runs only this
-                  // positioning when the aspect changes.
-                  final aspect = miniPlayerAspect(
-                    videoWidth: playerController.debug.playerWidth,
-                    videoHeight: playerController.debug.playerHeight,
-                  );
-                  return ListenableBuilder(
-                    listenable: Listenable.merge([_geometry, _dockAnim]),
-                    child: _MiniPlayerWindow(
-                      key: ValueKey(session.args?.bangumiItem.id),
-                      session: session,
-                      geometry: _geometry,
-                    ),
-                    builder: (context, child) {
-                      // Batch 121: docked / morphing rendering is
-                      // decided below, once the window rect is
-                      // known (the morph lerps between the rects).
-                      final savedScale =
-                          GStorage.getSetting<double>(SettingsKeys.pipScale);
-                      final double scale = _geometry.scale ??
-                          (savedScale > 0
-                              ? savedScale
-                              : miniPlayerDefaultScale(GStorage.getSetting(
-                                  SettingsKeys.pipDefaultSize)));
-                      final width = (baseWidth * scale)
-                          .clamp(0.0, screen.width - 16)
-                          .toDouble();
-                      final height = width / aspect;
-                      final mediaPadding = MediaQuery.of(context).padding;
-                      final topPadding = mediaPadding.top;
-                      // Keep the window clear of the system
-                      // navigation area at the bottom (batch 118).
-                      final bottomLimit = screen.height -
-                          height -
-                          (mediaPadding.bottom + 4 > 8
-                              ? mediaPadding.bottom + 4
-                              : 8.0);
-                      final savedX =
-                          GStorage.getSetting(SettingsKeys.pipOffsetX);
-                      final savedY =
-                          GStorage.getSetting(SettingsKeys.pipOffsetY);
-                      final offset = _geometry.offset ??
-                          (savedX >= 0 && savedY >= 0
-                              ? Offset(savedX * screen.width,
-                                  savedY * screen.height)
-                              : Offset(
-                                  screen.width - width - 12,
-                                  screen.height - height - 100,
-                                ));
-                      final dx = offset.dx
-                          .clamp(8.0, screen.width - width - 8)
-                          .toDouble();
-                      final dyMax =
-                          bottomLimit > topPadding + 8
-                              ? bottomLimit
-                              : topPadding + 8;
-                      final dy = offset.dy
-                          .clamp(topPadding + 8, dyMax)
-                          .toDouble();
-                      // Batch 121: docked state and the
-                      // window ⇄ circle morph. The morph lerps
-                      // the window rect into the bubble rect
-                      // (easeInOut), fading the video out and
-                      // the restore icon in; at rest docked, the
-                      // plain bubble renders and the video
-                      // surface stays unmounted.
-                      if (_dockAnim.value > 0) {
-                        const bubbleSize = 46.0;
-                        final bubbleTop = (_geometry.dockFractionY *
-                                    screen.height -
-                                bubbleSize / 2)
-                            .clamp(topPadding + 4,
-                                screen.height - bubbleSize - 12)
+                Observer(
+                  builder: (context) {
+                    // Reading the video size here re-runs only this
+                    // positioning when the aspect changes.
+                    final aspect = miniPlayerAspect(
+                      videoWidth: playerController.debug.playerWidth,
+                      videoHeight: playerController.debug.playerHeight,
+                    );
+                    return ListenableBuilder(
+                      listenable: Listenable.merge([_geometry, _dockAnim]),
+                      child: _MiniPlayerWindow(
+                        key: ValueKey(session.args?.bangumiItem.id),
+                        session: session,
+                        geometry: _geometry,
+                      ),
+                      builder: (context, child) {
+                        // Batch 121: docked / morphing rendering is
+                        // decided below, once the window rect is
+                        // known (the morph lerps between the rects).
+                        final savedScale = GStorage.getSetting<double>(
+                          SettingsKeys.pipScale,
+                        );
+                        final double scale =
+                            _geometry.scale ??
+                            (savedScale > 0
+                                ? savedScale
+                                : miniPlayerDefaultScale(
+                                    GStorage.getSetting(
+                                      SettingsKeys.pipDefaultSize,
+                                    ),
+                                  ));
+                        final width = (baseWidth * scale)
+                            .clamp(0.0, screen.width - 16)
                             .toDouble();
-                        if (_geometry.docked && _dockAnim.value >= 1) {
+                        final height = width / aspect;
+                        final mediaPadding = MediaQuery.of(context).padding;
+                        final topPadding = mediaPadding.top;
+                        // Keep the window clear of the system
+                        // navigation area at the bottom (batch 118).
+                        final bottomLimit =
+                            screen.height -
+                            height -
+                            (mediaPadding.bottom + 4 > 8
+                                ? mediaPadding.bottom + 4
+                                : 8.0);
+                        final savedX = GStorage.getSetting(
+                          SettingsKeys.pipOffsetX,
+                        );
+                        final savedY = GStorage.getSetting(
+                          SettingsKeys.pipOffsetY,
+                        );
+                        final offset =
+                            _geometry.offset ??
+                            (savedX >= 0 && savedY >= 0
+                                ? Offset(
+                                    savedX * screen.width,
+                                    savedY * screen.height,
+                                  )
+                                : Offset(
+                                    screen.width - width - 12,
+                                    screen.height - height - 100,
+                                  ));
+                        final dx = offset.dx
+                            .clamp(8.0, screen.width - width - 8)
+                            .toDouble();
+                        final dyMax = bottomLimit > topPadding + 8
+                            ? bottomLimit
+                            : topPadding + 8;
+                        final dy = offset.dy
+                            .clamp(topPadding + 8, dyMax)
+                            .toDouble();
+                        // Batch 121: docked state and the
+                        // window ⇄ circle morph. The morph lerps
+                        // the window rect into the bubble rect
+                        // (easeInOut), fading the video out and
+                        // the restore icon in; at rest docked, the
+                        // plain bubble renders and the video
+                        // surface stays unmounted.
+                        if (_dockAnim.value > 0) {
+                          const bubbleSize = 46.0;
+                          final bubbleTop =
+                              (_geometry.dockFractionY * screen.height -
+                                      bubbleSize / 2)
+                                  .clamp(
+                                    topPadding + 4,
+                                    screen.height - bubbleSize - 12,
+                                  )
+                                  .toDouble();
+                          if (_geometry.docked && _dockAnim.value >= 1) {
+                            return Positioned(
+                              right: 10,
+                              top: bubbleTop,
+                              width: bubbleSize,
+                              height: bubbleSize,
+                              child: IgnorePointer(
+                                ignoring: !visible,
+                                child: AnimatedOpacity(
+                                  opacity: visible && _appeared ? 1 : 0,
+                                  duration: fadeDuration,
+                                  child: _DockBubble(
+                                    geometry: _geometry,
+                                    session: session,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          final t = Curves.easeInOut.transform(_dockAnim.value);
+                          final rect = Rect.lerp(
+                            Rect.fromLTWH(dx, dy, width, height),
+                            Rect.fromLTWH(
+                              screen.width - 10 - bubbleSize,
+                              bubbleTop,
+                              bubbleSize,
+                              bubbleSize,
+                            ),
+                            t,
+                          )!;
                           return Positioned(
-                            right: 10,
-                            top: bubbleTop,
-                            width: bubbleSize,
-                            height: bubbleSize,
+                            left: rect.left,
+                            top: rect.top,
+                            width: rect.width,
+                            height: rect.height,
                             child: IgnorePointer(
-                              ignoring: !visible,
+                              ignoring: true,
                               child: AnimatedOpacity(
                                 opacity: visible && _appeared ? 1 : 0,
                                 duration: fadeDuration,
-                                child: _DockBubble(
-                                  geometry: _geometry,
-                                  session: session,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(
+                                    14 + 9 * t,
+                                  ),
+                                  child: ColoredBox(
+                                    color: Colors.black,
+                                    child: Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: Opacity(
+                                            opacity: (1 - t * 1.5).clamp(
+                                              0.0,
+                                              1.0,
+                                            ),
+                                            child: child,
+                                          ),
+                                        ),
+                                        Center(
+                                          child: Opacity(
+                                            opacity: ((t - 0.45) / 0.55).clamp(
+                                              0.0,
+                                              1.0,
+                                            ),
+                                            // Batch 126: the morph
+                                            // lands on the cat face,
+                                            // not a generic icon.
+                                            child: const _PipCatFace(size: 30),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           );
                         }
-                        final t =
-                            Curves.easeInOut.transform(_dockAnim.value);
-                        final rect = Rect.lerp(
-                          Rect.fromLTWH(dx, dy, width, height),
-                          Rect.fromLTWH(screen.width - 10 - bubbleSize,
-                              bubbleTop, bubbleSize, bubbleSize),
-                          t,
-                        )!;
                         return Positioned(
-                          left: rect.left,
-                          top: rect.top,
-                          width: rect.width,
-                          height: rect.height,
+                          left: dx,
+                          top: dy,
+                          width: width,
+                          height: height,
                           child: IgnorePointer(
-                            ignoring: true,
+                            ignoring: !visible,
                             child: AnimatedOpacity(
                               opacity: visible && _appeared ? 1 : 0,
                               duration: fadeDuration,
-                              child: ClipRRect(
-                                borderRadius:
-                                    BorderRadius.circular(14 + 9 * t),
-                                child: ColoredBox(
-                                  color: Colors.black,
-                                  child: Stack(
-                                    children: [
-                                      Positioned.fill(
-                                        child: Opacity(
-                                          opacity:
-                                              (1 - t * 1.5).clamp(0.0, 1.0),
-                                          child: child,
-                                        ),
-                                      ),
-                                      Center(
-                                        child: Opacity(
-                                          opacity: ((t - 0.45) / 0.55)
-                                              .clamp(0.0, 1.0),
-                                          // Batch 126: the morph
-                                          // lands on the cat face,
-                                          // not a generic icon.
-                                          child: const _PipCatFace(size: 30),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
+                              curve: Curves.easeOut,
+                              child: AnimatedScale(
+                                // Batch 121: a proper pop-in —
+                                // smaller start, gentle overshoot.
+                                scale: visible && _appeared ? 1 : 0.82,
+                                duration: animations
+                                    ? const Duration(milliseconds: 280)
+                                    : Duration.zero,
+                                curve: Curves.easeOutBack,
+                                child: child,
                               ),
                             ),
                           ),
                         );
-                      }
-                      return Positioned(
-                        left: dx,
-                        top: dy,
-                        width: width,
-                        height: height,
-                        child: IgnorePointer(
-                          ignoring: !visible,
-                          child: AnimatedOpacity(
-                            opacity: visible && _appeared ? 1 : 0,
-                            duration: fadeDuration,
-                            curve: Curves.easeOut,
-                            child: AnimatedScale(
-                              // Batch 121: a proper pop-in —
-                              // smaller start, gentle overshoot.
-                              scale: visible && _appeared ? 1 : 0.82,
-                              duration: animations
-                                  ? const Duration(milliseconds: 280)
-                                  : Duration.zero,
-                              curve: Curves.easeOutBack,
-                              child: child,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  );
-                }),
+                      },
+                    );
+                  },
+                ),
               ],
             );
           },
@@ -571,8 +595,9 @@ List<String> decodePipCatImages(String raw) {
 /// cat-ear girl, the same image as the app icon).
 List<String> pipCatFrames() {
   if (GStorage.getSetting(SettingsKeys.pipCatStyle) == 1) {
-    final custom =
-        decodePipCatImages(GStorage.getSetting(SettingsKeys.pipCatImages));
+    final custom = decodePipCatImages(
+      GStorage.getSetting(SettingsKeys.pipCatImages),
+    );
     if (custom.isNotEmpty) return custom;
   }
   return const ['assets/images/logo/logo_rounded.png'];
@@ -650,7 +675,8 @@ class _DockBubbleState extends State<_DockBubble>
     super.didChangeDependencies();
     // Breathing runs only when animations are welcome (the
     // PiP animation setting AND the OS switch).
-    final animations = GStorage.getSetting(SettingsKeys.pipAnimations) &&
+    final animations =
+        GStorage.getSetting(SettingsKeys.pipAnimations) &&
         !MediaQuery.disableAnimationsOf(context);
     if (animations) {
       if (!_breath.isAnimating) _breath.repeat(reverse: true);
@@ -676,7 +702,8 @@ class _DockBubbleState extends State<_DockBubble>
       onPanUpdate: (details) {
         final height = MediaQuery.sizeOf(context).height;
         widget.geometry.updateDockY(
-            widget.geometry.dockFractionY + details.delta.dy / height);
+          widget.geometry.dockFractionY + details.delta.dy / height,
+        );
       },
       child: AnimatedBuilder(
         animation: _breath,
@@ -686,34 +713,23 @@ class _DockBubbleState extends State<_DockBubble>
             offset: Offset(0, -2.2 * t),
             child: Transform.rotate(
               angle: -0.05 + 0.1 * t,
-              child: Transform.scale(
-                scale: 0.96 + 0.07 * t,
-                child: child,
-              ),
+              child: Transform.scale(scale: 0.96 + 0.07 * t, child: child),
             ),
           );
         },
         child: Material(
           elevation: 6,
           color: Colors.black.withValues(alpha: 0.35),
-          shape: const CircleBorder(
-            side: BorderSide(color: Colors.white38),
-          ),
+          shape: const CircleBorder(side: BorderSide(color: Colors.white38)),
           child: ClipOval(
             child: frame.startsWith('assets/')
-                ? Image.asset(
-                    frame,
-                    width: 46,
-                    height: 46,
-                    fit: BoxFit.cover,
-                  )
+                ? Image.asset(frame, width: 46, height: 46, fit: BoxFit.cover)
                 : Image.file(
                     File(frame),
                     width: 46,
                     height: 46,
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) =>
-                        Image.asset(
+                    errorBuilder: (context, error, stackTrace) => Image.asset(
                       'assets/images/logo/logo_rounded.png',
                       width: 46,
                       height: 46,
@@ -903,20 +919,24 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
     final width = context.size?.width ?? 1;
     final action = GStorage.getSetting(SettingsKeys.pipDoubleTapAction);
     _haptic();
-    if (action == 1) {
-      final zone = localPos.dx / width;
-      if (zone < 0.38) {
-        _sideSeek(-1);
-        return;
-      }
-      if (zone > 0.62) {
-        _sideSeek(1);
-        return;
-      }
+    // B362 (#54): zone decision lives in pip_gestures.
+    final outcome = pipDoubleTapOutcome(
+      fractionX: width <= 0 ? 0.5 : localPos.dx / width,
+      seekEnabled: action == 1,
+    );
+    if (outcome == PipDoubleTapOutcome.seekBackward) {
+      _sideSeek(-1);
+      return;
+    }
+    if (outcome == PipDoubleTapOutcome.seekForward) {
+      _sideSeek(1);
+      return;
     }
     unawaited(playerController.playOrPause());
     _showHud(
-      icon: playback.playing ? AnikumoIcons.pause_rounded : AnikumoIcons.play_arrow_rounded,
+      icon: playback.playing
+          ? AnikumoIcons.pause_rounded
+          : AnikumoIcons.play_arrow_rounded,
     );
     _pokeControls();
   }
@@ -924,14 +944,16 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
   void _sideSeek(int direction) {
     final playerController = session.playerController!;
     final step = GStorage.getSetting(SettingsKeys.pipSeekSeconds);
-    if (_seekAccum != 0 && (_seekAccum > 0) != (direction > 0)) {
-      _seekAccum = 0; // direction flipped: restart the count
-    }
-    _seekAccum += direction * step;
-    unawaited(
-        playerController.seekBy(Duration(seconds: direction * step)));
+    _seekAccum = pipSeekAccumulated(
+      accumulated: _seekAccum,
+      direction: direction,
+      stepSeconds: step,
+    );
+    unawaited(playerController.seekBy(Duration(seconds: direction * step)));
     _showHud(
-      icon: direction > 0 ? AnikumoIcons.fast_forward_rounded : AnikumoIcons.fast_rewind_rounded,
+      icon: direction > 0
+          ? AnikumoIcons.fast_forward_rounded
+          : AnikumoIcons.fast_rewind_rounded,
       text: S.f('{} 秒', ['${_seekAccum > 0 ? '+' : ''}$_seekAccum']),
     );
     _seekAccumTimer?.cancel();
@@ -958,11 +980,13 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
     _tapTimer?.cancel();
     _pendingTapPos = null;
     final geom = widget.geometry;
-    _gestureStartScale = geom.scale ??
+    _gestureStartScale =
+        geom.scale ??
         (GStorage.getSetting(SettingsKeys.pipScale) > 0
             ? GStorage.getSetting(SettingsKeys.pipScale)
             : miniPlayerDefaultScale(
-                GStorage.getSetting(SettingsKeys.pipDefaultSize)));
+                GStorage.getSetting(SettingsKeys.pipDefaultSize),
+              ));
     // Batch 147: the pan trail starts at the touch-down point
     // (rebased once more when the direction lock commits, so
     // the dead zone's travel counts too — see _onScaleUpdate).
@@ -974,16 +998,14 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       // Candidate only: the mode machine promotes it to a real
       // side adjustment if the drag turns mostly vertical.
       final screenWidth = MediaQuery.sizeOf(context).width;
-      final fraction = details.focalPoint.dx / screenWidth;
-      if (fraction < 0.33) {
-        _sideKind = 'brightness';
+      _sideKind = pipSideKindFor(
+        screenWidth <= 0 ? 0.5 : details.focalPoint.dx / screenWidth,
+      );
+      if (_sideKind == 'brightness') {
+        _sideStartValue = await ScreenBrightnessPlatform.instance.application;
+      } else if (_sideKind == 'volume') {
         _sideStartValue =
-            await ScreenBrightnessPlatform.instance.application;
-      } else if (fraction > 0.67) {
-        _sideKind = 'volume';
-        _sideStartValue =
-            session.playerController?.playback.mediaPlayer?.state.volume ??
-                0;
+            session.playerController?.playback.mediaPlayer?.state.volume ?? 0;
       }
     }
   }
@@ -1005,8 +1027,10 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       geom.update(
         savedX >= 0 && savedY >= 0
             ? Offset(savedX * size.width, savedY * size.height)
-            : Offset(size.width - width - 12,
-                size.height - width / aspect - 100),
+            : Offset(
+                size.width - width - 12,
+                size.height - width / aspect - 100,
+              ),
         _gestureStartScale,
       );
     }
@@ -1038,7 +1062,10 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
         _applySideAdjust();
         return;
       default:
-        final scale = (_gestureStartScale * details.scale).clamp(0.7, 2.0);
+        final scale = pipScaleAfterPinch(
+          startScale: _gestureStartScale,
+          gestureScale: details.scale,
+        );
         _focalTrail ??= details.focalPoint;
         final delta = details.focalPoint - _focalTrail!;
         _focalTrail = details.focalPoint;
@@ -1047,12 +1074,14 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
   }
 
   void _applySideAdjust() {
-    // 240 logical pixels of drag span the full 0–100% range.
-    final deltaFraction = -_cumDelta.dy / 240;
     if (_sideKind == 'brightness') {
-      final value = (_sideStartValue + deltaFraction).clamp(0.05, 1.0);
-      unawaited(ScreenBrightnessPlatform.instance
-          .setApplicationScreenBrightness(value));
+      final value = pipBrightnessAfterDrag(
+        startBrightness: _sideStartValue,
+        dy: _cumDelta.dy,
+      );
+      unawaited(
+        ScreenBrightnessPlatform.instance.setApplicationScreenBrightness(value),
+      );
       _showHud(
         icon: AnikumoIcons.brightness_6_rounded,
         text: '${(value * 100).round()}%',
@@ -1061,7 +1090,10 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
     } else if (_sideKind == 'volume') {
       final player = session.playerController?.playback.mediaPlayer;
       if (player == null) return;
-      final value = (_sideStartValue + deltaFraction * 100).clamp(0.0, 100.0);
+      final value = pipVolumeAfterDrag(
+        startVolume: _sideStartValue,
+        dy: _cumDelta.dy,
+      );
       unawaited(player.setVolume(value));
       _showHud(
         icon: value <= 0
@@ -1096,8 +1128,7 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
     // circle instead of snapping back. The push-out amount is
     // the attempted offset minus the on-screen clamp the host
     // applies for display.
-    final displayedDx =
-        offset.dx.clamp(8.0, size.width - width - 8).toDouble();
+    final displayedDx = offset.dx.clamp(8.0, size.width - width - 8).toDouble();
     if (miniPlayerShouldDock(overshootDx: offset.dx - displayedDx)) {
       final aspect = miniPlayerAspect(
         videoWidth: session.playerController?.debug.playerWidth ?? 0,
@@ -1115,10 +1146,12 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       screenWidth: size.width,
     );
     void persist(Offset o, double s) {
-      unawaited(GStorage.putSetting(
-          SettingsKeys.pipOffsetX, o.dx / size.width));
-      unawaited(GStorage.putSetting(
-          SettingsKeys.pipOffsetY, o.dy / size.height));
+      unawaited(
+        GStorage.putSetting(SettingsKeys.pipOffsetX, o.dx / size.width),
+      );
+      unawaited(
+        GStorage.putSetting(SettingsKeys.pipOffsetY, o.dy / size.height),
+      );
       unawaited(GStorage.putSetting(SettingsKeys.pipScale, s));
     }
 
@@ -1134,13 +1167,10 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       vsync: this,
       duration: const Duration(milliseconds: 180),
     );
-    final animation = Tween<Offset>(
-      begin: offset,
-      end: Offset(targetDx, offset.dy),
-    ).animate(CurvedAnimation(
-      parent: _snapController!,
-      curve: Curves.easeOutCubic,
-    ));
+    final animation =
+        Tween<Offset>(begin: offset, end: Offset(targetDx, offset.dy)).animate(
+          CurvedAnimation(parent: _snapController!, curve: Curves.easeOutCubic),
+        );
     animation.addListener(() {
       geom.update(animation.value, geom.scale ?? 1);
     });
@@ -1180,11 +1210,11 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       hideBottom: !GStorage.getSetting(SettingsKeys.danmakuBottom),
       area: GStorage.getSetting(SettingsKeys.danmakuArea),
       opacity: GStorage.getSetting(SettingsKeys.danmakuOpacity),
-      fontSize: GStorage.getSetting(
+      fontSize:
+          GStorage.getSetting(
             SettingsKeys.danmakuFontSize,
             context: SettingContext(
-              compactLayout:
-                  MediaQuery.sizeOf(context).shortestSide < 600,
+              compactLayout: MediaQuery.sizeOf(context).shortestSide < 600,
             ),
           ) *
           fontScale,
@@ -1192,9 +1222,9 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       lineHeight: GStorage.getSetting(SettingsKeys.danmakuLineHeight),
       strokeWidth:
           (GStorage.getSetting(SettingsKeys.danmakuBorder) &&
-                  !SmoothMode.enabled)
-              ? GStorage.getSetting(SettingsKeys.danmakuBorderSize)
-              : 0.0,
+              !SmoothMode.enabled)
+          ? GStorage.getSetting(SettingsKeys.danmakuBorderSize)
+          : 0.0,
       fontWeight: GStorage.getSetting(SettingsKeys.danmakuFontWeight),
       massiveMode: GStorage.getSetting(SettingsKeys.danmakuMassive),
       fontFamily: GStorage.getSetting(SettingsKeys.useSystemFont)
@@ -1211,11 +1241,13 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
       danmaku.canvasController.clear();
       danmaku.setDanmakuEnabled(false);
       unawaited(
-          GStorage.putSetting(SettingsKeys.danmakuEnabledByDefault, false));
+        GStorage.putSetting(SettingsKeys.danmakuEnabledByDefault, false),
+      );
     } else {
       danmaku.setDanmakuEnabled(true);
       unawaited(
-          GStorage.putSetting(SettingsKeys.danmakuEnabledByDefault, true));
+        GStorage.putSetting(SettingsKeys.danmakuEnabledByDefault, true),
+      );
     }
   }
 
@@ -1293,149 +1325,158 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
         elevation: 10,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(14),
-          side: BorderSide(
-            color: Colors.white.withValues(alpha: 0.16),
-          ),
+          side: BorderSide(color: Colors.white.withValues(alpha: 0.16)),
         ),
         clipBehavior: Clip.antiAlias,
-        child: LayoutBuilder(builder: (context, constraints) {
-          final tier = miniPlayerTier(
-            width: constraints.maxWidth,
-            controlMode: GStorage.getSetting(SettingsKeys.pipControlMode),
-          );
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapUp: _handleTapUp,
-                onScaleStart: _onScaleStart,
-                onScaleUpdate: _onScaleUpdate,
-                onScaleEnd: _onScaleEnd,
-                onLongPress: () => showPipSettingsSheet(context),
-                child: Video(
-                  controller: playback.videoController!,
-                  controls: NoVideoControls,
-                  pauseUponEnteringBackgroundMode: false,
-                  fit: BoxFit.contain,
-                ),
-              ),
-              // Batch 120: the danmaku layer. The mini window
-              // hosts its own DanmakuScreen on the shared
-              // controller pair (the full page rebinds its own
-              // when it returns, exactly like page transitions
-              // already do), so comments keep flowing here.
-              Observer(builder: (context) {
-                if (!playerController.danmaku.danmakuOn) {
-                  return const SizedBox.shrink();
-                }
-                return Positioned.fill(
-                  child: IgnorePointer(
-                    child: RepaintBoundary(
-                      child: DanmakuScreen(
-                        createdController: (DanmakuController e) {
-                          playerController.danmaku.canvasController = e;
-                          WidgetsBinding.instance
-                              .addPostFrameCallback((_) {
-                            playerController.updateDanmakuSpeed();
-                          });
-                        },
-                        option:
-                            _miniDanmakuOption(constraints.maxHeight),
-                      ),
-                    ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final tier = miniPlayerTier(
+              width: constraints.maxWidth,
+              controlMode: GStorage.getSetting(SettingsKeys.pipControlMode),
+            );
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapUp: _handleTapUp,
+                  onScaleStart: _onScaleStart,
+                  onScaleUpdate: _onScaleUpdate,
+                  onScaleEnd: _onScaleEnd,
+                  onLongPress: () => showPipSettingsSheet(context),
+                  child: Video(
+                    controller: playback.videoController!,
+                    controls: NoVideoControls,
+                    pauseUponEnteringBackgroundMode: false,
+                    fit: BoxFit.contain,
                   ),
-                );
-              }),
-              if (_hudIcon != null || _hudText != null) _buildHud(theme),
-              // Top row: open player (left), close (right).
-              // Batch 120: always visible and tappable, NOT
-              // gated by the control bar — expanding back into
-              // the player page is the primary action and users
-              // read its absence as "cannot enlarge".
-              Positioned(
-                top: 0,
-                left: 0,
-                right: 0,
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      tooltip: S.t('放大播放器'),
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 16,
-                      color: Colors.white,
-                      style: IconButton.styleFrom(
-                        backgroundColor:
-                            Colors.black.withValues(alpha: 0.38),
-                        side: const BorderSide(color: Colors.white24),
-                        fixedSize: const Size(30, 30),
-                        padding: EdgeInsets.zero,
+                ),
+                // Batch 120: the danmaku layer. The mini window
+                // hosts its own DanmakuScreen on the shared
+                // controller pair (the full page rebinds its own
+                // when it returns, exactly like page transitions
+                // already do), so comments keep flowing here.
+                Observer(
+                  builder: (context) {
+                    if (!playerController.danmaku.danmakuOn) {
+                      return const SizedBox.shrink();
+                    }
+                    return Positioned.fill(
+                      child: IgnorePointer(
+                        child: RepaintBoundary(
+                          child: DanmakuScreen(
+                            createdController: (DanmakuController e) {
+                              playerController.danmaku.canvasController = e;
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                playerController.updateDanmakuSpeed();
+                              });
+                            },
+                            option: _miniDanmakuOption(constraints.maxHeight),
+                          ),
+                        ),
                       ),
-                      icon: const Icon(AnikumoIcons.open_in_full_rounded),
-                      onPressed: _openPlayer,
-                    ),
-                    IconButton(
-                      tooltip: S.t('关闭'),
-                      visualDensity: VisualDensity.compact,
-                      iconSize: 16,
-                      color: Colors.white,
-                      style: IconButton.styleFrom(
-                        backgroundColor:
-                            Colors.black.withValues(alpha: 0.38),
-                        side: const BorderSide(color: Colors.white24),
-                        fixedSize: const Size(30, 30),
-                        padding: EdgeInsets.zero,
+                    );
+                  },
+                ),
+                if (_hudIcon != null || _hudText != null) _buildHud(theme),
+                // Top row: open player (left), close (right).
+                // Batch 120: always visible and tappable, NOT
+                // gated by the control bar — expanding back into
+                // the player page is the primary action and users
+                // read its absence as "cannot enlarge".
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      IconButton(
+                        tooltip: S.t('放大播放器'),
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        color: Colors.white,
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.black.withValues(alpha: 0.38),
+                          side: const BorderSide(color: Colors.white24),
+                          fixedSize: const Size(30, 30),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: const Icon(AnikumoIcons.open_in_full_rounded),
+                        onPressed: _openPlayer,
                       ),
-                      icon: const Icon(AnikumoIcons.close_rounded),
-                      onPressed: () {
-                        unawaited(session.close());
+                      IconButton(
+                        tooltip: S.t('关闭'),
+                        visualDensity: VisualDensity.compact,
+                        iconSize: 16,
+                        color: Colors.white,
+                        style: IconButton.styleFrom(
+                          backgroundColor: Colors.black.withValues(alpha: 0.38),
+                          side: const BorderSide(color: Colors.white24),
+                          fixedSize: const Size(30, 30),
+                          padding: EdgeInsets.zero,
+                        ),
+                        icon: const Icon(AnikumoIcons.close_rounded),
+                        onPressed: () {
+                          unawaited(session.close());
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                // Hairline progress while the bar is hidden.
+                if (!_controlsVisible)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: Observer(
+                      builder: (context) {
+                        final fraction = miniPlayerSeekFraction(
+                          playback.currentPosition,
+                          playback.duration,
+                        );
+                        return Align(
+                          alignment: Alignment.bottomLeft,
+                          child: FractionallySizedBox(
+                            widthFactor: fraction,
+                            child: Container(height: 2, color: theme.accent),
+                          ),
+                        );
                       },
                     ),
-                  ],
-                ),
-              ),
-              // Hairline progress while the bar is hidden.
-              if (!_controlsVisible)
+                  ),
                 Positioned(
                   left: 0,
                   right: 0,
                   bottom: 0,
-                  child: Observer(builder: (context) {
-                    final fraction = miniPlayerSeekFraction(
-                        playback.currentPosition, playback.duration);
-                    return Align(
-                      alignment: Alignment.bottomLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: fraction,
-                        child: Container(height: 2, color: theme.accent),
+                  child: AnimatedOpacity(
+                    opacity: _controlsVisible ? 1 : 0,
+                    duration: _effectiveAnimations
+                        ? const Duration(milliseconds: 160)
+                        : Duration.zero,
+                    child: IgnorePointer(
+                      ignoring: !_controlsVisible,
+                      child: _buildControlBar(
+                        context,
+                        tier,
+                        theme,
+                        videoPageController?.title ?? '',
+                        constraints.maxWidth,
                       ),
-                    );
-                  }),
-                ),
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: AnimatedOpacity(
-                  opacity: _controlsVisible ? 1 : 0,
-                  duration: _effectiveAnimations
-                      ? const Duration(milliseconds: 160)
-                      : Duration.zero,
-                  child: IgnorePointer(
-                    ignoring: !_controlsVisible,
-                    child: _buildControlBar(context, tier, theme,
-                        videoPageController?.title ?? '', constraints.maxWidth),
+                    ),
                   ),
                 ),
-              ),
-              Observer(builder: (context) {
-                _onPlayingChanged(playback.playing);
-                return const SizedBox.shrink();
-              }),
-            ],
-          );
-        }),
+                Observer(
+                  builder: (context) {
+                    _onPlayingChanged(playback.playing);
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ],
+            );
+          },
+        ),
       ),
     );
   }
@@ -1447,9 +1488,7 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
         decoration: BoxDecoration(
           color: theme.panelBottom,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: theme.foreground.withValues(alpha: 0.14),
-          ),
+          border: Border.all(color: theme.foreground.withValues(alpha: 0.14)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -1472,8 +1511,7 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
                   child: LinearProgressIndicator(
                     value: _hudFraction,
                     minHeight: 3,
-                    backgroundColor:
-                        theme.foreground.withValues(alpha: 0.25),
+                    backgroundColor: theme.foreground.withValues(alpha: 0.25),
                     valueColor: AlwaysStoppedAnimation(theme.accent),
                   ),
                 ),
@@ -1525,62 +1563,68 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
           if (_dragFraction != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 2),
-              child: Observer(builder: (context) {
-                final target =
-                    miniPlayerSeekTarget(_dragFraction!, playback.duration);
-                return Text(
-                  '${_fmt(target)} / ${_fmt(playback.duration)}',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: theme.foreground,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                );
-              }),
+              child: Observer(
+                builder: (context) {
+                  final target = miniPlayerSeekTarget(
+                    _dragFraction!,
+                    playback.duration,
+                  );
+                  return Text(
+                    '${_fmt(target)} / ${_fmt(playback.duration)}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: theme.foreground,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  );
+                },
+              ),
             ),
           // The complete timeline — current time, the seek
           // bar, total time — at every tier.
-          Observer(builder: (context) {
-            final position = _dragFraction != null
-                ? miniPlayerSeekTarget(_dragFraction!, playback.duration)
-                : playback.currentPosition;
-            return Row(
-              children: [
-                SizedBox(
-                  width: 40,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      _fmt(position),
-                      style: TextStyle(
-                        color: theme.foreground,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
+          Observer(
+            builder: (context) {
+              final position = _dragFraction != null
+                  ? miniPlayerSeekTarget(_dragFraction!, playback.duration)
+                  : playback.currentPosition;
+              return Row(
+                children: [
+                  SizedBox(
+                    width: 40,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _fmt(position),
+                        style: TextStyle(
+                          color: theme.foreground,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Expanded(child: _buildSeekBar(theme)),
-                SizedBox(
-                  width: 40,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(
-                      _fmt(playback.duration),
-                      style: TextStyle(
-                        color: theme.foreground,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
+                  Expanded(child: _buildSeekBar(theme)),
+                  SizedBox(
+                    width: 40,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        _fmt(playback.duration),
+                        style: TextStyle(
+                          color: theme.foreground,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            );
-          }),
+                ],
+              );
+            },
+          ),
           const SizedBox(height: 2),
           Row(
             children: [
@@ -1590,37 +1634,45 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
                 child: Row(
                   children: [
                     if (showStep)
-                      Observer(builder: (context) {
-                        final vpc = session.videoPageController;
-                        var canPrev = true;
-                        if (vpc != null) {
-                          canPrev = vpc.selectedEpisode.episode > 1;
-                        }
-                        return IconButton(
-                          tooltip: S.t('上一集'),
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 21,
-                          color: theme.foreground,
-                          icon: const Icon(AnikumoIcons.skip_previous_rounded),
-                          onPressed: canPrev
-                              ? () => unawaited(_stepEpisode(-1))
-                              : null,
-                        );
-                      }),
+                      Observer(
+                        builder: (context) {
+                          final vpc = session.videoPageController;
+                          var canPrev = true;
+                          if (vpc != null) {
+                            canPrev = vpc.selectedEpisode.episode > 1;
+                          }
+                          return IconButton(
+                            tooltip: S.t('上一集'),
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 21,
+                            color: theme.foreground,
+                            icon: const Icon(
+                              AnikumoIcons.skip_previous_rounded,
+                            ),
+                            onPressed: canPrev
+                                ? () => unawaited(_stepEpisode(-1))
+                                : null,
+                          );
+                        },
+                      ),
                     if (tier >= 1)
-                      Observer(builder: (context) {
-                        final on = playerController.danmaku.danmakuOn;
-                        return IconButton(
-                          tooltip: S.t('弹幕开关'),
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 21,
-                          color: theme.foreground,
-                          icon: Icon(on
-                              ? AnikumoIcons.forum_rounded
-                              : AnikumoIcons.chat_bubble_outline_rounded),
-                          onPressed: _toggleDanmaku,
-                        );
-                      }),
+                      Observer(
+                        builder: (context) {
+                          final on = playerController.danmaku.danmakuOn;
+                          return IconButton(
+                            tooltip: S.t('弹幕开关'),
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 21,
+                            color: theme.foreground,
+                            icon: Icon(
+                              on
+                                  ? AnikumoIcons.forum_rounded
+                                  : AnikumoIcons.chat_bubble_outline_rounded,
+                            ),
+                            onPressed: _toggleDanmaku,
+                          );
+                        },
+                      ),
                     if (tier == 1)
                       Expanded(
                         child: Text(
@@ -1650,37 +1702,43 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
                       onPressed: () {
                         _haptic();
                         _pokeControls();
-                        unawaited(playerController
-                            .seekBy(Duration(seconds: -seekSeconds)));
+                        unawaited(
+                          playerController.seekBy(
+                            Duration(seconds: -seekSeconds),
+                          ),
+                        );
                       },
                     ),
-                  Observer(builder: (context) {
-                    final playing = playback.playing;
-                    return Material(
-                      color: theme.accent,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () {
-                          _haptic();
-                          unawaited(playerController.playOrPause());
-                          _pokeControls();
-                        },
-                        child: SizedBox(
-                          width: 42,
-                          height: 42,
-                          child: Icon(
-                            playing
-                                ? AnikumoIcons.pause_rounded
-                                : AnikumoIcons.play_arrow_rounded,
-                            size: 25,
-                            color:
-                                theme.isLight ? Colors.white : Colors.black,
+                  Observer(
+                    builder: (context) {
+                      final playing = playback.playing;
+                      return Material(
+                        color: theme.accent,
+                        shape: const CircleBorder(),
+                        child: InkWell(
+                          customBorder: const CircleBorder(),
+                          onTap: () {
+                            _haptic();
+                            unawaited(playerController.playOrPause());
+                            _pokeControls();
+                          },
+                          child: SizedBox(
+                            width: 42,
+                            height: 42,
+                            child: Icon(
+                              playing
+                                  ? AnikumoIcons.pause_rounded
+                                  : AnikumoIcons.play_arrow_rounded,
+                              size: 25,
+                              color: theme.isLight
+                                  ? Colors.white
+                                  : Colors.black,
+                            ),
                           ),
                         ),
-                      ),
-                    );
-                  }),
+                      );
+                    },
+                  ),
                   if (tier >= 1)
                     IconButton(
                       tooltip: S.t('快进'),
@@ -1691,8 +1749,11 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
                       onPressed: () {
                         _haptic();
                         _pokeControls();
-                        unawaited(playerController
-                            .seekBy(Duration(seconds: seekSeconds)));
+                        unawaited(
+                          playerController.seekBy(
+                            Duration(seconds: seekSeconds),
+                          ),
+                        );
                       },
                     ),
                 ],
@@ -1703,59 +1764,68 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     if (showSpeed)
-                      Observer(builder: (context) {
-                        final speed = playback.playerSpeed;
-                        return TextButton(
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            foregroundColor: theme.foreground,
-                            padding:
-                                const EdgeInsets.symmetric(horizontal: 4),
-                            minimumSize: const Size(0, 32),
-                          ),
-                          onPressed: () {
-                            const speeds = [1.0, 1.25, 1.5, 2.0, 0.5];
-                            final index = speeds.indexWhere(
-                                (s) => (s - speed).abs() < 0.01);
-                            final next = speeds[(index + 1) % speeds.length];
-                            _haptic();
-                            _pokeControls();
-                            unawaited(playerController.setPlaybackSpeed(next));
-                            _showHud(text: '$next×');
-                          },
-                          child: Text(
-                            '${speed == speed.roundToDouble() ? speed.toInt() : speed}×',
-                            style: const TextStyle(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                      Observer(
+                        builder: (context) {
+                          final speed = playback.playerSpeed;
+                          return TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              foregroundColor: theme.foreground,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 4,
+                              ),
+                              minimumSize: const Size(0, 32),
                             ),
-                          ),
-                        );
-                      }),
+                            onPressed: () {
+                              const speeds = [1.0, 1.25, 1.5, 2.0, 0.5];
+                              final index = speeds.indexWhere(
+                                (s) => (s - speed).abs() < 0.01,
+                              );
+                              final next = speeds[(index + 1) % speeds.length];
+                              _haptic();
+                              _pokeControls();
+                              unawaited(
+                                playerController.setPlaybackSpeed(next),
+                              );
+                              _showHud(text: '$next×');
+                            },
+                            child: Text(
+                              '${speed == speed.roundToDouble() ? speed.toInt() : speed}×',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     if (showStep)
-                      Observer(builder: (context) {
-                        final vpc = session.videoPageController;
-                        var canNext = true;
-                        if (vpc != null) {
-                          final selected = vpc.selectedEpisode;
-                          final roads = vpc.roadList;
-                          if (selected.road >= 0 &&
-                              selected.road < roads.length) {
-                            canNext = selected.episode <
-                                roads[selected.road].data.length;
+                      Observer(
+                        builder: (context) {
+                          final vpc = session.videoPageController;
+                          var canNext = true;
+                          if (vpc != null) {
+                            final selected = vpc.selectedEpisode;
+                            final roads = vpc.roadList;
+                            if (selected.road >= 0 &&
+                                selected.road < roads.length) {
+                              canNext =
+                                  selected.episode <
+                                  roads[selected.road].data.length;
+                            }
                           }
-                        }
-                        return IconButton(
-                          tooltip: S.t('下一集'),
-                          visualDensity: VisualDensity.compact,
-                          iconSize: 21,
-                          color: theme.foreground,
-                          icon: const Icon(AnikumoIcons.skip_next_rounded),
-                          onPressed: canNext
-                              ? () => unawaited(_stepEpisode(1))
-                              : null,
-                        );
-                      }),
+                          return IconButton(
+                            tooltip: S.t('下一集'),
+                            visualDensity: VisualDensity.compact,
+                            iconSize: 21,
+                            color: theme.foreground,
+                            icon: const Icon(AnikumoIcons.skip_next_rounded),
+                            onPressed: canNext
+                                ? () => unawaited(_stepEpisode(1))
+                                : null,
+                          );
+                        },
+                      ),
                     // Dock into the edge circle (the
                     // drag-off-the-edge gesture does the same).
                     IconButton(
@@ -1781,109 +1851,120 @@ class _MiniPlayerWindowState extends State<_MiniPlayerWindow>
 
   Widget _buildSeekBar(MiniPlayerThemeData theme) {
     final playback = widget.session.playerController!.playback;
-    return Observer(builder: (context) {
-      final duration = playback.duration;
-      final fraction = _dragFraction ??
-          miniPlayerSeekFraction(playback.currentPosition, duration);
-      return LayoutBuilder(builder: (context, constraints) {
-        final barWidth = constraints.maxWidth;
-        double fractionAt(double dx) => (dx / barWidth).clamp(0.0, 1.0);
-        void landSeek() {
-          final target = _dragFraction;
-          _seekBarDragActive = false;
-          setState(() => _dragFraction = null);
-          if (target != null) {
-            _haptic();
-            unawaited(widget.session.playerController!
-                .seek(miniPlayerSeekTarget(target, duration)));
-          }
-          _pokeControls();
-        }
+    return Observer(
+      builder: (context) {
+        final duration = playback.duration;
+        final fraction =
+            _dragFraction ??
+            miniPlayerSeekFraction(playback.currentPosition, duration);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final barWidth = constraints.maxWidth;
+            double fractionAt(double dx) => (dx / barWidth).clamp(0.0, 1.0);
+            void landSeek() {
+              final target = _dragFraction;
+              _seekBarDragActive = false;
+              setState(() => _dragFraction = null);
+              if (target != null) {
+                _haptic();
+                unawaited(
+                  widget.session.playerController!.seek(
+                    miniPlayerSeekTarget(target, duration),
+                  ),
+                );
+              }
+              _pokeControls();
+            }
 
-        return GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          // Batch 139: the bar gets a tall grab strip (30dp;
-          // the visuals are unchanged), tap-to-seek as a
-          // second way in, and the auto-hide timer is
-          // suspended for the whole drag — it used to be able
-          // to hide the controls mid-drag and kill the
-          // gesture, and the old 16dp strip meant most grabs
-          // missed the bar and dragged the window instead.
-          onTapDown: (details) {
-            _pokeControls();
-            setState(
-                () => _dragFraction = fractionAt(details.localPosition.dx));
-          },
-          onTapUp: (_) => landSeek(),
-          onTapCancel: () {
-            if (_seekBarDragActive) return;
-            setState(() => _dragFraction = null);
-            _pokeControls();
-          },
-          onHorizontalDragStart: (details) {
-            _seekBarDragActive = true;
-            _hideTimer?.cancel();
-            setState(
-                () => _dragFraction = fractionAt(details.localPosition.dx));
-          },
-          onHorizontalDragUpdate: (details) {
-            setState(
-                () => _dragFraction = fractionAt(details.localPosition.dx));
-          },
-          onHorizontalDragEnd: (_) => landSeek(),
-          onHorizontalDragCancel: () {
-            _seekBarDragActive = false;
-            setState(() => _dragFraction = null);
-            _pokeControls();
-          },
-          child: SizedBox(
-            height: 30,
-            child: Center(
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Container(
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: theme.foreground.withValues(alpha: 0.25),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  FractionallySizedBox(
-                    widthFactor: fraction,
-                    child: Container(
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: theme.accent,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  // The knob rides the bar at all times (batch
-                  // 139; it used to appear only mid-drag), so
-                  // the position is visible at a glance.
-                  Positioned(
-                    left: fraction * barWidth - 6,
-                    top: -4,
-                    child: Container(
-                      width: 12,
-                      height: 12,
-                      decoration: BoxDecoration(
-                        color: theme.accent,
-                        shape: BoxShape.circle,
-                        border: Border.all(
-                          color: theme.foreground,
-                          width: 1.5,
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              // Batch 139: the bar gets a tall grab strip (30dp;
+              // the visuals are unchanged), tap-to-seek as a
+              // second way in, and the auto-hide timer is
+              // suspended for the whole drag — it used to be able
+              // to hide the controls mid-drag and kill the
+              // gesture, and the old 16dp strip meant most grabs
+              // missed the bar and dragged the window instead.
+              onTapDown: (details) {
+                _pokeControls();
+                setState(
+                  () => _dragFraction = fractionAt(details.localPosition.dx),
+                );
+              },
+              onTapUp: (_) => landSeek(),
+              onTapCancel: () {
+                if (_seekBarDragActive) return;
+                setState(() => _dragFraction = null);
+                _pokeControls();
+              },
+              onHorizontalDragStart: (details) {
+                _seekBarDragActive = true;
+                _hideTimer?.cancel();
+                setState(
+                  () => _dragFraction = fractionAt(details.localPosition.dx),
+                );
+              },
+              onHorizontalDragUpdate: (details) {
+                setState(
+                  () => _dragFraction = fractionAt(details.localPosition.dx),
+                );
+              },
+              onHorizontalDragEnd: (_) => landSeek(),
+              onHorizontalDragCancel: () {
+                _seekBarDragActive = false;
+                setState(() => _dragFraction = null);
+                _pokeControls();
+              },
+              child: SizedBox(
+                height: 30,
+                child: Center(
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: theme.foreground.withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
-                    ),
+                      FractionallySizedBox(
+                        widthFactor: fraction,
+                        child: Container(
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: theme.accent,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      // The knob rides the bar at all times (batch
+                      // 139; it used to appear only mid-drag), so
+                      // the position is visible at a glance.
+                      Positioned(
+                        left: fraction * barWidth - 6,
+                        top: -4,
+                        child: Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: theme.accent,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: theme.foreground,
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
-            ),
-          ),
+            );
+          },
         );
-      });
-    });
+      },
+    );
   }
 }

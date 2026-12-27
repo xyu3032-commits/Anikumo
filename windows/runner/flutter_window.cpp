@@ -79,10 +79,14 @@ bool FlutterWindow::OnCreate() {
   // Register Shortcut MethodChannel
   RegisterShortcutChannel();
 
+  // B350 (#8): OS-global hotkeys.
+  RegisterHotkeyChannel();
+
   return true;
 }
 
 void FlutterWindow::OnDestroy() {
+  UnregisterAllHotkeys();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -105,6 +109,15 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_HOTKEY: {
+      auto it = hotkey_actions_.find(static_cast<int>(wparam));
+      if (it != hotkey_actions_.end() && hotkey_channel_) {
+        hotkey_channel_->InvokeMethod(
+            "onHotkey",
+            std::make_unique<flutter::EncodableValue>(it->second));
+      }
+      return 0;
+    }
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
@@ -200,4 +213,68 @@ void FlutterWindow::RegisterShortcutChannel() {
       result->Error("Failed", "Failed to create desktop shortcut");
     }
   });
+}
+
+// B350 (#8): OS-global hotkey channel. Dart sends
+// registerAll with [{id, action, modifiers, vk}]; each is
+// RegisterHotKey'd on this window and WM_HOTKEY forwards
+// the action name back. Returns how many registered
+// (a combo already taken by another app fails singly).
+void FlutterWindow::RegisterHotkeyChannel() {
+  hotkey_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "com.anikumo.app/hotkeys",
+          &flutter::StandardMethodCodec::GetInstance());
+  hotkey_channel_->SetMethodCallHandler([this](const auto& call,
+                                                auto result) {
+    if (call.method_name() == "unregisterAll") {
+      UnregisterAllHotkeys();
+      result->Success();
+      return;
+    }
+    if (call.method_name() != "registerAll") {
+      result->NotImplemented();
+      return;
+    }
+    UnregisterAllHotkeys();
+    int registered = 0;
+    const auto* list = std::get_if<flutter::EncodableList>(call.arguments());
+    if (list) {
+      for (const auto& item : *list) {
+        const auto* map = std::get_if<flutter::EncodableMap>(&item);
+        if (!map) continue;
+        auto get_int = [&map](const char* key) -> int {
+          auto it = map->find(flutter::EncodableValue(key));
+          if (it == map->end()) return 0;
+          if (const auto* v = std::get_if<int32_t>(&it->second)) return *v;
+          if (const auto* v = std::get_if<int64_t>(&it->second)) {
+            return static_cast<int>(*v);
+          }
+          return 0;
+        };
+        auto action_it = map->find(flutter::EncodableValue("action"));
+        if (action_it == map->end()) continue;
+        const auto* action = std::get_if<std::string>(&action_it->second);
+        if (!action) continue;
+        const int id = get_int("id");
+        const UINT modifiers =
+            static_cast<UINT>(get_int("modifiers")) | MOD_NOREPEAT;
+        const UINT vk = static_cast<UINT>(get_int("vk"));
+        if (id <= 0 || vk == 0) continue;
+        if (RegisterHotKey(GetHandle(), id, modifiers, vk)) {
+          hotkey_actions_[id] = *action;
+          registered++;
+        }
+      }
+    }
+    result->Success(flutter::EncodableValue(registered));
+  });
+}
+
+void FlutterWindow::UnregisterAllHotkeys() {
+  for (const auto& [id, action] : hotkey_actions_) {
+    UnregisterHotKey(GetHandle(), id);
+  }
+  hotkey_actions_.clear();
 }

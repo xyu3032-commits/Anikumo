@@ -92,7 +92,13 @@ class _DesktopHotkeysSectionState extends State<DesktopHotkeysSection> {
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(S.t('启用桌面热键')),
-              subtitle: Text(S.t('在应用窗口内任意页面控制播放；切换到其他应用后不生效（无系统级全局热键插件）')),
+              subtitle: Text(
+                S.t(
+                  _hotkeys.nativeGlobalActive
+                      ? '系统级全局热键已生效，切换到其他应用也能控制播放'
+                      : '在应用窗口内任意页面控制播放；系统级全局热键仅 Windows 支持且组合键未被占用时生效',
+                ),
+              ),
               value: _hotkeys.enabled,
               onChanged: _hotkeys.setEnabled,
             ),

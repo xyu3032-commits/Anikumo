@@ -137,6 +137,12 @@ class _BBCodeWidgetState extends State<BBCodeWidget> {
                       tag: heroTag,
                       child: CachedNetworkImage(
                         imageUrl: e.imageUrl,
+                        // B376: comment-embedded photos decode
+                        // at most 1080 wide inline (the tap
+                        // viewer still loads the original);
+                        // a multi-megapixel upload no longer
+                        // allocates a full-size bitmap here.
+                        memCacheWidth: 1080,
                         placeholder: (context, url) =>
                             const SizedBox(width: 1, height: 1),
                         errorWidget: (context, error, stackTrace) {

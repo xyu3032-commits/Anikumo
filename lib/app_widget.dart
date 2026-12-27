@@ -13,6 +13,7 @@ import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
 import 'package:anikumo/services/ui/custom_font.dart';
 import 'package:anikumo/services/ui/theme_color_choice.dart';
+import 'package:anikumo/services/ui/theme_custom.dart';
 import 'package:anikumo/services/ui/accessibility.dart';
 import 'package:anikumo/services/ui/tv_big_screen.dart';
 import 'package:tray_manager/tray_manager.dart';
@@ -60,7 +61,12 @@ class _AppWidgetState extends State<AppWidget>
       SettingsKeys.a11yReduceMotion,
       SettingsKeys.a11yLargeText,
       SettingsKeys.textScaleFactor,
+      SettingsKeys.globalLineHeight,
       SettingsKeys.tvBigScreenMode,
+      // B353 (#20): theme pack extras apply live.
+      SettingsKeys.themeCoverRadius,
+      SettingsKeys.themeDensityLevel,
+      SettingsKeys.themeBackgroundTone,
     ]).listen((_) {
       if (mounted) setState(() {});
     });
@@ -205,11 +211,29 @@ class _AppWidgetState extends State<AppWidget>
           ? Signature.tintLight(scheme)
           : Signature.tintDark(scheme);
     }
+    // B353 (#20): contrast guard — a custom seed can
+    // never leave foreground text unreadable.
+    scheme = scheme.copyWith(
+      onSurface: ThemeCustom.readableForeground(
+        scheme.onSurface,
+        scheme.surface,
+      ),
+      onSurfaceVariant: ThemeCustom.readableForeground(
+        scheme.onSurfaceVariant,
+        scheme.surface,
+      ),
+    );
+    final coverRadius = ThemeCustom.normalizeCoverRadius(
+      GStorage.getSetting(SettingsKeys.themeCoverRadius),
+    );
     final base = ThemeData(
       useMaterial3: true,
       fontFamily: fontFamily,
       brightness: brightness,
       colorScheme: scheme,
+      visualDensity: ThemeCustom.visualDensityFor(
+        GStorage.getSetting(SettingsKeys.themeDensityLevel),
+      ),
       progressIndicatorTheme: progressIndicatorTheme2024,
       sliderTheme: sliderTheme2024,
       pageTransitionsTheme: pageTransitionsTheme2024,
@@ -234,7 +258,11 @@ class _AppWidgetState extends State<AppWidget>
     return base.copyWith(
       textTheme: textTheme,
       scaffoldBackgroundColor:
-          signaturePalette ? Signature.scaffoldOf(brightness) : null,
+          ThemeCustom.scaffoldFor(
+            GStorage.getSetting(SettingsKeys.themeBackgroundTone),
+            scheme,
+          ) ??
+          (signaturePalette ? Signature.scaffoldOf(brightness) : null),
       appBarTheme: AppBarThemeData(
         backgroundColor: Colors.transparent,
         foregroundColor: scheme.onSurface,
@@ -275,7 +303,9 @@ class _AppWidgetState extends State<AppWidget>
       ),
       cardTheme: CardThemeData(
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(borderRadius: StyleString.xlRadius),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(coverRadius),
+        ),
       ),
       chipTheme: base.chipTheme.copyWith(
         shape: const StadiumBorder(),
@@ -549,6 +579,30 @@ class _AppWidgetState extends State<AppWidget>
     );
   }
 
+  /// B353 (#20): theme pack extras over whatever base
+  /// theme is active (provider-cached, dynamic or
+  /// high-contrast), so slider changes apply live.
+  ThemeData _applyThemeCustom(ThemeData theme) {
+    final radius = ThemeCustom.normalizeCoverRadius(
+      GStorage.getSetting(SettingsKeys.themeCoverRadius),
+    );
+    final tone = ThemeCustom.scaffoldFor(
+      GStorage.getSetting(SettingsKeys.themeBackgroundTone),
+      theme.colorScheme,
+    );
+    return theme.copyWith(
+      visualDensity: ThemeCustom.visualDensityFor(
+        GStorage.getSetting(SettingsKeys.themeDensityLevel),
+      ),
+      cardTheme: theme.cardTheme.copyWith(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+        ),
+      ),
+      scaffoldBackgroundColor: tone ?? theme.scaffoldBackgroundColor,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeProvider themeProvider = context.watch<ThemeProvider>();
@@ -586,11 +640,14 @@ class _AppWidgetState extends State<AppWidget>
         // their own boosted palette).
         final highContrastTheme =
             GStorage.getSetting(SettingsKeys.a11yHighContrast);
-        final appLightTheme =
-            highContrastTheme ? _boostContrast(lightTheme) : lightTheme;
-        final appDarkTheme = highContrastTheme
-            ? _boostContrast(effectiveDarkTheme)
-            : effectiveDarkTheme;
+        final appLightTheme = _applyThemeCustom(
+          highContrastTheme ? _boostContrast(lightTheme) : lightTheme,
+        );
+        final appDarkTheme = _applyThemeCustom(
+          highContrastTheme
+              ? _boostContrast(effectiveDarkTheme)
+              : effectiveDarkTheme,
+        );
         // B320 #1: TV big-screen mode boosts focus/highlight colors.
         final bigScreen = GStorage.getSetting(SettingsKeys.tvBigScreenMode);
         final appLightThemeFinal = applyBigScreenTheme(
@@ -660,11 +717,25 @@ class _AppWidgetState extends State<AppWidget>
                   // Batch 113: the in-app mini player floats above
                   // every page (inside the PIN gate, so it never shows
                   // over the lock screen).
-                  child: Stack(
-                    children: [
-                      child!,
-                      const MiniPlayerHost(),
-                    ],
+                  // B363 (#60): global line height (0 =
+                  // theme default) via DefaultTextStyle.
+                  child: Builder(
+                    builder: (context) {
+                      final lineHeight = snapLineHeight(
+                        GStorage.getSetting(SettingsKeys.globalLineHeight),
+                      );
+                      final stack = Stack(
+                        children: [
+                          child!,
+                          const MiniPlayerHost(),
+                        ],
+                      );
+                      if (lineHeight <= 0) return stack;
+                      return DefaultTextStyle.merge(
+                        style: TextStyle(height: lineHeight),
+                        child: stack,
+                      );
+                    },
                   ),
                 ),
               ),

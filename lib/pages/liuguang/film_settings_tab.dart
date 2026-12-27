@@ -14,6 +14,7 @@ import 'package:anikumo/services/liuguang/film_probes.dart';
 import 'package:anikumo/services/liuguang/tmdb_enrich.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/notifications/update_notification_service.dart';
+import 'package:anikumo/services/player/focus_mode.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batches 203–208: 设置 — since Batch 208 the zone plays
@@ -50,6 +51,7 @@ class FilmSettingsTab extends StatelessWidget {
               title: Text(S.t('与动漫区共用播放器')),
               subtitle: Text(S.t('跳过片头片尾、默认倍速、弹幕显示等在「设置 → 播放设置」里调整，对本专区同样生效。')),
             ),
+            const _FilmFocusSection(),
             const SizedBox(height: 14),
             const _TmdbModeSection(),
             const SizedBox(height: 14),
@@ -566,6 +568,41 @@ class _HomeSourceSectionState extends State<_HomeSourceSection> {
             onTap: () => _pick(kind),
           ),
       ],
+    );
+  }
+}
+
+/// B349 (#1): focus mode entry for the film zone. The state
+/// (and its goal duration) is the shared FocusMode one, so
+/// turning it on here hides danmaku/comments and suppresses
+/// toasts in film playback exactly as in the anime zone;
+/// the in-player toggle remains available during playback.
+class _FilmFocusSection extends StatefulWidget {
+  const _FilmFocusSection();
+
+  @override
+  State<_FilmFocusSection> createState() => _FilmFocusSectionState();
+}
+
+class _FilmFocusSectionState extends State<_FilmFocusSection> {
+  late FocusModeState _focus = FocusMode.load();
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      secondary: const Icon(Icons.notifications_off_rounded),
+      title: Text(S.t('专注模式')),
+      subtitle: Text(
+        _focus.active && _focus.goalMinutes > 0
+            ? S.f('专注模式已开启，目标 {} 分钟', [_focus.goalMinutes])
+            : S.t('开启后影视播放同样隐藏弹幕与评论、抑制通知，时长目标与动漫区共用'),
+      ),
+      value: _focus.active,
+      onChanged: (value) async {
+        final next = await FocusMode.setEnabled(value);
+        if (mounted) setState(() => _focus = next);
+      },
     );
   }
 }

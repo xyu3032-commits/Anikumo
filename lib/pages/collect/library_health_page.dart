@@ -9,6 +9,7 @@ import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/collect/library_health.dart';
 import 'package:anikumo/services/collect/watch_progress.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -134,7 +135,14 @@ class _LibraryHealthPageState extends State<LibraryHealthPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('收藏健康度'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final report = _report;
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),

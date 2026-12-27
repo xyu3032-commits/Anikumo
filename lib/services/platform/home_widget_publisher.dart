@@ -8,6 +8,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/tvmaze_calendar.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/calendar/broadcast_countdown.dart';
 import 'package:anikumo/services/platform/calendar_widget_data.dart';
 import 'package:anikumo/services/platform/continue_widget_data.dart';
 import 'package:path_provider/path_provider.dart';
@@ -19,11 +20,11 @@ import 'package:path_provider/path_provider.dart';
 /// a phone without the widget placed simply stores
 /// the values.
 String _zoneLabel(String zone) => switch (zone) {
-      'manga' => '漫画区',
-      'novel' => '小说区',
-      'film' => '影视区',
-      _ => '动漫区',
-    };
+  'manga' => '漫画区',
+  'novel' => '小说区',
+  'film' => '影视区',
+  _ => '动漫区',
+};
 
 /// Batch 289 (#14): change signature for the player
 /// widget's published state — the player syncs its
@@ -37,8 +38,7 @@ String playerWidgetSignature({
   required bool playing,
   required bool canPrevious,
   required bool canNext,
-}) =>
-    [active, title, subtitle, playing, canPrevious, canNext].join('|');
+}) => [active, title, subtitle, playing, canPrevious, canNext].join('|');
 
 abstract final class HomeWidgetPublisher {
   static String? _lastPlayerWidgetSignature;
@@ -87,13 +87,13 @@ abstract final class HomeWidgetPublisher {
   /// The widget's idle face: nothing is loaded in the
   /// player right now.
   static Future<void> publishPlayerCleared() => publishPlayer(
-        active: false,
-        title: S.t('未在播放'),
-        subtitle: S.t('打开 App 开始播放'),
-        playing: false,
-        canPrevious: false,
-        canNext: false,
-      );
+    active: false,
+    title: S.t('未在播放'),
+    subtitle: S.t('打开 App 开始播放'),
+    playing: false,
+    canPrevious: false,
+    canNext: false,
+  );
 
   static String? _lastContinueSignature;
 
@@ -114,8 +114,7 @@ abstract final class HomeWidgetPublisher {
           ? S.t('打开 App 继续你的观看')
           : '${S.t(_zoneLabel(top.zone))} · ${top.subtitle}';
       final coverUrl = top?.coverUrl ?? '';
-      final progressPercent =
-          continueWidgetProgressPercent(top?.progress);
+      final progressPercent = continueWidgetProgressPercent(top?.progress);
       final signature = continueWidgetSignature(
         title: title,
         subtitle: subtitle,
@@ -167,8 +166,9 @@ abstract final class HomeWidgetPublisher {
           HttpHeaders.userAgentHeader,
           'Anikumo widget cover fetcher',
         );
-        final response =
-            await request.close().timeout(const Duration(seconds: 12));
+        final response = await request.close().timeout(
+          const Duration(seconds: 12),
+        );
         if (response.statusCode != 200) return '';
         final bytes = <int>[];
         await for (final chunk in response) {
@@ -223,7 +223,10 @@ abstract final class HomeWidgetPublisher {
           if (item.mediaType == MediaType.series) titles.add(item.title);
         }
         if (titles.isNotEmpty) {
-          final episodes = await TvmazeCalendar.upcoming(titles: titles, days: 0);
+          final episodes = await TvmazeCalendar.upcoming(
+            titles: titles,
+            days: 0,
+          );
           for (final episode in episodes) {
             entries.add(
               CalendarWidgetEntry(episode.showTitle, episode.airTime),
@@ -246,6 +249,35 @@ abstract final class HomeWidgetPublisher {
       );
     } catch (e) {
       AnikumoLogger().w('HomeWidget: calendar publish failed', error: e);
+    }
+  }
+
+  /// B350 (#7): writes the broadcast countdown (next
+  /// followed shows + days) into the same calendar
+  /// widget under 今日放送. Android only; other platforms
+  /// have no home widget here and the countdown page
+  /// says so. Failure-silent like the rest.
+  static Future<void> publishCountdown(List<CountdownEntry> entries) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final lines = countdownWidgetLines(entries, DateTime.now());
+      final text = lines.isEmpty
+          ? ''
+          : [
+              S.t('放送倒计时'),
+              for (final (title, days) in lines)
+                days == 0
+                    ? S.f('{} · 今天放送', [title])
+                    : days == 1
+                    ? S.f('{} · 明天放送', [title])
+                    : S.f('{} · 还有 {} 天', [title, days]),
+            ].join('\n');
+      await HomeWidget.saveWidgetData<String>('cw_countdown', text);
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'com.anikumo.app.CalendarWidgetProvider',
+      );
+    } catch (e) {
+      AnikumoLogger().w('HomeWidget: countdown publish failed', error: e);
     }
   }
 }

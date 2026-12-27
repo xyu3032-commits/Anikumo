@@ -86,3 +86,18 @@ String encodeCountdownSelection(Set<int> ids) =>
   final days = entry.nextAir.difference(today).inDays;
   return (days, days == 0);
 }
+
+/// B350 (#7): home-widget countdown lines — soonest
+/// first, at most [maxLines]; (title, days) pairs so the
+/// publisher localizes. Empty when nothing is followed.
+List<(String, int)> countdownWidgetLines(
+  List<CountdownEntry> entries,
+  DateTime now, {
+  int maxLines = 3,
+}) {
+  final sorted = [...entries]..sort((a, b) => a.nextAir.compareTo(b.nextAir));
+  return [
+    for (final entry in sorted.take(maxLines))
+      (entry.title, countdownDayLabel(entry, now).$1),
+  ];
+}

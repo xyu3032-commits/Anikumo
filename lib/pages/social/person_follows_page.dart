@@ -6,6 +6,7 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/info/person_page.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/social/person_follows.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -23,20 +24,35 @@ class _PersonFollowsPageState extends State<PersonFollowsPage> {
   List<PersonFollow> _follows = const [];
   bool _checking = false;
 
+  // B365 (#65): studios and directors first, then voice
+  // actors, then other staff.
+  static List<PersonFollow> _grouped(List<PersonFollow> follows) {
+    int rank(String kind) => switch (kind) {
+      personFollowKindStudio => 0,
+      personFollowKindDirector => 1,
+      personFollowKindVoice => 2,
+      _ => 3,
+    };
+    return [...follows]
+      ..sort((a, b) => rank(a.kind).compareTo(rank(b.kind)));
+  }
+
   @override
   void initState() {
     super.initState();
-    _follows = PersonFollowStore.follows();
+    _follows = _grouped(PersonFollowStore.follows());
     _check();
   }
 
   Future<void> _check() async {
-    if (_checking) return;
+    // B376 (H1): no new-work check (or inbox writes)
+    // behind the guest-hidden page.
+    if (_checking || PrivacyGate.guestMode) return;
     setState(() => _checking = true);
     final found = await PersonFollowStore.checkNewWorks(force: true);
     if (!mounted) return;
     setState(() {
-      _follows = PersonFollowStore.follows();
+      _follows = _grouped(PersonFollowStore.follows());
       _checking = false;
     });
     if (found > 0) {
@@ -47,7 +63,14 @@ class _PersonFollowsPageState extends State<PersonFollowsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('关注人物'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Builder(
@@ -107,13 +130,8 @@ class _PersonFollowsPageState extends State<PersonFollowsPage> {
                             overflow: TextOverflow.ellipsis,
                           ),
                           subtitle: Text(
-                            follow.latestSubjectName.isEmpty
-                                ? S.f('已记录 {} 部作品', [
-                                    follow.knownSubjectIds.length,
-                                  ])
-                                : S.f('最新作品：{}', [
-                                    follow.latestSubjectName,
-                                  ]),
+                            '${S.t(personFollowKindLabel(follow.kind))} · '
+                            '${follow.latestSubjectName.isEmpty ? S.f('已记录 {} 部作品', [follow.knownSubjectIds.length]) : S.f('最新作品：{}', [follow.latestSubjectName])}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -129,7 +147,7 @@ class _PersonFollowsPageState extends State<PersonFollowsPage> {
                               );
                               if (!mounted) return;
                               setState(
-                                () => _follows = PersonFollowStore.follows(),
+                                () => _follows = _grouped(PersonFollowStore.follows()),
                               );
                             },
                           ),

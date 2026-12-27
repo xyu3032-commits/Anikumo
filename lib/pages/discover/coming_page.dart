@@ -7,6 +7,7 @@ import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// 即将开播： shows in the 想看 (plan-to-watch) collection whose air
 /// date is still ahead, sorted by how soon they start, each with a
@@ -15,7 +16,14 @@ class ComingPage extends StatelessWidget {
   const ComingPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('即将开播'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
     final today = DateTime.now();
     final todayDate = DateTime(today.year, today.month, today.day);

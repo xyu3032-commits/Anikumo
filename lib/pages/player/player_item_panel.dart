@@ -9,6 +9,7 @@ import 'package:anikumo/bean/widget/anikumo_menu.dart';
 import 'package:anikumo/bean/widget/play_pause_icon.dart';
 import 'package:anikumo/pages/player/player_adjustment_hud.dart';
 import 'package:anikumo/pages/player/danmaku_destination_sheet.dart';
+import 'package:anikumo/pages/player/danmaku_quick_phrases_sheet.dart';
 import 'package:anikumo/pages/player/controller/player_aspect_ratio.dart';
 import 'package:anikumo/pages/player/controller/player_super_resolution.dart';
 import 'package:anikumo/bean/widget/embedded_native_control_area.dart';
@@ -16,7 +17,11 @@ import 'package:anikumo/pages/player/player_panel_hold.dart';
 import 'package:anikumo/pages/player/play_queue_sheet.dart';
 import 'package:anikumo/pages/player/player_track_sheets.dart';
 import 'package:anikumo/pages/player/voice_control_sheet.dart';
+import 'package:anikumo/pages/player/watch_environment_sheet.dart';
+import 'package:anikumo/pages/player/danmaku_highlights_sheet.dart';
 import 'package:anikumo/pages/player/episode_summary_sheet.dart';
+import 'package:anikumo/pages/player/subtitle_vocabulary_sheet.dart';
+import 'package:anikumo/pages/player/watch_companion_sheet.dart';
 import 'package:anikumo/pages/player/watch_notes_sheet.dart';
 import 'package:anikumo/services/player/web_remote.dart';
 import 'package:anikumo/services/social/watch_room.dart';
@@ -32,6 +37,9 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:flutter/services.dart';
 import 'package:anikumo/pages/player/cast_sheet.dart';
+import 'package:anikumo/pages/player/dictation_sheet.dart';
+import 'package:anikumo/pages/player/video_filter_sheet.dart';
+import 'package:anikumo/pages/player/clip_export_sheet.dart';
 import 'package:anikumo/pages/player/sentence_loop_sheet.dart';
 import 'package:anikumo/services/player/cast_dlna.dart';
 import 'package:anikumo/bean/appbar/drag_to_move_bar.dart' as dtb;
@@ -790,6 +798,31 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     tooltip: S.t('弹幕设置'),
   );
 
+  /// B362 (#55): one-tap quick phrase — same local-layer
+  /// semantics as typed danmaku (echo + persist), no
+  /// destination sheet in between.
+  void _sendQuickPhrase(String message) {
+    if (!playerController.danmaku.danmakuOn) {
+      AnikumoDialog.showToast(message: S.t('已关闭弹幕'));
+      return;
+    }
+    playerController.danmaku.canvasController.addDanmaku(
+      DanmakuContentItem(message, selfSend: true),
+    );
+    playerController.danmaku.recordSentDanmaku(
+      message,
+      playbackPosition: playerController.playback.currentPosition,
+    );
+  }
+
+  Widget get _danmakuQuickPhrasesButton => IconButton(
+    onPressed: () =>
+        DanmakuQuickPhrasesSheet.show(context, onSend: _sendQuickPhrase),
+    color: Colors.white,
+    icon: const Icon(Icons.bolt_rounded),
+    tooltip: S.t('弹幕快捷短语'),
+  );
+
   Widget get _desktopDanmakuControls => LayoutBuilder(
     builder: (context, constraints) => Center(
       child: Row(
@@ -797,6 +830,7 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         children: [
           _buildDanmakuToggleButton(context),
           _danmakuSettingsButton,
+          _danmakuQuickPhrasesButton,
           if (constraints.maxWidth > 600)
             _danmakuEditBarrier(_danmakuTextField),
         ],
@@ -915,6 +949,7 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
         ),
         if (playerController.danmaku.danmakuOn) ...[
           _danmakuSettingsButton,
+          _danmakuQuickPhrasesButton,
           Expanded(child: _danmakuEditBarrier(_danmakuTextField)),
         ] else
           const Spacer(),
@@ -958,6 +993,19 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
               playerController.playback.currentPosition.inSeconds,
           onSeek: (seconds) =>
               playerController.seek(Duration(seconds: seconds)),
+        ),
+      ),
+      // B357 (#33): watch-environment presets entry.
+      IconButton(
+        color: Colors.white,
+        icon: const Icon(Icons.weekend_rounded),
+        tooltip: S.t('观影环境'),
+        onPressed: () => WatchEnvironmentSheet.show(
+          context,
+          onApplyPlan: (plan) async {
+            await playerController.setVolume(plan.volume);
+            await widget.setPlaybackSpeed(plan.speed);
+          },
         ),
       ),
       // Batch 306 (#24): voice control entry.
@@ -1290,6 +1338,71 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       ),
                       label: S.t('AI 总结本集'),
                     ),
+                    // B359 (#44): AI watch companion.
+                    AnikumoMenuItem(
+                      onPressed: () {
+                        final pos = playerController.playback.currentPosition;
+                        final mm = pos.inMinutes.toString().padLeft(2, '0');
+                        final ss = (pos.inSeconds % 60).toString().padLeft(
+                          2,
+                          '0',
+                        );
+                        WatchCompanionSheet.show(
+                          context,
+                          title: videoPageController.bangumiItem.nameCn.isEmpty
+                              ? videoPageController.bangumiItem.name
+                              : videoPageController.bangumiItem.nameCn,
+                          episodeLabel: S.f('第{}集', [
+                            videoPageController.selectedEpisode.episode,
+                          ]),
+                          summary: videoPageController.bangumiItem.summary,
+                          danmakuEntries: [
+                            for (final list
+                                in playerController.danmaku.danDanmakus.values)
+                              ...list,
+                          ],
+                          subtitleFilePath: playerController.subtitleFilePath,
+                          positionLabel: '$mm:$ss',
+                        );
+                      },
+                      label: S.t('AI 陪看助手'),
+                    ),
+                    // B360 (#45): subtitle word tap-reading.
+                    AnikumoMenuItem(
+                      onPressed: () => SubtitleVocabularySheet.show(
+                        context,
+                        playerController: playerController,
+                        workTitle:
+                            videoPageController.bangumiItem.nameCn.isEmpty
+                            ? videoPageController.bangumiItem.name
+                            : videoPageController.bangumiItem.nameCn,
+                        episodeLabel: S.f('第{}集', [
+                          videoPageController.selectedEpisode.episode,
+                        ]),
+                      ),
+                      label: S.t('字幕生词点读'),
+                    ),
+                    // Batch 352 (#16): danmaku highlights.
+                    AnikumoMenuItem(
+                      onPressed: () => DanmakuHighlightsSheet.show(
+                        context,
+                        bySecond: playerController.danmaku.danDanmakus,
+                        totalSeconds:
+                            playerController.playback.duration.inSeconds,
+                        onSeekToSecond: (second) => playerController.seek(
+                          Duration(
+                            milliseconds:
+                                ((second +
+                                            playerController
+                                                .danmaku
+                                                .timelineOffsetSeconds) *
+                                        1000)
+                                    .round(),
+                          ),
+                        ),
+                      ),
+                      label: S.t('弹幕高光时刻'),
+                    ),
                     if (!playerController.isPrivateStream)
                       AnikumoMenuItem(
                         onPressed: () {
@@ -1322,11 +1435,40 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                           final position =
                               playerController.playback.currentPosition;
                           playerController.pause();
+                          final road = videoPageController.selectedEpisode.road;
+                          final episodeCount =
+                              road >= 0 &&
+                                  road < videoPageController.roadList.length
+                              ? videoPageController.roadList[road].data.length
+                              : 0;
                           showCastSheet(
                             context,
                             videoUrl: playerController.videoUrl,
                             title: playerController.mediaTitle,
                             startPosition: position,
+                            // B366 (#70): cast remote episode
+                            // picker + phone danmaku switch.
+                            episodeCount: episodeCount,
+                            currentEpisode:
+                                videoPageController.selectedEpisode.episode,
+                            onSelectEpisode: (episode) async {
+                              await widget.changeEpisode(episode);
+                              playerController.pause();
+                              final blocker = castBlocker(
+                                videoUrl: playerController.videoUrl,
+                                isLocalPlayback:
+                                    playerController.isLocalPlayback,
+                                isPrivateStream:
+                                    playerController.isPrivateStream,
+                                referer: playerController.referer,
+                              );
+                              return blocker == null
+                                  ? playerController.videoUrl
+                                  : null;
+                            },
+                            danmakuOn: playerController.danmaku.danmakuOn,
+                            onToggleDanmaku:
+                                playerController.danmaku.setDanmakuEnabled,
                           ).whenComplete(() {
                             if (mounted && needRestart) {
                               playerController.play();
@@ -1355,6 +1497,23 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                         playerController: playerController,
                       ),
                       label: S.t('音频均衡器'),
+                    ),
+                    // B369 (#7): picture filter presets.
+                    AnikumoMenuItem(
+                      onPressed: () => showVideoFilterSheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('画面滤镜'),
+                    ),
+                    // B369 (#10): clip export via stream-record.
+                    AnikumoMenuItem(
+                      onPressed: () => showClipExportSheet(
+                        context,
+                        playerController: playerController,
+                        title: videoPageController.title,
+                      ),
+                      label: S.t('片段剪辑'),
                     ),
                     // Batch 299 (#22): clarity selection.
                     AnikumoMenuItem(
@@ -1408,6 +1567,15 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                           onPressed: playerController.playback.clearAbLoop,
                           label: S.t('清除 AB 点'),
                         ),
+                        // B368 (#1): repeat count (0 = endless).
+                        for (final count in [0, 3, 5, 10])
+                          AnikumoMenuItem(
+                            onPressed: () => playerController.playback
+                                .setAbLoopRepeatTarget(count),
+                            label: count == 0
+                                ? S.t('循环次数：无限')
+                                : S.f('循环次数：{} 次', [count]),
+                          ),
                       ],
                       child: Observer(
                         builder: (_) {
@@ -1433,6 +1601,14 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                         playerController: playerController,
                       ),
                       label: S.t('AB 精听'),
+                    ),
+                    // B368 (#2): subtitle dictation.
+                    AnikumoMenuItem(
+                      onPressed: () => showDictationSheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('字幕听写'),
                     ),
                     // Batch 277 (#4): accidental-touch lock.
                     // The unlock path is the hold chip on the
@@ -1755,6 +1931,11 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   void _showSkipSettingsSheet() {
     final bangumiId = videoPageController.bangumiItem.id;
     var lengths = SkipSettings.effectiveFor(bangumiId);
+    // B376 (M4): remember the opening (effective)
+    // values so save writes only the end(s) the user
+    // actually changed; the other end keeps following
+    // the global default instead of freezing it.
+    final initialLengths = lengths;
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -1833,13 +2014,21 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                           child: FilledButton(
                             onPressed: () async {
                               final item = videoPageController.bangumiItem;
-                              await SkipLibrary.upsert(
+                              await SkipLibrary.upsertManualEnds(
                                 bangumiId: bangumiId,
                                 title: item.nameCn.isNotEmpty
                                     ? item.nameCn
                                     : item.name,
-                                opSeconds: lengths.opSeconds,
-                                edSeconds: lengths.edSeconds,
+                                opSeconds:
+                                    lengths.opSeconds !=
+                                            initialLengths.opSeconds
+                                        ? lengths.opSeconds
+                                        : null,
+                                edSeconds:
+                                    lengths.edSeconds !=
+                                            initialLengths.edSeconds
+                                        ? lengths.edSeconds
+                                        : null,
                               );
                               if (sheetContext.mounted) {
                                 Navigator.of(sheetContext).pop();
@@ -1999,6 +2188,9 @@ class _PanelWatchRoomControls implements WatchRoomControls {
       case WatchRoomEventKind.chat:
       case WatchRoomEventKind.join:
       case WatchRoomEventKind.leave:
+      // B366 (#69): voice/emoji are chat-only.
+      case WatchRoomEventKind.voice:
+      case WatchRoomEventKind.emoji:
         break;
     }
   }

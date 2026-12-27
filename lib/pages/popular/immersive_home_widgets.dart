@@ -7,6 +7,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/collect_button.dart';
 import 'package:anikumo/bean/widget/zone_switcher.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
+import 'package:anikumo/pages/discover/cross_zone_continue_page.dart';
 import 'package:anikumo/services/cross_zone/cross_zone_library.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -520,7 +521,22 @@ class ImmersiveContinueRail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        ImmersiveSectionHeader(title: S.t('继续观看')),
+        Row(
+          children: [
+            Expanded(
+              child: ImmersiveSectionHeader(title: S.t('继续观看')),
+            ),
+            // B351 (#12): full cross-zone timeline.
+            TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const CrossZoneContinuePage(),
+                ),
+              ),
+              child: Text(S.t('查看全部')),
+            ),
+          ],
+        ),
         SizedBox(
           height: 178,
           child: ListView.separated(

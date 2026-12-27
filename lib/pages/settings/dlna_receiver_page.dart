@@ -26,6 +26,8 @@ class _DlnaReceiverPageState extends State<DlnaReceiverPage> {
   final List<StreamSubscription<dynamic>> _stateSubs = [];
   String _title = '';
   bool _hasMedia = false;
+  // B351 (#10): volume before mute, restored on unmute.
+  double _preMuteVolume = 100;
 
   @override
   void initState() {
@@ -47,6 +49,15 @@ class _DlnaReceiverPageState extends State<DlnaReceiverPage> {
       _player.stream.playing.listen(
         (playing) => server.reportState(
           state: playing ? 'PLAYING' : 'PAUSED_PLAYBACK',
+        ),
+      ),
+    );
+    // B351 (#10): real player volume feeds GetVolume replies.
+    _stateSubs.add(
+      _player.stream.volume.listen(
+        (v) => server.reportState(
+          volume: clampDlnaVolume(v),
+          muted: v <= 0,
         ),
       ),
     );
@@ -79,6 +90,22 @@ class _DlnaReceiverPageState extends State<DlnaReceiverPage> {
       case DlnaRendererAction.seek:
         final target = command.seekTarget;
         if (target != null) _player.seek(target);
+      // B351 (#10): sender volume/mute really drive the
+      // receiver player (media_kit volume is 0–100).
+      case DlnaRendererAction.setVolume:
+        final target = command.volume;
+        if (target != null) {
+          if (target > 0) _preMuteVolume = target.toDouble();
+          _player.setVolume(target.toDouble());
+        }
+      case DlnaRendererAction.setMute:
+        if (command.muted ?? false) {
+          final current = _player.state.volume;
+          if (current > 0) _preMuteVolume = current;
+          _player.setVolume(0);
+        } else {
+          _player.setVolume(_preMuteVolume > 0 ? _preMuteVolume : 100);
+        }
       default:
         break;
     }

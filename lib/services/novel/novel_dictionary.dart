@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 /// Batch 280 (#12): the offline dictionary behind the
@@ -115,25 +116,16 @@ class NovelDictionary {
         final data = await rootBundle.load(
           'assets/novel/dictionary.json.gz',
         );
-        final jsonText = utf8.decode(
-          gzip.decode(data.buffer.asUint8List()),
+        // B376: gunzip + JSON parse + table build of the
+        // ~2.1 MB asset (~46k entries) runs in a compute
+        // isolate instead of janking the reader UI on the
+        // first look-up.
+        final tables = await compute(
+          _parseDictionaryAsset,
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
         );
-        final decoded = jsonDecode(jsonText);
-        if (decoded is! Map) return null;
-        Map<String, DictEntry> table(dynamic raw) {
-          if (raw is! Map) return const {};
-          return {
-            for (final e in raw.entries)
-              if (e.value is List && (e.value as List).length >= 2)
-                e.key.toString(): DictEntry(
-                  word: e.key.toString(),
-                  pinyin: (e.value as List)[0].toString(),
-                  explanation: (e.value as List)[1].toString(),
-                ),
-          };
-        }
-
-        return NovelDictionary._(table(decoded['w']), table(decoded['c']));
+        if (tables == null) return null;
+        return NovelDictionary._(tables.$1, tables.$2);
       } catch (_) {
         return null;
       }
@@ -148,4 +140,29 @@ class NovelDictionary {
 
   List<String> segment(String text) =>
       segmentTextForLookup(text, words.containsKey);
+}
+
+/// B376: compute-isolate entry — gunzip, decode and build
+/// both tables off the UI isolate. Returns null for a
+/// corrupt / non-map document, matching the old inline
+/// parse exactly.
+(Map<String, DictEntry>, Map<String, DictEntry>)? _parseDictionaryAsset(
+  Uint8List bytes,
+) {
+  final decoded = jsonDecode(utf8.decode(gzip.decode(bytes)));
+  if (decoded is! Map) return null;
+  Map<String, DictEntry> table(dynamic raw) {
+    if (raw is! Map) return const {};
+    return {
+      for (final e in raw.entries)
+        if (e.value is List && (e.value as List).length >= 2)
+          e.key.toString(): DictEntry(
+            word: e.key.toString(),
+            pinyin: (e.value as List)[0].toString(),
+            explanation: (e.value as List)[1].toString(),
+          ),
+    };
+  }
+
+  return (table(decoded['w']), table(decoded['c']));
 }

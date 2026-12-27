@@ -68,3 +68,29 @@ const List<String> kA11ySemanticLabelKeys = [
 /// Focus traversal landmarks in reading order on the main
 /// shell: navigation first, then page content actions.
 const List<String> kA11yFocusOrderKeys = ['主导航', '搜索', '发现', '收藏', '我的', '设置'];
+
+/// B363 (#60): fine font steps. Global scale snaps to
+/// 0.05 steps between 0.8 and 1.5; line height 0 means
+/// "theme default", otherwise 1.1–1.9 in 0.05 steps;
+/// the reader has its own scale/line-height multipliers
+/// on top of the novel reader's own font size.
+double snapFontScale(double value) {
+  if (!value.isFinite) return 1.0;
+  return ((value.clamp(0.8, 1.5) * 20).round() / 20).toDouble();
+}
+
+double snapLineHeight(double value) {
+  if (!value.isFinite || value <= 0) return 0;
+  return ((value.clamp(1.1, 1.9) * 20).round() / 20).toDouble();
+}
+
+double snapReaderScale(double value) {
+  if (!value.isFinite) return 1.0;
+  return ((value.clamp(0.8, 1.4) * 20).round() / 20).toDouble();
+}
+
+double readerEffectiveFontSize(double base, double scale) =>
+    base * snapReaderScale(scale);
+
+double readerEffectiveLineHeight(double base, double scale) =>
+    base * snapReaderScale(scale);

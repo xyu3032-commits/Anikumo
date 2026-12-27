@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/card/palette_card.dart';
 import 'package:anikumo/utils/constants.dart';
@@ -19,6 +20,7 @@ import 'package:anikumo/bean/widget/zone_switcher.dart';
 import 'package:anikumo/bean/theme/signature.dart';
 import 'package:anikumo/services/ui/home_sections.dart';
 import 'package:anikumo/services/ui/theme_color_choice.dart';
+import 'package:anikumo/services/ui/theme_custom.dart';
 
 class ThemeSettingsPage extends StatefulWidget {
   const ThemeSettingsPage({super.key});
@@ -408,6 +410,91 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
     }
   }
 
+  /// B353 (#20): current settings as an exportable pack.
+  ThemePack _currentPack() => ThemePack(
+        color: defaultThemeColor?.toString() ?? 'default',
+        mode: defaultThemeMode?.toString() ?? 'system',
+        oled: oledEnhance,
+        dynamicColor: useDynamicColor,
+        systemFont: useSystemFont,
+        coverRadius: ThemeCustom.normalizeCoverRadius(
+          GStorage.getSetting(SettingsKeys.themeCoverRadius),
+        ),
+        density: ThemeCustom.normalizeDensity(
+          GStorage.getSetting(SettingsKeys.themeDensityLevel),
+        ),
+        backgroundTone: ThemeCustom.normalizeBackgroundTone(
+          GStorage.getSetting(SettingsKeys.themeBackgroundTone),
+        ),
+      );
+
+  Future<void> _exportThemePack() async {
+    await Clipboard.setData(ClipboardData(text: _currentPack().encode()));
+    if (mounted) {
+      AnikumoDialog.showToast(message: S.t('主题已复制到剪贴板'));
+    }
+  }
+
+  Future<void> _importThemePack() async {
+    final controller = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(S.t('导入主题')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 5,
+          decoration: InputDecoration(
+            hintText: S.t('粘贴导出的主题 JSON'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(S.t('导入')),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) return;
+    final pack = ThemePack.tryParse(controller.text);
+    if (pack == null) {
+      AnikumoDialog.showToast(message: S.t('主题内容无法识别，未做任何更改'));
+      return;
+    }
+    await GStorage.putSetting(SettingsKeys.themeCoverRadius, pack.coverRadius);
+    await GStorage.putSetting(SettingsKeys.themeDensityLevel, pack.density);
+    await GStorage.putSetting(
+      SettingsKeys.themeBackgroundTone,
+      pack.backgroundTone,
+    );
+    await GStorage.putSetting(SettingsKeys.oledEnhance, pack.oled);
+    await GStorage.putSetting(SettingsKeys.useDynamicColor, pack.dynamicColor);
+    await GStorage.putSetting(SettingsKeys.useSystemFont, pack.systemFont);
+    if (!mounted) return;
+    setState(() {
+      oledEnhance = pack.oled;
+      useDynamicColor = pack.dynamicColor;
+      useSystemFont = pack.systemFont;
+    });
+    themeProvider.setDynamic(pack.dynamicColor);
+    themeProvider.setFontFamily(pack.systemFont);
+    updateTheme(pack.mode);
+    final color = parseThemeColorSetting(pack.color);
+    if (color == null) {
+      resetTheme();
+    } else {
+      setTheme(color);
+    }
+    AnikumoDialog.showToast(message: S.t('主题已导入'));
+  }
+
+
   @override
   Widget build(BuildContext context) {
     return SettingsDetailScaffold(
@@ -604,6 +691,83 @@ class _ThemeSettingsPageState extends State<ThemeSettingsPage> {
                 title: Text(S.t('OLED优化')),
                 description: Text(S.t('深色模式下使用纯黑背景')),
                 initialValue: oledEnhance,
+              ),
+            ],
+          ),
+          // B353 (#20): theme pack extras + export/import.
+          SettingsSection(
+            title: Text(S.t('主题自定义')),
+            tiles: [
+              SettingsSliderTile(
+                leading: Icons.rounded_corner_rounded,
+                title: Text(S.t('封面圆角')),
+                value: ThemeCustom.normalizeCoverRadius(
+                  GStorage.getSetting(SettingsKeys.themeCoverRadius),
+                ),
+                valueLabel:
+                    '${ThemeCustom.normalizeCoverRadius(GStorage.getSetting(SettingsKeys.themeCoverRadius)).round()}',
+                min: ThemeCustom.minCoverRadius,
+                max: ThemeCustom.maxCoverRadius,
+                divisions: 32,
+                onChanged: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.themeCoverRadius,
+                    value,
+                  );
+                  setState(() {});
+                },
+              ),
+              SettingsSliderTile(
+                leading: Icons.density_medium_rounded,
+                title: Text(S.t('界面密度')),
+                description: Text(S.t('左疏右密，影响列表与按钮的间距')),
+                value: ThemeCustom.normalizeDensity(
+                  GStorage.getSetting(SettingsKeys.themeDensityLevel),
+                ).toDouble(),
+                valueLabel:
+                    '${ThemeCustom.normalizeDensity(GStorage.getSetting(SettingsKeys.themeDensityLevel))}',
+                min: ThemeCustom.minDensity.toDouble(),
+                max: ThemeCustom.maxDensity.toDouble(),
+                divisions: 4,
+                onChanged: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.themeDensityLevel,
+                    value.round(),
+                  );
+                  setState(() {});
+                },
+              ),
+              SettingsDropdownTile<String>(
+                leading: AnikumoIcons.contrast_rounded,
+                title: Text(S.t('背景色调')),
+                value: ThemeCustom.normalizeBackgroundTone(
+                  GStorage.getSetting(SettingsKeys.themeBackgroundTone),
+                ),
+                fallbackLabel: S.t('默认'),
+                options: {
+                  '': S.t('默认'),
+                  'deep': S.t('深沉'),
+                  'soft': S.t('柔和'),
+                },
+                onChanged: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.themeBackgroundTone,
+                    value,
+                  );
+                  setState(() {});
+                },
+              ),
+              SettingsTile(
+                leading: AnikumoIcons.ios_share_rounded,
+                title: Text(S.t('导出主题')),
+                description: Text(S.t('复制主题 JSON，可分享给别人导入')),
+                onPressed: (_) => _exportThemePack(),
+              ),
+              SettingsTile(
+                leading: AnikumoIcons.download_rounded,
+                title: Text(S.t('导入主题')),
+                description: Text(S.t('粘贴主题 JSON 一键套用；前景对比会自动校验，不会看不清字')),
+                onPressed: (_) => _importThemePack(),
               ),
             ],
           ),

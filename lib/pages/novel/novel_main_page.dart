@@ -29,6 +29,8 @@ import '../../services/novel/novel_library.dart';
 import '../../services/novel/moyuan_host.dart';
 import '../../services/novel/novel_source.dart';
 import '../../services/novel/novel_sources.dart';
+import '../../services/privacy/app_lock.dart';
+import '../../services/privacy/privacy_space.dart';
 import '../../services/ui/app_extras.dart';
 import 'package:anikumo/bean/theme/violet_glass.dart';
 import '../../services/storage/storage.dart';
@@ -239,11 +241,15 @@ class _NovelHomeTabState extends State<NovelHomeTab> {
   void initState() {
     super.initState();
     NovelSources.revision.addListener(_onRevision);
+    PrivacySpace.revision.addListener(_onRevision);
+    PrivacyGate.guestRevision.addListener(_onRevision);
   }
 
   @override
   void dispose() {
     NovelSources.revision.removeListener(_onRevision);
+    PrivacySpace.revision.removeListener(_onRevision);
+    PrivacyGate.guestRevision.removeListener(_onRevision);
     super.dispose();
   }
 
@@ -292,8 +298,19 @@ class _NovelHomeTabState extends State<NovelHomeTab> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final progress = NovelLibraryStore.loadProgressList();
-    final favorites = NovelLibraryStore.loadFavorites();
+    // B375: hero / rails must not surface hidden or
+    // guest-hidden novels.
+    final hidden = PrivacySpace.hiddenChecker();
+    final progress = PrivacyGate.guestMode
+        ? const <NovelProgress>[]
+        : NovelLibraryStore.loadProgressList()
+            .where((e) => !hidden('novel:${e.item.storageKey}'))
+            .toList();
+    final favorites = PrivacyGate.guestMode
+        ? const <NovelItem>[]
+        : NovelLibraryStore.loadFavorites()
+            .where((n) => !hidden('novel:${n.storageKey}'))
+            .toList();
     final sources = NovelSources.all();
     return SafeArea(
       bottom: false,
@@ -577,7 +594,14 @@ class _HomeExploreCache {
     final future = source
         .explore(category)
         .then((items) {
+          // B376: cap the session cache (expired entries
+          // were never dropped, so a long session browsing
+          // many sources/categories grew it without bound).
+          _done.remove(key);
           _done[key] = (DateTime.now(), items);
+          while (_done.length > 64) {
+            _done.remove(_done.keys.first);
+          }
           return items;
         })
         .whenComplete(() {
@@ -907,6 +931,24 @@ class NovelFavoritesTab extends StatefulWidget {
 }
 
 class _NovelFavoritesTabState extends State<NovelFavoritesTab> {
+  @override
+  void initState() {
+    super.initState();
+    PrivacySpace.revision.addListener(_refresh);
+    PrivacyGate.guestRevision.addListener(_refresh);
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_refresh);
+    PrivacyGate.guestRevision.removeListener(_refresh);
+    super.dispose();
+  }
+
+  void _refresh() {
+    if (mounted) setState(() {});
+  }
+
   /// Batch 98: browsing-history deletion for the novel
   /// zone — per-row delete and clear-all, both confirmed.
   Future<bool> _confirm(String title, String message) async {
@@ -946,7 +988,7 @@ class _NovelFavoritesTabState extends State<NovelFavoritesTab> {
   Future<void> _clearHistory(int count) async {
     if (!await _confirm(
       S.t('清空全部阅读历史？'),
-      S.f('将删除全部 {} 条小说阅读记录，此操作无法撤销。', [count]),
+      S.f('将删除全部 {} 条小说阅读记录，包括隐私空间隐藏的条目，此操作无法撤销。', [count]),
     )) {
       return;
     }
@@ -958,8 +1000,20 @@ class _NovelFavoritesTabState extends State<NovelFavoritesTab> {
 
   @override
   Widget build(BuildContext context) {
-    final favorites = NovelLibraryStore.loadFavorites();
-    final progress = NovelLibraryStore.loadProgressList();
+    // B375: hidden novels out of both shelf and history;
+    // guest mode hides the whole tab content.
+    if (PrivacyGate.guestMode) {
+      return SafeArea(
+        child: Center(child: Text(S.t('访客模式下收藏已隐藏'))),
+      );
+    }
+    final hidden = PrivacySpace.hiddenChecker();
+    final favorites = NovelLibraryStore.loadFavorites()
+        .where((n) => !hidden('novel:${n.storageKey}'))
+        .toList();
+    final progress = NovelLibraryStore.loadProgressList()
+        .where((e) => !hidden('novel:${e.item.storageKey}'))
+        .toList();
     return SafeArea(
       bottom: false,
       child: ListView(
@@ -1060,6 +1114,27 @@ class _NovelSettingsTabState extends State<NovelSettingsTab> {
         padding: const EdgeInsets.only(bottom: 24),
         children: [
           const LanguageSettingTile(),
+          // B367 (#4): inbox alert switch for novel updates.
+          // It only takes effect together with the legacy
+          // 「小说追更通知」 switch (either off = no record).
+          SwitchListTile(
+            secondary: const Icon(Icons.notifications_rounded),
+            title: Text(S.t('小说追更提醒')),
+            subtitle: Text(
+              S.t('收藏小说有新章节时写入通知中心'),
+              style: theme.textTheme.bodySmall,
+            ),
+            value: GStorage.getSetting(
+              SettingsKeys.novelUpdateAlertEnabled,
+            ),
+            onChanged: (value) async {
+              await GStorage.putSetting(
+                SettingsKeys.novelUpdateAlertEnabled,
+                value,
+              );
+              if (mounted) setState(() {});
+            },
+          ),
           NovelSectionHeader(title: S.t('阅读设置')),
           ListTile(
             title: Text(S.t('小说正文字体')),

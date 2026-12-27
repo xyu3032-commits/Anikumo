@@ -8,10 +8,16 @@ import 'package:liuguang_core/liuguang_core.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:liuguang_download/liuguang_download.dart' as film_dl;
+import 'package:anikumo/bean/widget/offline_mode_banner.dart';
+import 'package:anikumo/services/download/offline_mode.dart';
+import 'package:anikumo/services/liuguang/film_downloads.dart';
 import 'package:anikumo/services/liuguang/film_favorites_io.dart';
 import 'package:anikumo/services/liuguang/film_prefs.dart';
 import 'package:anikumo/services/liuguang/film_auto_update.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import '../../utils/error_message.dart';
 
 /// Batch 205: 收藏 — the engine favorites repository's
@@ -27,16 +33,24 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
   List<MediaItem> _items = [];
   bool _loading = true;
 
+  /// B376: a failed load is an error state with retry,
+  /// not the same as having no favorites.
+  bool _failed = false;
+
   @override
   void initState() {
     super.initState();
     VideoEngineService.instance.addListener(_reload);
+    PrivacySpace.revision.addListener(_reload);
+    PrivacyGate.guestRevision.addListener(_reload);
     _reload();
   }
 
   @override
   void dispose() {
     VideoEngineService.instance.removeListener(_reload);
+    PrivacySpace.revision.removeListener(_reload);
+    PrivacyGate.guestRevision.removeListener(_reload);
     super.dispose();
   }
 
@@ -44,12 +58,40 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
     try {
       final engine = await VideoEngineService.instance.engine();
       final favorites = await engine.favorites.list();
-      _items = favorites
-          .where((f) => f.mediaSnapshot.isNotEmpty)
-          .map((f) => TVSeries.mediaFromJson(f.mediaSnapshot))
-          .toList();
+      var downloadedIds = const <String>{};
+      if (OfflineMode.enabled) {
+        try {
+          final manager = await VideoEngineService.instance.downloads();
+          downloadedIds = {
+            for (final task in manager.tasks)
+              if (task.status == film_dl.DownloadStatus.completed)
+                ?decodeFilmDownloadId(task.id)?.mediaId,
+          };
+        } catch (_) {}
+      }
+      // B375: guest mode and locked privacy space hide
+      // film favorites here too.
+      final hidden = PrivacySpace.hiddenChecker();
+      _items = PrivacyGate.guestMode
+          ? []
+          : favorites
+                .where(
+                  (f) =>
+                      f.mediaSnapshot.isNotEmpty &&
+                      !hidden('film:${f.mediaId}'),
+                )
+                .map((f) => TVSeries.mediaFromJson(f.mediaSnapshot))
+                .where(
+                  (item) => OfflineMode.visible(
+                    offline: OfflineMode.enabled,
+                    downloaded: downloadedIds.contains(item.id),
+                  ),
+                )
+                .toList();
+      _failed = false;
     } catch (_) {
       _items = [];
+      _failed = true;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -69,9 +111,11 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
     try {
       final engine = await VideoEngineService.instance.engine();
       final favorites = await engine.favorites.list();
+      final hidden = PrivacySpace.hiddenChecker();
       final snapshots = [
         for (final f in favorites)
-          if (f.mediaSnapshot.isNotEmpty) f.mediaSnapshot,
+          if (f.mediaSnapshot.isNotEmpty && !hidden('film:${f.mediaId}'))
+            f.mediaSnapshot,
       ];
       if (snapshots.isEmpty) {
         _toast(S.t('还没有收藏'));
@@ -136,12 +180,10 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
         for (final title in titles) {
           try {
             final page = await engine.search(SearchRequest(keyword: title));
-            final match = page.items
-                .where((it) => it.title == title)
-                .firstOrNull ??
+            final match =
+                page.items.where((it) => it.title == title).firstOrNull ??
                 page.items.firstOrNull;
-            if (match == null ||
-                await engine.favorites.isFavorite(match.id)) {
+            if (match == null || await engine.favorites.isFavorite(match.id)) {
               skipped++;
             } else {
               await engine.favorites.add(match);
@@ -163,8 +205,9 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   bool _checking = false;
@@ -218,9 +261,9 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(S.f('检查失败：{}', [friendlyError(e)]))));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(S.f('检查失败：{}', [friendlyError(e)]))),
+        );
       }
     } finally {
       if (mounted) setState(() => _checking = false);
@@ -232,17 +275,44 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
     if (_loading) {
       return const Center(child: CircularProgressIndicator());
     }
+    if (_failed && _items.isEmpty) {
+      return Column(
+        children: [
+          OfflineModeBanner(onChanged: _reload),
+          Expanded(
+            child: FilmEmptyState(
+              icon: AnikumoIcons.cloud_off_rounded,
+              title: S.t('收藏加载失败'),
+              message: S.t('请检查网络与数据源后重试。'),
+              actionLabel: S.t('重试'),
+              onAction: () {
+                setState(() => _loading = true);
+                _reload();
+              },
+            ),
+          ),
+        ],
+      );
+    }
     if (_items.isEmpty) {
-      return FilmEmptyState(
-        icon: AnikumoIcons.favorite_rounded,
-        title: S.t('还没有收藏'),
-        message: S.t('在影片详情页点收藏后，会出现在这里。'),
-        actionLabel: S.t('导入片单'),
-        onAction: _importing ? null : _importFavorites,
+      return Column(
+        children: [
+          OfflineModeBanner(onChanged: _reload),
+          Expanded(
+            child: FilmEmptyState(
+              icon: AnikumoIcons.favorite_rounded,
+              title: S.t('还没有收藏'),
+              message: S.t('在影片详情页点收藏后，会出现在这里。'),
+              actionLabel: S.t('导入片单'),
+              onAction: _importing ? null : _importFavorites,
+            ),
+          ),
+        ],
       );
     }
     return Column(
       children: [
+        OfflineModeBanner(onChanged: _reload),
         // Batch 221: editorial title bar.
         FilmEditorialTitle(
           eyebrow: S.t('COLLECTION · 收藏'),

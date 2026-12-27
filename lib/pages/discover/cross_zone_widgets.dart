@@ -1,9 +1,11 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/pages/discover/cross_zone_continue_page.dart';
 import 'package:anikumo/services/cross_zone/cross_zone_library.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 /// Batch 275 (#45): the mixed continue rail on the
 /// anime home — the newest in-progress title from ANY
@@ -24,6 +26,19 @@ class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
   @override
   void initState() {
     super.initState();
+    PrivacySpace.revision.addListener(_reload);
+    PrivacyGate.guestRevision.addListener(_reload);
+    _reload();
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_reload);
+    PrivacyGate.guestRevision.removeListener(_reload);
+    super.dispose();
+  }
+
+  void _reload() {
     CrossZoneLibrary.continueEntries().then((entries) {
       if (mounted) {
         setState(() {
@@ -70,6 +85,16 @@ class _CrossZoneContinueRailState extends State<CrossZoneContinueRail> {
                 style: theme.textTheme.titleMedium?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
+              ),
+              const Spacer(),
+              // B351 (#12): full cross-zone timeline.
+              TextButton(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const CrossZoneContinuePage(),
+                  ),
+                ),
+                child: Text(S.t('查看全部')),
               ),
             ],
           ),

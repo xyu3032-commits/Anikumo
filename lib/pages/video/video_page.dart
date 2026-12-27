@@ -22,6 +22,7 @@ import 'package:anikumo/pages/download/download_episode_sheet.dart';
 import 'package:anikumo/pages/collect/collect_controller.dart';
 import 'package:anikumo/pages/history/history_controller.dart';
 import 'package:anikumo/pages/info/info_controller.dart';
+import 'package:anikumo/pages/info/mood_sheet.dart';
 import 'package:anikumo/pages/info/source_sheet.dart';
 import 'package:anikumo/pages/player/episode_comments_sheet.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
@@ -37,6 +38,8 @@ import 'package:anikumo/services/player/mini_player_session.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
 import 'package:anikumo/services/player/play_queue.dart';
 import 'package:anikumo/services/player/focus_mode.dart';
+import 'package:anikumo/services/player/playback_failover.dart';
+import 'package:anikumo/services/stats/mood_log.dart';
 import 'package:anikumo/services/player/timed_shutdown_service.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/device.dart';
@@ -101,6 +104,17 @@ class _VideoPageState extends State<VideoPage>
   bool _focusGoalReminded = false;
   Timer? _focusTimer;
 
+  // B349 (#3): mood prompt on episode finish, once per
+  // episode per session.
+  final Set<String> _moodPrompted = {};
+
+  // B351 (#11): mid-playback stall failover watch.
+  final PlaybackStallDetector _stallDetector = PlaybackStallDetector();
+  Timer? _stallTimer;
+  int _failoverAttempts = 0;
+  int _failoverEpisode = -1;
+  late final mobx.ReactionDisposer _moodCompletedListener;
+
   late final bool disableAnimations;
 
   StreamSubscription<SyncPlayChatMessage>? _syncChatSubscription;
@@ -122,6 +136,9 @@ class _VideoPageState extends State<VideoPage>
 
     tabController = TabController(length: 2, vsync: this);
     _focus = FocusMode.load();
+    // B367 (#1): focus changes made elsewhere (watch-env
+    // preset, settings) apply to this page immediately.
+    FocusMode.stateNotifier.addListener(_onFocusStateChanged);
     if (_focus.active) {
       _startFocusWatch();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -138,6 +155,67 @@ class _VideoPageState extends State<VideoPage>
     _pipModeListener = mobx.reaction<bool>(
       (_) => videoPageController.isPip,
       _syncDesktopPipHistory,
+    );
+    _moodCompletedListener = mobx.reaction<bool>(
+      (_) => playerController.playback.completed,
+      (completed) {
+        if (completed) _maybePromptMood(completed: true);
+      },
+    );
+    // B351 (#11): sample playback every 2 s for stall
+    // failover; the detector itself decides what a stall is.
+    _stallTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _checkPlaybackStall(),
+    );
+  }
+
+  /// B351 (#11): a road that resolved and then froze
+  /// mid-episode switches to the next road at the same
+  /// episode and position. No backup road (or the attempt
+  /// budget spent) is said out loud, never silently stuck.
+  void _checkPlaybackStall() {
+    if (!mounted || _isExiting) return;
+    final playback = playerController.playback;
+    final stalled = _stallDetector.observe(
+      PlaybackSample(
+        position: playback.playerPosition,
+        playing: playback.playing,
+        buffering: playback.isBuffering,
+        loading: videoPageController.loading || playback.loading,
+        completed: playback.completed,
+        now: DateTime.now(),
+      ),
+    );
+    if (!stalled) return;
+    final selection = videoPageController.selectedEpisode;
+    if (selection.episode != _failoverEpisode) {
+      _failoverEpisode = selection.episode;
+      _failoverAttempts = 0;
+    }
+    final canFailover = shouldFailover(
+      enabled: GStorage.getSetting(SettingsKeys.playbackStallFailover),
+      offline: videoPageController.isOfflineMode,
+      totalRoads: videoPageController.roadList.length,
+      attemptsThisEpisode: _failoverAttempts,
+    );
+    _stallDetector.reset();
+    if (!canFailover) {
+      if (GStorage.getSetting(SettingsKeys.playbackStallFailover) &&
+          !videoPageController.isOfflineMode) {
+        AnikumoDialog.showToast(
+          message: S.t('播放卡住，且没有可切换的备用线路'),
+        );
+      }
+      return;
+    }
+    _failoverAttempts++;
+    AnikumoDialog.showToast(message: S.t('播放卡住，正在切换备用线路…'));
+    changeEpisode(
+      selection.episode,
+      currentRoad: selection.road,
+      offset: playback.playerPosition.inSeconds,
+      failoverFromRoad: selection.road,
     );
   }
 
@@ -394,6 +472,7 @@ class _VideoPageState extends State<VideoPage>
       _logSubscription?.cancel();
     } catch (_) {}
     _pipModeListener();
+    _moodCompletedListener();
     // Batch 297 (#27): never leave the app window in
     // mini mode after the player page is gone.
     if (isDesktop() && videoPageController.isPip) {
@@ -408,7 +487,9 @@ class _VideoPageState extends State<VideoPage>
       } catch (_) {}
     }
     unawaited(videoPageController.fullscreen.close());
+    FocusMode.stateNotifier.removeListener(_onFocusStateChanged);
     _focusTimer?.cancel();
+    _stallTimer?.cancel();
     keyboardFocus.dispose();
     tabController.dispose();
     TimedShutdownService().cancel();
@@ -438,13 +519,42 @@ class _VideoPageState extends State<VideoPage>
       final now = DateTime.now().millisecondsSinceEpoch;
       if (!_focusGoalReminded && _focus.goalReachedAt(now)) {
         _focusGoalReminded = true;
-        AnikumoDialog.showToast(
-          message: S.t('专注目标已达成，可以休息一下了'),
-          force: true,
-        );
+        AnikumoDialog.showToast(message: S.t('专注目标已达成，可以休息一下了'), force: true);
       }
       setState(() {});
     });
+  }
+
+  /// B367 (#1): external focus change (preset / settings)
+  /// landing on an already-open player page. Mirrors the
+  /// danmaku + timer handling of [_toggleFocusMode] without
+  /// the toast; when the change came from the toggle itself
+  /// this runs first and the toggle's own steps repeat
+  /// idempotently.
+  void _onFocusStateChanged() {
+    if (!mounted) return;
+    final next = FocusMode.stateNotifier.value;
+    if (next.enabled == _focus.enabled &&
+        next.startedAtMs == _focus.startedAtMs &&
+        next.goalMinutes == _focus.goalMinutes) {
+      return;
+    }
+    final wasActive = _focus.active;
+    setState(() => _focus = next);
+    if (next.active && !wasActive) {
+      _danmakuBeforeFocus = playerController.danmaku.danmakuOn;
+      _focusGoalReminded = false;
+      playerController.danmaku.setDanmakuEnabled(false);
+      _startFocusWatch();
+    } else if (!next.active && wasActive) {
+      _focusTimer?.cancel();
+      if (_danmakuBeforeFocus) {
+        playerController.danmaku.setDanmakuEnabled(true);
+      }
+    } else if (next.active) {
+      // Goal/clock retune while staying in focus.
+      _startFocusWatch();
+    }
   }
 
   Future<void> _toggleFocusMode() async {
@@ -474,13 +584,68 @@ class _VideoPageState extends State<VideoPage>
     }
   }
 
+  /// B349 (#3): pop the mood sheet when an episode finishes
+  /// (or is switched away from near its end), if the user
+  /// left the prompt on. Never during focus mode.
+  void _maybePromptMood({required bool completed}) {
+    if (!mounted || _isExiting) return;
+    final item = videoPageController.bangumiItem;
+    final workKey = 'bangumi:${item.id}';
+    final episodeLabel = S.f('第 {} 集', [
+      videoPageController.selectedEpisode.episode,
+    ]);
+    final duration = playerController.playback.duration;
+    final ratio = duration > Duration.zero
+        ? playerController.playback.currentPosition.inMilliseconds /
+              duration.inMilliseconds
+        : 0.0;
+    if (!shouldPromptMood(
+      promptEnabled: MoodLog.promptEnabled(),
+      completed: completed,
+      watchedRatio: ratio,
+      alreadyPrompted: _moodPrompted.contains(
+        moodPromptKey(workKey, episodeLabel),
+      ),
+      focusActive: _focus.active,
+    )) {
+      return;
+    }
+    _moodPrompted.add(moodPromptKey(workKey, episodeLabel));
+    final title = item.nameCn.isNotEmpty ? item.nameCn : item.name;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _isExiting) return;
+      showMoodSheet(
+        context,
+        workKey: workKey,
+        workTitle: title,
+        episodeLabel: episodeLabel,
+      );
+    });
+  }
+
   Future<void> changeEpisode(
     int episode, {
     int currentRoad = 0,
     int offset = 0,
+    int? failoverFromRoad,
   }) async {
     if (!mounted || _isExiting) {
       return;
+    }
+    // B351 (#11): a fresh manual pick resets the stall
+    // watch and the failover budget for the new episode.
+    _stallDetector.reset();
+    if (failoverFromRoad == null &&
+        episode != videoPageController.selectedEpisode.episode) {
+      _failoverAttempts = 0;
+      _failoverEpisode = episode;
+    }
+    // B349 (#3): switching away near the end counts as
+    // finishing for the mood prompt.
+    if (failoverFromRoad == null &&
+        (episode != videoPageController.selectedEpisode.episode ||
+            currentRoad != videoPageController.selectedEpisode.road)) {
+      _maybePromptMood(completed: false);
     }
     setState(() {
       webviewLogLines.clear();
@@ -491,6 +656,7 @@ class _VideoPageState extends State<VideoPage>
       currentRoad: currentRoad,
       offset: offset,
       playerController: playerController,
+      failoverFromRoad: failoverFromRoad,
     );
   }
 
@@ -899,7 +1065,8 @@ class _VideoPageState extends State<VideoPage>
         // resolve later through the anime source/history
         // path, which offline and external sessions do
         // not share.
-        onAddToQueue: (videoPageController.isExternalPlayback ||
+        onAddToQueue:
+            (videoPageController.isExternalPlayback ||
                 videoPageController.isOfflineMode)
             ? null
             : (episode, road) async {

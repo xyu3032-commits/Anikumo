@@ -132,6 +132,31 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity-alias>
+        <!-- B374 (#37): ink / sakura icon variants. -->
+        <activity-alias
+            android:name=".MainActivityInk"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@mipmap/ic_launcher_ink"
+            android:label="Anikumo"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".MainActivitySakura"
+            android:exported="true"
+            android:enabled="false"
+            android:icon="@mipmap/ic_launcher_sakura"
+            android:label="Anikumo"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN"/>
+                <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+        </activity-alias>
         <!-- Batch 298 (#8): floating subtitle window. -->
         <service
             android:name=".SubtitleOverlayService"

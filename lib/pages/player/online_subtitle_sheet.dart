@@ -4,6 +4,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/subtitle/custom_subtitle_source.dart';
 import 'package:anikumo/services/subtitle/online_subtitle_service.dart';
 
 /// Batch 278: the online subtitle search sheet.
@@ -25,10 +26,8 @@ Future<String?> showOnlineSubtitleSheet(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetContext) => _OnlineSubtitleSheet(
-      initialQuery: initialQuery,
-      episode: episode,
-    ),
+    builder: (sheetContext) =>
+        _OnlineSubtitleSheet(initialQuery: initialQuery, episode: episode),
   );
 }
 
@@ -46,9 +45,12 @@ class _OnlineSubtitleSheet extends StatefulWidget {
 }
 
 class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
-  late final TextEditingController _queryController =
-      TextEditingController(text: widget.initialQuery);
+  late final TextEditingController _queryController = TextEditingController(
+    text: widget.initialQuery,
+  );
   List<OnlineSubtitleResult> _results = const [];
+  List<CustomSubtitleHit> _customResults = const [];
+  int? _downloadingCustomIndex;
   bool _searching = false;
   bool _searched = false;
   String? _error;
@@ -75,26 +77,66 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
       _searching = true;
       _error = null;
     });
+    // B353 (#17): the user-filled source and the key
+    // service search side by side; either one failing
+    // only empties its own list, both failing is the
+    // error state. Nothing is built in.
+    var failures = 0;
+    var attempted = 0;
+    var custom = const <CustomSubtitleHit>[];
+    var keyed = const <OnlineSubtitleResult>[];
+    if (CustomSubtitleSource.hasSource) {
+      attempted++;
+      try {
+        custom = await CustomSubtitleSource.search(
+          query: query,
+          episode: widget.episode > 0 ? widget.episode : null,
+        );
+      } catch (e) {
+        failures++;
+        AnikumoLogger().w('CustomSubtitle: search failed', error: e);
+      }
+    }
+    if (OnlineSubtitleService.hasKey) {
+      attempted++;
+      try {
+        keyed = await OnlineSubtitleService.search(
+          query: query,
+          episode: widget.episode > 0 ? widget.episode : null,
+        );
+      } catch (e) {
+        failures++;
+        AnikumoLogger().w('OnlineSubtitle: search failed', error: e);
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _customResults = custom;
+      _results = keyed;
+      _searched = true;
+      _searching = false;
+      _error = attempted > 0 && failures == attempted
+          ? S.t('搜索失败，请检查网络后重试')
+          : null;
+    });
+  }
+
+  Future<void> _downloadCustom(int index, CustomSubtitleHit hit) async {
+    if (_downloadingCustomIndex != null || _downloadingFileId != null) {
+      return;
+    }
+    setState(() => _downloadingCustomIndex = index);
     try {
-      final results = await OnlineSubtitleService.search(
-        query: query,
-        episode: widget.episode > 0 ? widget.episode : null,
-      );
+      final dir = await getTemporaryDirectory();
+      final file = await CustomSubtitleSource.download(hit, dir: dir);
       if (!mounted) return;
-      setState(() {
-        _results = results;
-        _searched = true;
-      });
+      Navigator.of(context).pop(file.path);
     } catch (e) {
-      AnikumoLogger().w('OnlineSubtitle: search failed', error: e);
+      AnikumoLogger().w('CustomSubtitle: download failed', error: e);
       if (!mounted) return;
-      setState(() {
-        _results = const [];
-        _searched = true;
-        _error = S.t('搜索失败，请检查网络后重试');
-      });
+      AnikumoDialog.showToast(message: S.t('字幕下载失败，请稍后重试'));
     } finally {
-      if (mounted) setState(() => _searching = false);
+      if (mounted) setState(() => _downloadingCustomIndex = null);
     }
   }
 
@@ -129,10 +171,7 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              S.t('在线字幕'),
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
+            Text(S.t('在线字幕'), style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 12),
             Row(
               children: [
@@ -159,8 +198,8 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
                 child: Text(
                   S.f('按第 {} 集搜索', [widget.episode]),
                   style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
                 ),
               ),
             const SizedBox(height: 8),
@@ -174,14 +213,14 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(_error!),
               )
-            else if (_searched && _results.isEmpty)
+            else if (_searched && _results.isEmpty && _customResults.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 child: Text(
                   S.t('没有找到字幕，换个关键词试试'),
                   style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
                 ),
               )
             else
@@ -189,6 +228,34 @@ class _OnlineSubtitleSheetState extends State<_OnlineSubtitleSheet> {
                 child: ListView(
                   shrinkWrap: true,
                   children: [
+                    for (var i = 0; i < _customResults.length; i++)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(Icons.subtitles_outlined),
+                        title: Text(
+                          _customResults[i].title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          [
+                            S.t('自填字幕源'),
+                            if (_customResults[i].language.isNotEmpty)
+                              _customResults[i].language,
+                            _customResults[i].effectiveFormat,
+                          ].join(' · '),
+                        ),
+                        trailing: _downloadingCustomIndex == i
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.download_outlined),
+                        onTap: () => _downloadCustom(i, _customResults[i]),
+                      ),
                     for (final result in _results)
                       ListTile(
                         dense: true,

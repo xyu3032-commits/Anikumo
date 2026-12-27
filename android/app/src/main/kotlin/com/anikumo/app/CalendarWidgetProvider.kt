@@ -24,6 +24,7 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
     ) {
         val title = widgetData.getString("cw_title", null) ?: "今日放送"
         val lines = widgetData.getString("cw_lines", null) ?: ""
+        val countdown = widgetData.getString("cw_countdown", null) ?: ""
         val launchIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -37,6 +38,7 @@ class CalendarWidgetProvider : HomeWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.calendar_widget)
             views.setTextViewText(R.id.cw_title, title)
             views.setTextViewText(R.id.cw_lines, lines)
+            views.setTextViewText(R.id.cw_countdown, countdown)
             views.setOnClickPendingIntent(R.id.cw_root, pendingIntent)
             appWidgetManager.updateAppWidget(id, views)
         }

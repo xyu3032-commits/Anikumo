@@ -9,6 +9,8 @@ import 'package:anikumo/services/deep_links/app_deep_links.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/platform/platform_companions.dart';
+import 'package:anikumo/bean/dialog/dialog.dart';
+import 'package:anikumo/services/player/headset_disconnect.dart';
 import 'package:anikumo/services/player/headset_keys.dart';
 import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
@@ -34,6 +36,8 @@ class AudioController {
   AudioSession? _audioSession;
   StreamSubscription<AudioInterruptionEvent>? _interruptionSubscription;
   StreamSubscription<void>? _becomingNoisySubscription;
+  StreamSubscription<AudioDevicesChangedEvent>? _devicesChangedSubscription;
+  Timer? _noisyGraceTimer;
   AudioCallback? _onPlay;
   AudioCallback? _onPause;
   bool _playInterrupted = false;
@@ -92,12 +96,40 @@ class AudioController {
       );
 
       if (Platform.isAndroid || Platform.isIOS) {
+        // B357 (#34): disconnect policy per headphone kind.
+        // devicesChanged distinguishes wired from Bluetooth;
+        // becomingNoisy is the kind-unknown fallback. The
+        // service dedupes when both fire for one unplug.
+        _devicesChangedSubscription?.cancel();
+        _devicesChangedSubscription = _audioSession!
+            .devicesChangedEventStream
+            .listen((event) {
+              for (final device in event.devicesRemoved) {
+                if (!isHeadphoneRemoval(
+                  typeName: device.type.name,
+                  isOutput: device.isOutput,
+                )) {
+                  continue;
+                }
+                _handleHeadsetDisconnect(
+                  classifyHeadsetType(device.type.name),
+                );
+                break;
+              }
+            });
         _becomingNoisySubscription?.cancel();
         _becomingNoisySubscription = _audioSession!.becomingNoisyEventStream
             .listen((_) {
-              if (_handler?.playbackState.value.playing ?? false) {
-                unawaited(_safePause());
-              }
+              // B367 (#5): becomingNoisy carries no device
+              // kind and would claim the wired policy first,
+              // swallowing the Bluetooth device event that
+              // follows. Give devicesChanged a short grace
+              // window to identify the kind; the dedupe then
+              // drops this fallback if a device event landed.
+              _noisyGraceTimer?.cancel();
+              _noisyGraceTimer = Timer(HeadsetDisconnect.noisyGrace, () {
+                _handleHeadsetDisconnect(HeadsetKind.unknown);
+              });
             });
       }
     } catch (e) {
@@ -127,6 +159,35 @@ class AudioController {
       return;
     }
     _playInterrupted = false;
+  }
+
+  /// B357 (#34): run the configured disconnect action.
+  void _handleHeadsetDisconnect(HeadsetKind kind) {
+    final action = HeadsetDisconnect.claim(kind);
+    if (action == null) return;
+    final playing = _handler?.playbackState.value.playing ?? false;
+    switch (action) {
+      case DisconnectAction.pause:
+        // B367 (#5): nothing was playing, so nothing was
+        // paused — do not toast 「已暂停」.
+        if (!playing) break;
+        unawaited(_safePause());
+        AnikumoDialog.showToast(
+          message: S.t(
+            kind == HeadsetKind.bluetooth ? '蓝牙耳机已断开，已暂停' : '耳机已断开，已暂停',
+          ),
+          force: true,
+        );
+      case DisconnectAction.notify:
+        AnikumoDialog.showToast(
+          message: S.t(
+            kind == HeadsetKind.bluetooth ? '蓝牙耳机已断开' : '耳机已断开',
+          ),
+          force: true,
+        );
+      case DisconnectAction.none:
+        break;
+    }
   }
 
   Future<void> _safePause() async {

@@ -131,3 +131,27 @@ class BangumiNotesStore {
     );
   }
 }
+
+/// B371 (#21): drag-rank reorder. [visibleIds] is the
+/// resolved subset in display order; unresolved ids keep
+/// their slots while visible ones permute among theirs.
+List<int> reorderVisibleIds(
+  List<int> allIds,
+  List<int> visibleIds,
+  int oldIndex,
+  int newIndex,
+) {
+  if (oldIndex < 0 || oldIndex >= visibleIds.length) return allIds;
+  var target = newIndex;
+  if (target > oldIndex) target -= 1;
+  target = target.clamp(0, visibleIds.length - 1);
+  final visible = [...visibleIds];
+  final moved = visible.removeAt(oldIndex);
+  visible.insert(target, moved);
+  final visibleSet = visibleIds.toSet();
+  var cursor = 0;
+  return [
+    for (final id in allIds)
+      if (visibleSet.contains(id)) visible[cursor++] else id,
+  ];
+}

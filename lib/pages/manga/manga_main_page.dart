@@ -24,6 +24,8 @@ import 'package:anikumo/pages/manga/manga_favorites_page.dart';
 import 'package:anikumo/pages/manga/manga_settings_page.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
@@ -412,12 +414,18 @@ class _MangaHomeTabState extends State<MangaHomeTab> {
     // showing the deleted entries until some unrelated
     // rebuild. The store's revision tick now rebuilds us.
     MangaLibraryStore.revision.addListener(_onLibraryChanged);
+    // B376: privacy lock/unlock or guest flips rebuild
+    // the home tab so hidden works leave/return at once.
+    PrivacySpace.revision.addListener(_onLibraryChanged);
+    PrivacyGate.guestRevision.addListener(_onLibraryChanged);
   }
 
   @override
   void dispose() {
     MangaSources.revision.removeListener(_load);
     MangaLibraryStore.revision.removeListener(_onLibraryChanged);
+    PrivacySpace.revision.removeListener(_onLibraryChanged);
+    PrivacyGate.guestRevision.removeListener(_onLibraryChanged);
     super.dispose();
   }
 
@@ -541,7 +549,13 @@ class _MangaHomeTabState extends State<MangaHomeTab> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final progress = MangaLibraryStore.loadProgressList();
+    // B375: hero + history rail exclude hidden/guest works.
+    final hidden = PrivacySpace.hiddenChecker();
+    final progress = PrivacyGate.guestMode
+        ? const <MangaProgress>[]
+        : MangaLibraryStore.loadProgressList()
+            .where((e) => !hidden('manga:${e.key}'))
+            .toList();
     final railCount = GStorage.getSetting(SettingsKeys.mangaHistoryRailCount);
     final railProgress = progress.take(railCount).toList();
     return SafeArea(
@@ -1243,8 +1257,18 @@ class _ForYouSectionState extends State<_ForYouSection> {
   }
 
   Future<void> _loadInner() async {
-    final favorites = MangaLibraryStore.loadFavorites();
-    final progress = MangaLibraryStore.loadProgressList();
+    // B375: hidden works never seed recommendations.
+    final hidden = PrivacySpace.hiddenChecker();
+    final favorites = PrivacyGate.guestMode
+        ? const []
+        : MangaLibraryStore.loadFavorites()
+            .where((f) => !hidden('manga:${f.key}'))
+            .toList();
+    final progress = PrivacyGate.guestMode
+        ? const []
+        : MangaLibraryStore.loadProgressList()
+            .where((e) => !hidden('manga:${e.key}'))
+            .toList();
     // Batch 97: seeds are the user's strongest taste
     // signals — favorites first (a deliberate choice,
     // weight 2), then the most recent reads (weight 1) —

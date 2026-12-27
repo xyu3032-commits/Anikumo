@@ -33,7 +33,14 @@ import 'package:anikumo/pages/discover/backup_page.dart';
 import 'package:anikumo/services/sync/lan_transfer.dart';
 import 'package:anikumo/pages/discover/card_style_page.dart';
 import 'package:anikumo/pages/discover/glass_settings_page.dart';
+import 'package:anikumo/pages/settings/screenshot_album_page.dart';
+import 'package:anikumo/pages/settings/source_health_report_page.dart';
 import 'package:anikumo/pages/settings/source_speed_page.dart';
+import 'package:anikumo/pages/settings/cover_repair_page.dart';
+import 'package:anikumo/pages/settings/dlna_media_browser_page.dart';
+import 'package:anikumo/pages/settings/plugin_cookie_page.dart';
+import 'package:anikumo/pages/settings/rule_archive_page.dart';
+import 'package:anikumo/pages/settings/offline_library_page.dart';
 import 'package:anikumo/pages/settings/toolbox_page.dart';
 import 'package:anikumo/pages/settings/update_settings.dart';
 import 'package:anikumo/request/config/api_endpoints.dart';
@@ -49,36 +56,58 @@ final settingsModule = createModule(
         sub
           ..route('/', child: (context, state) => const SettingsIndexPage())
           ..route('/sync', child: (context, state) => const SyncSettingsPage())
-          ..route('/bangumi/',
-              child: (context, state) => const BangumiSyncPage())
-          ..route('/webdav/',
-              child: (context, state) => WebDavSyncPage(
-                    danmakuShieldSync: inject<DanmakuShieldSyncService>(),
-                  ))
-          ..route('/webdav/editor',
-              child: (context, state) => const WebDavServerPage())
-          ..route('/webdav/conflicts',
-              child: (context, state) => const SyncConflictsPage())
+          ..route(
+            '/bangumi/',
+            child: (context, state) => const BangumiSyncPage(),
+          )
+          ..route(
+            '/webdav/',
+            child: (context, state) => WebDavSyncPage(
+              danmakuShieldSync: inject<DanmakuShieldSyncService>(),
+            ),
+          )
+          ..route(
+            '/webdav/editor',
+            child: (context, state) => const WebDavServerPage(),
+          )
+          ..route(
+            '/webdav/conflicts',
+            child: (context, state) => const SyncConflictsPage(),
+          )
           // Batch 288 (#15): AniList list sync.
-          ..route('/anilist/',
-              child: (context, state) => const AnilistSyncPage())
-          ..route('/notifications',
-              child: (context, state) => const NotificationCenterPage())
+          ..route(
+            '/anilist/',
+            child: (context, state) => const AnilistSyncPage(),
+          )
+          ..route(
+            '/notifications',
+            child: (context, state) => const NotificationCenterPage(),
+          )
           ..route(
             '/update',
             child: (context, state) => const UpdateSettingsPage(),
           )
-          ..route('/storage',
-              child: (context, state) => const StorageSettingsPage())
-          ..route('/extras',
-              child: (context, state) => const ExtrasSettingsPage())
-          ..route('/anime-features',
-              child: (context, state) => const AnimeFeatureRepoPage())
-          ..route('/anime-stats',
-              child: (context, state) => const AnimeStatsPage())
+          ..route(
+            '/storage',
+            child: (context, state) => const StorageSettingsPage(),
+          )
+          ..route(
+            '/extras',
+            child: (context, state) => const ExtrasSettingsPage(),
+          )
+          ..route(
+            '/anime-features',
+            child: (context, state) => const AnimeFeatureRepoPage(),
+          )
+          ..route(
+            '/anime-stats',
+            child: (context, state) => const AnimeStatsPage(),
+          )
           ..route('/storage/logs', child: (context, state) => const LogsPage())
-          ..route('/theme',
-              child: (context, state) => const ThemeSettingsPage())
+          ..route(
+            '/theme',
+            child: (context, state) => const ThemeSettingsPage(),
+          )
           ..route(
             '/theme/display',
             child: (context, state) => const SetDisplayMode(),
@@ -87,8 +116,10 @@ final settingsModule = createModule(
             '/keyboard',
             child: (context, state) => const KeyboardSettingsPage(),
           )
-          ..route('/player',
-              child: (context, state) => const PlayerSettingsPage())
+          ..route(
+            '/player',
+            child: (context, state) => const PlayerSettingsPage(),
+          )
           ..route(
             '/player/decoder',
             child: (context, state) => const DecoderSettings(),
@@ -116,13 +147,42 @@ final settingsModule = createModule(
           )
           // Batch 55: the toolbox lives in Settings now,
           // with its three own sub-pages.
-          ..route(
-            '/toolbox',
-            child: (context, state) => const ToolboxPage(),
-          )
+          ..route('/toolbox', child: (context, state) => const ToolboxPage())
           ..route(
             '/toolbox/source-speed',
             child: (context, state) => const SourceSpeedPage(),
+          )
+          // B360 (#47): source health report.
+          ..route(
+            '/toolbox/source-health',
+            child: (context, state) => const SourceHealthReportPage(),
+          )
+          ..route(
+            '/toolbox/cover-repair',
+            child: (context, state) => const CoverRepairPage(),
+          )
+          // B366 (#71): LAN media-server browsing.
+          ..route(
+            '/toolbox/dlna-media',
+            child: (context, state) => const DlnaMediaBrowserPage(),
+          )
+          ..route(
+            '/toolbox/offline-library',
+            child: (context, state) => const OfflineLibraryPage(),
+          )
+          // B370 (#14): rule-source version archive.
+          ..route(
+            '/toolbox/rule-archive',
+            child: (context, state) => const RuleArchivePage(),
+          )
+          // B369 (#13): per-source login state.
+          ..route(
+            '/toolbox/plugin-cookies',
+            child: (context, state) => const PluginCookiePage(),
+          )
+          ..route(
+            '/toolbox/screenshot-album',
+            child: (context, state) => const ScreenshotAlbumPage(),
           )
           ..route(
             '/toolbox/card-style',

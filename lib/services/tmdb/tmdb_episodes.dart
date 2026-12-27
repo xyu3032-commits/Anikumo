@@ -377,6 +377,17 @@ class TmdbEpisodeService {
 
   static final Map<int, Map<int, TmdbEpisodeStill>> _memory = {};
 
+  /// B376: cap the in-memory stills memo (the disk cache
+  /// underneath is the durable copy; eviction only costs
+  /// a re-read).
+  static void _remember(int id, Map<int, TmdbEpisodeStill> stills) {
+    _memory.remove(id);
+    _memory[id] = stills;
+    while (_memory.length > 32) {
+      _memory.remove(_memory.keys.first);
+    }
+  }
+
   /// Batch 130: the key actually used — the user's own
   /// (设置 → 剧集图片) when set, else the build's built-in
   /// key (obfuscated; empty in the open-source tree).
@@ -409,7 +420,7 @@ class TmdbEpisodeService {
     // the refetch comes back empty or fails.
     final entry = _cacheEntry(item.id);
     if (entry != null && entry.fresh) {
-      _memory[item.id] = entry.stills;
+      _remember(item.id, entry.stills);
       return entry.stills;
     }
     final fetched = await _fetchStills(
@@ -418,12 +429,12 @@ class TmdbEpisodeService {
       episodeDates: episodeDates,
     );
     if (fetched.isNotEmpty) {
-      _memory[item.id] = fetched;
+      _remember(item.id, fetched);
       _writeCache(item.id, fetched);
       return fetched;
     }
     if (entry != null) {
-      _memory[item.id] = entry.stills;
+      _remember(item.id, entry.stills);
       return entry.stills;
     }
     return const {};

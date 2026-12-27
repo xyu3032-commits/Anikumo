@@ -44,6 +44,13 @@ class DlnaRendererServer {
   Duration position = Duration.zero;
   Duration duration = Duration.zero;
 
+  /// B351 (#10): last known receiver volume 0–100 and mute
+  /// state, for GetVolume/GetMute replies. The receiver
+  /// page reports real player volume back through
+  /// [reportState]; senders set it via RenderingControl.
+  int volume = 100;
+  bool muted = false;
+
   bool get isRunning => _running;
   int get port => _port;
   String get baseUrl => 'http://$_host:$_port';
@@ -53,10 +60,14 @@ class DlnaRendererServer {
     String? state,
     Duration? position,
     Duration? duration,
+    int? volume,
+    bool? muted,
   }) {
     if (state != null) transportState = state;
     if (position != null) this.position = position;
     if (duration != null) this.duration = duration;
+    if (volume != null) this.volume = clampDlnaVolume(volume);
+    if (muted != null) this.muted = muted;
   }
 
   Future<bool> start({int preferredPort = 8098}) async {
@@ -184,20 +195,17 @@ class DlnaRendererServer {
           buildRendererDeviceDescription(baseUrl: baseUrl),
         );
       }
-      if (path == '/AVTransport/scpd.xml' ||
-          path == '/RenderingControl/scpd.xml') {
+      if (path == '/AVTransport/scpd.xml') {
         return _text(request, buildAvTransportScpd());
+      }
+      if (path == '/RenderingControl/scpd.xml') {
+        return _text(request, buildRenderingControlScpd());
       }
       if (path == '/AVTransport/control') {
         return _handleSoap(request);
       }
       if (path == '/RenderingControl/control') {
-        // Volume/mute are accepted and ignored (simplified renderer).
-        await utf8.decoder.bind(request).join();
-        return _text(
-          request,
-          buildAvTransportResponse('SetVolume'),
-        );
+        return _handleRenderingControl(request);
       }
       request.response.statusCode = HttpStatus.notFound;
       await request.response.close();
@@ -280,6 +288,53 @@ class DlnaRendererServer {
           ),
         );
       case DlnaRendererAction.unknown:
+      case DlnaRendererAction.setVolume:
+      case DlnaRendererAction.getVolume:
+      case DlnaRendererAction.setMute:
+      case DlnaRendererAction.getMute:
+        request.response.statusCode = 500;
+        return _text(request, buildSoapFault('unknown action'));
+    }
+  }
+
+  /// B351 (#10): RenderingControl volume/mute — stored for
+  /// Get* replies and dispatched to the receiver page,
+  /// which applies them to the real player.
+  Future<void> _handleRenderingControl(HttpRequest request) async {
+    final body = await utf8.decoder.bind(request).join();
+    final command = parseRenderingControlSoap(body);
+    switch (command.action) {
+      case DlnaRendererAction.setVolume:
+        final target = command.volume;
+        if (target == null) {
+          request.response.statusCode = 500;
+          return _text(request, buildSoapFault('bad volume'));
+        }
+        volume = target;
+        if (target > 0) muted = false;
+        _commands.add(command);
+        return _text(request, buildRenderingControlResponse('SetVolume'));
+      case DlnaRendererAction.getVolume:
+        return _text(
+          request,
+          buildRenderingControlResponse(
+            'GetVolume',
+            '<CurrentVolume>$volume</CurrentVolume>',
+          ),
+        );
+      case DlnaRendererAction.setMute:
+        muted = command.muted ?? false;
+        _commands.add(command);
+        return _text(request, buildRenderingControlResponse('SetMute'));
+      case DlnaRendererAction.getMute:
+        return _text(
+          request,
+          buildRenderingControlResponse(
+            'GetMute',
+            '<CurrentMute>${muted ? 1 : 0}</CurrentMute>',
+          ),
+        );
+      default:
         request.response.statusCode = 500;
         return _text(request, buildSoapFault('unknown action'));
     }

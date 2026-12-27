@@ -2,6 +2,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:anikumo/services/player/screenshot_album.dart';
 import 'package:anikumo/services/player/screenshot_candidate.dart';
 import 'package:path/path.dart' as path;
 
@@ -26,6 +27,15 @@ class ScreenshotExportService {
       );
     }
     await file.writeAsBytes(item.bytes, flush: true);
+    // B354 (#24): keep an album copy for the
+    // screenshot album page (best-effort).
+    await ScreenshotAlbum.add(
+      id: item.id,
+      bytes: item.bytes,
+      title: item.title,
+      episode: item.episode,
+      kind: item.id.endsWith('-quote') ? 'quote' : 'shot',
+    );
   }
 
   static String _fileName(ScreenshotCandidate item) {

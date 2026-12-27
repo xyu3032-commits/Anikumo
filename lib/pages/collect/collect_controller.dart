@@ -6,6 +6,7 @@ import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/services/sync/bangumi_sync_service.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/sync/webdav.dart';
 import 'package:anikumo/repositories/collect_crud_repository.dart';
@@ -35,7 +36,13 @@ abstract class _CollectController with Store {
 
   void loadCollectibles() {
     collectibles.clear();
-    collectibles.addAll(_collectCrudRepository.getAllCollectibles());
+    // B372 (#27): privacy-space works stay out of lists
+    // until unlocked.
+    collectibles.addAll(
+      _collectCrudRepository.getAllCollectibles().where(
+        (c) => !PrivacySpace.isHiddenKey('anime:${c.bangumiItem.id}'),
+      ),
+    );
   }
 
   /// User-requested backfill. Re-read before writing to avoid restoring deleted

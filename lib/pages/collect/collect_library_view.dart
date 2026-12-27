@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_modular/flutter_modular.dart';
+import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/bean/card/network_img_layer.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/anikumo_menu.dart';
@@ -764,7 +766,18 @@ class _CollectLibraryViewState extends State<CollectLibraryView>
       icon: searching
           ? AnikumoIcons.search_off_rounded
           : AnikumoIcons.video_library_outlined,
-      title: title,
+      // B376: empty library guides to discovery instead
+      // of a bare title.
+      title: !searching && matchCount == 0
+          ? S.t('还没有收藏的番剧，去发现页挑一部追起来吧')
+          : title,
+      actions: [
+        if (!searching)
+          StateActionButton(
+            onPressed: () => context.pushNamed('/tab/discover/'),
+            text: S.t('去发现'),
+          ),
+      ],
     );
   }
 }

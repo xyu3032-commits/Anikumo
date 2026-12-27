@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/bean/appbar/sys_app_bar.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
 import 'package:anikumo/services/profile/app_profiles.dart';
@@ -300,7 +301,14 @@ class _ProfilesPageState extends State<ProfilesPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('档案切换'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Scaffold(
@@ -359,7 +367,12 @@ class _FamilyMirrorPageState extends State<_FamilyMirrorPage> {
       setState(() => _future = FamilySync.mirrorCollectibles());
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('主档案收藏（只读）'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Scaffold(

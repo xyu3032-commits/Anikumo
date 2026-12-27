@@ -39,6 +39,20 @@ class FilmMainPage extends StatefulWidget {
 class _FilmMainPageState extends State<FilmMainPage> {
   int _index = 0;
 
+  // B376: lazy tabs — a tab is only built after its first
+  // visit (the IndexedStack used to construct all five,
+  // paying every tab's initState/load on zone entry).
+  // Once visited a tab stays in the stack, so its state
+  // survives switching exactly as before.
+  final Set<int> _visitedTabs = {0};
+
+  void _selectTab(int index) {
+    setState(() {
+      _index = index;
+      _visitedTabs.add(index);
+    });
+  }
+
   static const _tabs = <Widget>[
     FilmHomeTab(),
     FilmDiscoverTab(),
@@ -116,14 +130,22 @@ class _FilmMainPageState extends State<FilmMainPage> {
                 ),
             ],
             selectedIndex: _index,
-            onSelected: (index) => setState(() => _index = index),
+            onSelected: _selectTab,
             child: Scaffold(
               backgroundColor: ImmersivePalette.background,
               body: Column(
                 children: [
                   _masthead(context),
                   Expanded(
-                    child: IndexedStack(index: _index, children: _tabs),
+                    child: IndexedStack(
+                      index: _index,
+                      children: [
+                        for (var i = 0; i < _tabs.length; i++)
+                          _visitedTabs.contains(i)
+                              ? _tabs[i]
+                              : const SizedBox.shrink(),
+                      ],
+                    ),
                   ),
                 ],
               ),

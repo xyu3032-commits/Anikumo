@@ -208,38 +208,61 @@ class UpdateNotificationService {
   /// outside the update checks (download completions).
   /// Same channel, same inbox recording — the inbox
   /// category is the key's prefix, as in [_show].
-  static Future<void> showExternal({
+  /// Posts an external notification (and records it in
+  /// the inbox). Returns true only when the external
+  /// notification was actually shown. With
+  /// [requireExternal] (B375, daily digest) a failure —
+  /// plugin unavailable, quiet hours, show error —
+  /// records nothing and returns false so the caller
+  /// can retry later instead of stamping the day done.
+  /// Without it, the inbox record still applies as the
+  /// fallback, as before.
+  static Future<bool> showExternal({
     required String key,
     required String title,
     required String body,
+    bool requireExternal = false,
   }) async {
     if (!await _ensurePlugin()) {
-      // The inbox record inside _show still applies
-      // when the plugin is unavailable.
+      if (!requireExternal) {
+        // The inbox record still applies when the plugin
+        // is unavailable.
+        await NotificationInbox.record(
+          title: title,
+          body: body,
+          category: key.split(':').first,
+        );
+      }
+      return false;
+    }
+    return _show(
+      key: key,
+      title: title,
+      body: body,
+      requireExternal: requireExternal,
+    );
+  }
+
+  static Future<bool> _show({
+    required String key,
+    required String title,
+    required String body,
+    bool requireExternal = false,
+  }) async {
+    // Batch 282 (#20): every posted notification is
+    // also recorded in the in-app inbox; the lane is
+    // the key's prefix ('anime' / 'novel' / 'film').
+    // With requireExternal the record waits until the
+    // external show succeeds, so a retry does not
+    // duplicate the inbox row.
+    if (!requireExternal) {
       await NotificationInbox.record(
         title: title,
         body: body,
         category: key.split(':').first,
       );
-      return;
     }
-    await _show(key: key, title: title, body: body);
-  }
-
-  static Future<void> _show({
-    required String key,
-    required String title,
-    required String body,
-  }) async {
-    // Batch 282 (#20): every posted notification is
-    // also recorded in the in-app inbox; the lane is
-    // the key's prefix ('anime' / 'novel' / 'film').
-    await NotificationInbox.record(
-      title: title,
-      body: body,
-      category: key.split(':').first,
-    );
-    if (NotificationQuietHours.active) return;
+    if (NotificationQuietHours.active) return false;
     try {
       await _plugin.show(
         key.hashCode & 0x7fffffff,
@@ -272,7 +295,16 @@ class UpdateNotificationService {
       );
     } catch (e) {
       AnikumoLogger().w('UpdateNotify: show failed', error: e);
+      return false;
     }
+    if (requireExternal) {
+      await NotificationInbox.record(
+        title: title,
+        body: body,
+        category: key.split(':').first,
+      );
+    }
+    return true;
   }
 
   // ---- checks ----

@@ -11,6 +11,7 @@ import 'package:anikumo/bean/settings/settings_dropdown_tile.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/pages/manga/manga_downloads_page.dart';
+import 'package:anikumo/pages/settings/large_files_page.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
@@ -298,6 +299,19 @@ class _StorageSettingsPageState extends State<StorageSettingsPage> {
                         );
                         if (mounted) setState(() {});
                       },
+                    ),
+                    // B359 (#42): largest-files ranking.
+                    SettingsTile(
+                      leading: AnikumoIcons.folder_rounded,
+                      title: Text(S.t('大文件排行')),
+                      description: Text(
+                        S.t('查看占用最大的下载、缓存与备份文件，逐项确认删除'),
+                      ),
+                      onPressed: (_) => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const LargeFilesPage(),
+                        ),
+                      ),
                     ),
                     SettingsTile(
                       leading: AnikumoIcons.cleaning_services_rounded,

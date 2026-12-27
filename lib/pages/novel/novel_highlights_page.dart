@@ -45,6 +45,37 @@ class _NovelHighlightsPageState extends State<NovelHighlightsPage> {
     }
   }
 
+  /// B353 (#19): edit the note on one excerpt; notes
+  /// ride along in the compiled export.
+  Future<void> _editNote(String key, NovelHighlight h) async {
+    final controller = TextEditingController(text: h.note);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(S.t('编辑笔记')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 4,
+          decoration: InputDecoration(hintText: S.t('写下你的想法…')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(S.t('保存')),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) return;
+    await _run(() => NovelHighlights.setNote(key, h.id, controller.text));
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final groups = _groups();
@@ -73,7 +104,7 @@ class _NovelHighlightsPageState extends State<NovelHighlightsPage> {
                 : () => _run(() async {
                     await FilePicker.platform.saveFile(
                       dialogTitle: S.t('导出摘抄文本'),
-                      fileName: 'excerpts.txt',
+                      fileName: 'notes.txt',
                       bytes: utf8.encode(text),
                     );
                   }),
@@ -95,7 +126,13 @@ class _NovelHighlightsPageState extends State<NovelHighlightsPage> {
                   for (final h in e.value)
                     ListTile(
                       title: Text(h.excerpt),
-                      subtitle: Text(h.chapterTitle),
+                      subtitle: Text(
+                        h.note.isEmpty
+                            ? h.chapterTitle
+                            : '${h.chapterTitle}\n${S.f('笔记：{}', [h.note])}',
+                      ),
+                      isThreeLine: h.note.isNotEmpty,
+                      onTap: _busy ? null : () => _editNote(e.key, h),
                       trailing: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [

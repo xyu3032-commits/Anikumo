@@ -202,7 +202,9 @@ class _LocalPosterEpisodesPageState extends State<LocalPosterEpisodesPage> {
                           Text(match.summary.trim()),
                       ] else if (snapshot.connectionState ==
                           ConnectionState.waiting)
-                        const LinearProgressIndicator(),
+                        const LinearProgressIndicator()
+                      else
+                        Text(S.t('自动匹配未找到确定的作品（可能同名多部），点下方手动匹配选择。')),
                     ],
                   ),
                 ),

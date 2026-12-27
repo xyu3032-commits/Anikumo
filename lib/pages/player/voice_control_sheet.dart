@@ -49,6 +49,11 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
   String _heard = '';
   String _feedback = '';
 
+  // B373 (#29): misrecognition guard — episode switches
+  // and long seeks heard by voice wait for a tap to
+  // confirm; typed commands execute directly.
+  VoiceCommand? _pendingConfirm;
+
   @override
   void initState() {
     super.initState();
@@ -76,8 +81,23 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
     if (mounted) setState(() => _mode = mode);
   }
 
-  Future<void> _run(String text) async {
+  bool _needsConfirm(VoiceCommand command) =>
+      command.type == VoiceCommandType.nextEpisode ||
+      command.type == VoiceCommandType.previousEpisode ||
+      ((command.type == VoiceCommandType.seekForward ||
+              command.type == VoiceCommandType.seekBackward) &&
+          (command.seconds ?? 0) > 120);
+
+  Future<void> _run(String text, {bool fromVoice = false}) async {
     final command = parseVoiceCommand(text);
+    if (fromVoice && command.isKnown && _needsConfirm(command)) {
+      setState(() {
+        _heard = text;
+        _pendingConfirm = command;
+        _feedback = S.t('听到的是切集或长距离跳转，确认后才执行，防误识别');
+      });
+      return;
+    }
     if (!command.isKnown) {
       setState(() {
         _heard = text;
@@ -119,7 +139,7 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
         setState(() => _heard = words);
         if (isFinal && words.trim().isNotEmpty) {
           setState(() => _listening = false);
-          unawaited(_run(words));
+          unawaited(_run(words, fromVoice: true));
         }
       },
     );
@@ -225,6 +245,53 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
                 ),
               ],
             ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final word in [
+                  S.t('播放'),
+                  S.t('暂停'),
+                  S.t('快进30秒'),
+                  S.t('快退一分钟'),
+                  S.t('下一集'),
+                  S.t('上一集'),
+                  S.t('1.5倍速'),
+                  S.t('关弹幕'),
+                  S.t('全屏'),
+                  S.t('音量大一点'),
+                  S.t('音量小一点'),
+                  S.t('静音'),
+                ])
+                  Chip(label: Text(word), visualDensity: VisualDensity.compact),
+              ],
+            ),
+            if (_pendingConfirm != null) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      onPressed: () {
+                        final command = _pendingConfirm!;
+                        setState(() => _pendingConfirm = null);
+                        unawaited(_run(command.raw));
+                      },
+                      child: Text(S.t('确认执行')),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: () => setState(() {
+                      _pendingConfirm = null;
+                      _feedback = S.t('已取消');
+                    }),
+                    child: Text(S.t('取消')),
+                  ),
+                ],
+              ),
+            ],
             if (_heard.isNotEmpty) ...[
               const SizedBox(height: 14),
               Text(S.f('听到：{}', [_heard]), style: theme.textTheme.bodyMedium),

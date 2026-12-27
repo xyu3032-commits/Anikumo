@@ -17,6 +17,7 @@ import 'package:anikumo/services/cross_zone/favorites_export.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/pages/discover/work_qr_dialog.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
@@ -51,6 +52,8 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
   @override
   void initState() {
     super.initState();
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
     VideoEngineService.instance.engine().then((engine) async {
       final favorites = await engine.favorites.list();
       if (mounted) {
@@ -64,6 +67,17 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     });
   }
 
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
+    super.dispose();
+  }
+
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
+  }
+
   bool _visible(Set<String>? filterKeys, String itemKey) =>
       filterKeys == null || filterKeys.contains(itemKey);
 
@@ -71,10 +85,13 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
   /// favorite from each zone's own store. Fields a zone
   /// does not record locally stay empty.
   List<FavoriteExportRow> _exportRows() {
+    // B375: locked hidden works stay out of the export.
+    final hidden = PrivacySpace.hiddenChecker();
     final rows = <FavoriteExportRow>[];
     final watchedById =
         watchedEpisodesById(GStorage.histories.values.toList());
     for (final collected in GStorage.collectibles.values) {
+      if (hidden('anime:${collected.bangumiItem.id}')) continue;
       final item = collected.bangumiItem;
       final watched = watchedById[item.id] ?? 0;
       rows.add(FavoriteExportRow(
@@ -92,6 +109,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
       for (final p in MangaLibraryStore.loadProgressList()) p.key: p,
     };
     for (final favorite in MangaLibraryStore.loadFavorites()) {
+      if (hidden('manga:${favorite.key}')) continue;
       final key = '${favorite.source}:${favorite.id}';
       rows.add(FavoriteExportRow(
         zone: 'manga',
@@ -106,6 +124,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
         p.item.storageKey: p,
     };
     for (final item in NovelLibraryStore.loadFavorites()) {
+      if (hidden('novel:${item.storageKey}')) continue;
       rows.add(FavoriteExportRow(
         zone: 'novel',
         title: item.title,
@@ -116,6 +135,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     }
     for (final favorite in _filmFavorites) {
       if (favorite.mediaSnapshot.isEmpty) continue;
+      if (hidden('film:${favorite.mediaId}')) continue;
       final media = TVSeries.mediaFromJson(favorite.mediaSnapshot);
       rows.add(FavoriteExportRow(
         zone: 'film',
@@ -337,9 +357,19 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final anime = GStorage.collectibles.values.toList();
-    final manga = MangaLibraryStore.loadFavorites();
-    final novel = NovelLibraryStore.loadFavorites();
+    // B372 (#27): privacy-space entries hidden until unlock.
+    final anime = GStorage.collectibles.values
+        .where((c) => !PrivacySpace.isHiddenKey('anime:${c.bangumiItem.id}'))
+        .toList();
+    final manga = MangaLibraryStore.loadFavorites()
+        .where((m) => !PrivacySpace.isHiddenKey('manga:${m.key}'))
+        .toList();
+    final novel = NovelLibraryStore.loadFavorites()
+        .where((n) => !PrivacySpace.isHiddenKey('novel:${n.storageKey}'))
+        .toList();
+    final film = _filmFavorites
+        .where((f) => !PrivacySpace.isHiddenKey('film:${f.mediaId}'))
+        .toList();
     final theme = Theme.of(context);
     // Batch 275 (#47): guest mode hides the shelves.
     if (PrivacyGate.guestMode) {
@@ -358,7 +388,13 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
         ),
       );
     }
-    final allTags = FavoriteTags.allTags(_tags);
+    // B375: tag chips from hidden works only would leak
+    // their tag names; build the row from visible keys.
+    final hiddenChecker = PrivacySpace.hiddenChecker();
+    final allTags = FavoriteTags.allTags({
+      for (final e in _tags.entries)
+        if (!hiddenChecker(e.key)) e.key: e.value,
+    });
     if (_tagFilter != null && !allTags.contains(_tagFilter)) {
       _tagFilter = null;
     }
@@ -383,7 +419,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
               anime.length,
               manga.length,
               novel.length,
-              _filmFavorites.length,
+              film.length,
             ]),
             style: theme.textTheme.titleSmall?.copyWith(
               color: theme.colorScheme.outline,
@@ -557,7 +593,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
                     ? '没有带此标签的收藏'
                     : '还没有影视收藏',
             children: [
-              for (final favorite in _filmFavorites)
+              for (final favorite in film)
                 if (favorite.mediaSnapshot.isNotEmpty &&
                     _visible(filterKeys, FavoriteTags.filmKey(favorite.mediaId)))
                   ListTile(

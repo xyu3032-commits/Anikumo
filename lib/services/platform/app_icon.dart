@@ -36,6 +36,8 @@ const List<AppIconVariant> kAppIconVariants = [
   AppIconVariant(id: 'sand', label: '暖沙', backgroundArgb: 0xFF8A6D4F),
   AppIconVariant(id: 'teal', label: '青碧', backgroundArgb: 0xFF0E5A56),
   AppIconVariant(id: 'crimson', label: '绯红', backgroundArgb: 0xFF7E1F2E),
+  AppIconVariant(id: 'ink', label: '墨黑', backgroundArgb: 0xFF111318),
+  AppIconVariant(id: 'sakura', label: '樱粉', backgroundArgb: 0xFF8E3A5B),
 ];
 
 /// Resolves a stored/unknown id to a known variant,
@@ -78,21 +80,29 @@ abstract final class AppIcon {
   }
 
   /// Switches the launcher icon. Returns true when the
-  /// native side applied it; the choice is persisted
-  /// either way so the settings page stays truthful
-  /// about what the user picked.
+  /// native side applied it. B375 (#7): the choice is
+  /// persisted only on success — persisting first left
+  /// the stored variant claiming an icon the launcher
+  /// never showed after a failed switch (the native
+  /// side rolls back to the previous alias).
   static Future<bool> setVariant(String id) async {
     final variant = appIconVariantById(id);
-    try {
-      await GStorage.putSetting(SettingsKeys.appIconVariant, variant.id);
-    } catch (_) {}
     if (!supported) return false;
     try {
       final ok = await _channel.invokeMethod<bool>(
         'setIcon',
         {'variant': variant.id},
       );
-      return ok ?? false;
+      if (ok != true) return false;
+      try {
+        await GStorage.putSetting(SettingsKeys.appIconVariant, variant.id);
+      } catch (e) {
+        // The icon did switch; currentVariantId reads
+        // the native state, so a stale stored value only
+        // affects the pre-query placeholder.
+        AnikumoLogger().w('AppIcon: persist variant failed', error: e);
+      }
+      return true;
     } catch (e) {
       AnikumoLogger().w('AppIcon: set icon failed', error: e);
       return false;

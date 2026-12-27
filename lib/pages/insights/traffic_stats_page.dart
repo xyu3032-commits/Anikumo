@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/network/traffic_stats.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 304 (#12): 流量用量 — per-day bars for the
@@ -32,7 +35,14 @@ class _TrafficStatsPageState extends State<TrafficStatsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('流量用量'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final buckets = TrafficStats.load();
     final now = DateTime.now();
     final days = trafficLastDays(buckets, now: now, days: _rangeDays);
@@ -175,6 +185,133 @@ class _TrafficStatsPageState extends State<TrafficStatsPage> {
                       ],
                     ),
                   ),
+                const SizedBox(height: 20),
+                // B363 (#59): monthly cap + per-source ranking.
+                Builder(
+                  builder: (context) {
+                    final capMb = readSettingOrDefault(
+                      SettingsKeys.trafficMonthlyCapMb,
+                    );
+                    final used = month.apiBytes + month.downloadBytes;
+                    final cap = trafficCapState(usedBytes: used, capMb: capMb);
+                    final ranking = trafficSourceRanking(buckets, now: now);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                S.t('本月流量上限'),
+                                style: theme.textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            DropdownButton<int>(
+                              value:
+                                  const [
+                                    0,
+                                    500,
+                                    1024,
+                                    2048,
+                                    5120,
+                                    10240,
+                                  ].contains(capMb)
+                                  ? capMb
+                                  : 0,
+                              items: [
+                                DropdownMenuItem(
+                                  value: 0,
+                                  child: Text(S.t('不设上限')),
+                                ),
+                                for (final mb in const [
+                                  500,
+                                  1024,
+                                  2048,
+                                  5120,
+                                  10240,
+                                ])
+                                  DropdownMenuItem(
+                                    value: mb,
+                                    child: Text(
+                                      mb >= 1024
+                                          ? '${(mb / 1024).toStringAsFixed(mb % 1024 == 0 ? 0 : 1)} GB'
+                                          : '$mb MB',
+                                    ),
+                                  ),
+                              ],
+                              onChanged: (value) async {
+                                if (value == null) return;
+                                await GStorage.putSetting(
+                                  SettingsKeys.trafficMonthlyCapMb,
+                                  value,
+                                );
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                          ],
+                        ),
+                        if (cap.state != TrafficCapState.none) ...[
+                          const SizedBox(height: 6),
+                          LinearProgressIndicator(
+                            value: cap.fraction.clamp(0, 1).toDouble(),
+                            color: cap.state == TrafficCapState.over
+                                ? theme.colorScheme.error
+                                : null,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            cap.state == TrafficCapState.over
+                                ? S.t('本月流量已超过上限')
+                                : cap.state == TrafficCapState.near
+                                ? S.t('本月流量已用超过八成')
+                                : S.f('本月已用 {}%', [
+                                    (cap.fraction * 100).round(),
+                                  ]),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: cap.state == TrafficCapState.over
+                                  ? theme.colorScheme.error
+                                  : theme.colorScheme.outline,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        Text(
+                          S.t('本月按来源排行'),
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        if (ranking.isEmpty)
+                          Text(
+                            S.t('还没有按来源的统计，之后的新流量会记在这里。'),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.outline,
+                            ),
+                          )
+                        else
+                          for (final row in ranking)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 3),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      row.source,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  Text(_formatBytes(row.bytes)),
+                                ],
+                              ),
+                            ),
+                      ],
+                    );
+                  },
+                ),
                 const SizedBox(height: 20),
                 Text(
                   S.t(

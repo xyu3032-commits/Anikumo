@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/display_enhance.dart';
+import 'package:anikumo/services/player/video_filters.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -267,18 +268,16 @@ class PlayerEnhance {
 
   /// Reads the stored profile.
   static Map<String, String> currentProperties() => buildProperties(
-        flags: {
-          for (final key in PlayerEnhanceKeys.flagKeys) key: _flag(key),
-        },
-        nums: {
-          for (final key in PlayerEnhanceKeys.numKeys)
-            key: _num(key, PlayerEnhanceKeys.numDefaults[key] ?? 0),
-        },
-        strs: {
-          for (final key in PlayerEnhanceKeys.strKeys)
-            key: _str(key, PlayerEnhanceKeys.strDefaults[key] ?? ''),
-        },
-      );
+    flags: {for (final key in PlayerEnhanceKeys.flagKeys) key: _flag(key)},
+    nums: {
+      for (final key in PlayerEnhanceKeys.numKeys)
+        key: _num(key, PlayerEnhanceKeys.numDefaults[key] ?? 0),
+    },
+    strs: {
+      for (final key in PlayerEnhanceKeys.strKeys)
+        key: _str(key, PlayerEnhanceKeys.strDefaults[key] ?? ''),
+    },
+  );
 
   /// Applies the stored profile to a freshly created player.
   static Future<void> applyTo(Player player) async {
@@ -287,6 +286,19 @@ class PlayerEnhance {
       if (platform is! NativePlayer) return;
       await platform.waitForPlayerInitialization;
       final props = currentProperties();
+      // B375: properties shared with the picture-filter
+      // preset are written as the merged value (preset +
+      // enhancement), so re-applying the profile — or
+      // turning an enhancement switch off — restores the
+      // preset's contribution instead of wiping it or
+      // leaving a stale enhancement value behind.
+      final overlap = <String, String>{
+        for (final key in VideoFilters.managedProperties)
+          if (props.containsKey(key)) key: props.remove(key)!,
+      };
+      props.addAll(
+        VideoFilters.mergedProperties(VideoFilters.loadDefault(), overlap),
+      );
       // Batch 114: filter chains leave the bulk pass — they are
       // applied per filter below so one filter the bundled build
       // doesn't know can no longer reject its siblings (or, for
@@ -322,9 +334,7 @@ class PlayerEnhance {
       // run last so they win over the legacy profile flags above.
       await DisplayEnhance.applyToPlayer(player);
       if (props.isNotEmpty) {
-        AnikumoLogger().i(
-          'PlayerEnhance: applied ${props.length} properties',
-        );
+        AnikumoLogger().i('PlayerEnhance: applied ${props.length} properties');
       }
     } catch (e) {
       AnikumoLogger().w('PlayerEnhance: apply failed', error: e);
@@ -343,10 +353,8 @@ class PlayerEnhance {
     String? chain, {
     String? baseline,
   }) async {
-    final filters = chain
-            ?.split(',')
-            .where((entry) => entry.isNotEmpty)
-            .toList() ??
+    final filters =
+        chain?.split(',').where((entry) => entry.isNotEmpty).toList() ??
         const <String>[];
     var start = 0;
     try {
@@ -359,10 +367,7 @@ class PlayerEnhance {
         await platform.setProperty(kind, '');
       }
     } catch (e) {
-      AnikumoLogger().w(
-        'PlayerEnhance: $kind chain reset rejected',
-        error: e,
-      );
+      AnikumoLogger().w('PlayerEnhance: $kind chain reset rejected', error: e);
     }
     for (final filter in filters.skip(start)) {
       try {
@@ -432,17 +437,36 @@ class PlayerEnhanceKeys {
   // compiled into the bundled libmpv, so the switches could never
   // do anything. Stored values for the old keys are inert leftovers.
   static const flagKeys = [
-    optDisplaySync, optInterpolation, optLowPowerDecode, optPrebuffer,
-    optReconnect, optSeekableCache, optDeband,
-    optSharpen, optFullRange, optHdrToneMap,
-    optDownmix, optBlendSubs, optFrameDrop,
-    optVideoQueue, optAudioQueue, optNetTimeout, optReadahead,
-    optSamplerate, optSwapchain, optFboFormat, optHrSeek,
-    featMirror, featLoopEpisode,
+    optDisplaySync,
+    optInterpolation,
+    optLowPowerDecode,
+    optPrebuffer,
+    optReconnect,
+    optSeekableCache,
+    optDeband,
+    optSharpen,
+    optFullRange,
+    optHdrToneMap,
+    optDownmix,
+    optBlendSubs,
+    optFrameDrop,
+    optVideoQueue,
+    optAudioQueue,
+    optNetTimeout,
+    optReadahead,
+    optSamplerate,
+    optSwapchain,
+    optFboFormat,
+    optHrSeek,
+    featMirror,
+    featLoopEpisode,
   ];
 
   static const numKeys = [
-    featAudioDelay, featSubDelay, featBrightness, featContrast,
+    featAudioDelay,
+    featSubDelay,
+    featBrightness,
+    featContrast,
     featSaturation,
   ];
 
@@ -455,8 +479,13 @@ class PlayerEnhanceKeys {
   };
 
   static const strKeys = [
-    featAspect, featRotate, featAudioTrack, featSubTrack,
-    featSecondSubTrack, featEqualizer, featChannelMode,
+    featAspect,
+    featRotate,
+    featAudioTrack,
+    featSubTrack,
+    featSecondSubTrack,
+    featEqualizer,
+    featChannelMode,
   ];
 
   static const strDefaults = <String, String>{

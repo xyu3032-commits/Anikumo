@@ -21,6 +21,7 @@ class GraphNode {
     required this.label,
     required this.kind,
     this.characterId = 0,
+    this.actorId = 0,
     this.relation = '',
     this.imageUrl = '',
   });
@@ -29,6 +30,9 @@ class GraphNode {
   final String label;
   final GraphNodeKind kind;
   final int characterId;
+
+  /// Bangumi person id for actor nodes (0 = unknown).
+  final int actorId;
   final String relation;
   final String imageUrl;
 }
@@ -96,6 +100,7 @@ CharacterGraph buildCharacterGraph({
             id: actorKey,
             label: actor.name,
             kind: GraphNodeKind.actor,
+            actorId: actor.id,
             imageUrl: actor.avator.grid,
           ),
         );

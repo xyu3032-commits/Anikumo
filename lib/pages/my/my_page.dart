@@ -5,6 +5,8 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/pages/menu/route_visibility.dart';
 import 'package:anikumo/pages/my/my_controller.dart';
 import 'package:anikumo/pages/my/my_space_view.dart';
+import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/notifications/notification_inbox.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -51,8 +53,42 @@ class _MyPageState extends State<MyPage> {
     }
   }
 
-  void _open(MyDestination destination) =>
-      context.pushNamed(switch (destination) {
+  // B372 (#28): guest mode toggles in place from My;
+  // B375: turning it OFF is verified (privacy PIN, or an
+  // explicit no-PIN warning) — anyone holding the phone
+  // must not simply tap it back off.
+  Future<void> _toggleGuestMode() async {
+    final current = PrivacyGate.guestMode;
+    if (current && !await confirmExitGuestMode(context)) return;
+    if (!mounted) return;
+    await PrivacyGate.setGuestMode(!current);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          !current ? S.t('访客模式已开启，历史与收藏已隐藏') : S.t('访客模式已关闭，已恢复显示'),
+        ),
+      ),
+    );
+    setState(() {});
+  }
+
+  void _open(MyDestination destination) {
+    // B375: personal entries are unreachable in guest mode
+    // even if a stale layout still shows them.
+    if (PrivacyGate.guestMode &&
+        const {
+          MyDestination.watchHeatmap,
+          MyDestination.moodDiary,
+          MyDestination.privacySpace,
+        }.contains(destination)) {
+      return;
+    }
+    if (destination == MyDestination.guestMode) {
+      _toggleGuestMode();
+      return;
+    }
+    context.pushNamed(switch (destination) {
         MyDestination.theme => '/settings/theme',
         MyDestination.player => '/settings/player',
         MyDestination.danmaku => '/settings/danmaku/',
@@ -68,6 +104,23 @@ class _MyPageState extends State<MyPage> {
         MyDestination.libraryHealth => '/tab/collect/health',
         MyDestination.watchRoom => '/social/watch-room',
         MyDestination.annualReport => '/tab/discover/annual-report',
+        MyDestination.weeklyDigest => '/tab/discover/weekly-digest',
+        MyDestination.quoteSearch => '/tab/discover/quote-search',
+        MyDestination.birthdays => '/tab/discover/birthdays',
+        MyDestination.catchupPlan => '/tab/discover/catchup-plan',
+        MyDestination.dailyPlan => '/tab/discover/daily-plan',
+        MyDestination.sceneMoments => '/tab/discover/scene-moments',
+        MyDestination.seasonReview => '/tab/discover/season-review',
+        MyDestination.ratingPrediction => '/tab/discover/rating-prediction',
+        MyDestination.abandonedWinback => '/tab/discover/abandoned-winback',
+        MyDestination.watchHeatmap => '/tab/discover/watch-heatmap',
+        MyDestination.moodDiary => '/tab/discover/mood-diary',
+        MyDestination.privacySpace => '/tab/discover/privacy-space',
+        MyDestination.guestMode => '/tab/discover/privacy-space',
+        MyDestination.carMode => '/tab/discover/car-mode',
+        MyDestination.migration => '/tab/discover/migration',
+        MyDestination.series => '/tab/discover/series',
+        MyDestination.seasonGuide => '/tab/discover/season-guide',
         MyDestination.videoWallpaper => '/tab/discover/video-wallpaper',
         MyDestination.traffic => '/insights/traffic',
         MyDestination.watchNotes => '/insights/notes',
@@ -79,6 +132,7 @@ class _MyPageState extends State<MyPage> {
         MyDestination.storage => '/settings/storage',
         MyDestination.about => '/settings/about/',
       });
+  }
 
   @override
   Widget build(BuildContext context) {

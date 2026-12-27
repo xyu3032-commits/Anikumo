@@ -16,6 +16,8 @@ import 'package:anikumo/services/liuguang/film_prefs.dart';
 import 'package:anikumo/utils/title_text.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/cross_zone/cross_zone_library.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/pages/popular/immersive_home_widgets.dart';
 import 'package:anikumo/bean/widget/zone_switcher.dart';
 import '../../utils/error_message.dart';
@@ -105,13 +107,21 @@ class _FilmHomeTabState extends State<FilmHomeTab> {
     // rebuilds the shelves right away.
     FilmHomeSources.revision.addListener(_onPinsChanged);
     _ensureLoaded(_kind);
+    PrivacySpace.revision.addListener(_reloadContinue);
+    PrivacyGate.guestRevision.addListener(_reloadContinue);
+    _reloadContinue();
+  }
+
+  void _reloadContinue() {
     CrossZoneLibrary.continueEntries().then((entries) {
       if (mounted) {
         setState(
-          () => _continueFilm = [
-            for (final e in entries)
-              if (e.zone == 'film') e,
-          ],
+          () => _continueFilm = PrivacyGate.guestMode
+              ? const []
+              : [
+                  for (final e in entries)
+                    if (e.zone == 'film') e,
+                ],
         );
       }
     });
@@ -128,6 +138,8 @@ class _FilmHomeTabState extends State<FilmHomeTab> {
   @override
   void dispose() {
     FilmHomeSources.revision.removeListener(_onPinsChanged);
+    PrivacySpace.revision.removeListener(_reloadContinue);
+    PrivacyGate.guestRevision.removeListener(_reloadContinue);
     VideoEngineService.instance.removeListener(_onRegistryChanged);
     _bannerTimer?.cancel();
     _bannerCtl?.dispose();
@@ -676,7 +688,33 @@ class _FilmHomeTabState extends State<FilmHomeTab> {
   }
 
   Widget _shelfView(BuildContext context) {
-    final shelf = _shelves[_kind];
+    final rawShelf = _shelves[_kind];
+    // B376: privacy-hidden works stay off the film
+    // shelf (banner + rails), not just favorites/history.
+    final hidden = PrivacySpace.hiddenChecker();
+    final shelf = rawShelf == null
+        ? null
+        : _Shelf(
+            banner: [
+              for (final item in rawShelf.banner)
+                if (!hidden('film:${item.id}')) item,
+            ],
+            rails: [
+              for (final rail in rawShelf.rails)
+                _Rail(
+                  rail.title,
+                  [
+                    for (final item in rail.items)
+                      if (!hidden('film:${item.id}')) item,
+                  ],
+                  genre: rail.genre,
+                  area: rail.area,
+                  year: rail.year,
+                ),
+            ],
+            sourceName: rawShelf.sourceName,
+            sourceId: rawShelf.sourceId,
+          );
     if (shelf == null) {
       if (_errors.containsKey(_kind)) {
         return FilmEmptyState(

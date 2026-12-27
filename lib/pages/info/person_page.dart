@@ -12,7 +12,10 @@ import 'package:anikumo/bean/widget/tonal_card.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/modules/characters/actor_item.dart';
 import 'package:anikumo/modules/person/person_full_item.dart';
+import 'package:anikumo/bean/dialog/dialog_helper.dart';
+import 'package:anikumo/pages/collect/collect_controller.dart';
 import 'package:anikumo/pages/info/character_page.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/social/person_follows.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -180,6 +183,12 @@ class _PersonPageState extends State<PersonPage> {
         name: _displayName,
         image: person.image,
         subjects: subjects,
+        // B365 (#65): classify studio / director / voice
+        // so the follow list can group them.
+        kind: classifyPersonFollowKind(
+          careers: person.careers,
+          subjects: subjects,
+        ),
       );
     }
     if (mounted) setState(() {});
@@ -315,10 +324,22 @@ class _PersonPageState extends State<PersonPage> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: const Icon(
-                      AnikumoIcons.chevron_right_rounded,
-                      size: 18,
-                    ),
+                    trailing: _collectedIds.contains(entry.id)
+                        ? const Icon(
+                            Icons.favorite_rounded,
+                            size: 18,
+                            color: Colors.pinkAccent,
+                          )
+                        : IconButton(
+                            tooltip: S.t('收藏到想看'),
+                            icon: const Icon(
+                              Icons.favorite_border_rounded,
+                              size: 20,
+                            ),
+                            onPressed: entry.id == 0 || _collectBusy
+                                ? null
+                                : () => _collectWorks([entry]),
+                          ),
                     onTap: entry.characterId == 0
                         ? null
                         : () => showAdaptiveBottomSheet<void>(
@@ -351,12 +372,69 @@ class _PersonPageState extends State<PersonPage> {
     );
   }
 
+  bool _collectBusy = false;
+
+  BangumiItem _itemFor(PersonSubjectEntry entry) => BangumiItem.fromJson({
+    'id': entry.id,
+    'type': entry.type == 0 ? 2 : entry.type,
+    'name': entry.name,
+    'name_cn': entry.nameCn,
+    'image': entry.image,
+    'rating': {
+      'rank': 0,
+      'score': 0.0,
+      'total': 0,
+      'count': <String, dynamic>{},
+    },
+  });
+
+  Set<int> get _collectedIds => {
+    for (final item in GStorage.collectibles.values) item.bangumiItem.id,
+  };
+
+  /// B364 (#64): one-tap collect as 想看 (type 2);
+  /// already-collected works keep their existing type.
+  Future<void> _collectWorks(List<PersonSubjectEntry> works) async {
+    if (_collectBusy) return;
+    if (works.isEmpty) {
+      AnikumoDialog.showToast(message: S.t('参与作品已全部收藏'));
+      return;
+    }
+    setState(() => _collectBusy = true);
+    var added = 0;
+    try {
+      final controller = inject<CollectController>();
+      for (final entry in works) {
+        await controller.addCollect(_itemFor(entry), type: 2);
+        added++;
+      }
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _collectBusy = false);
+    AnikumoDialog.showToast(
+      message: added > 0 ? S.f('已收藏 {} 部到「想看」', [added]) : S.t('收藏失败，请稍后再试'),
+    );
+  }
+
   Widget _subjectsSection() {
     final subjects = _subjects;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: 24),
+        if (subjects != null && subjects.isNotEmpty)
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: _collectBusy
+                  ? null
+                  : () => _collectWorks(
+                      collectablePersonWorks(subjects, _collectedIds),
+                    ),
+              icon: const Icon(Icons.favorite_border_rounded, size: 18),
+              label: Text(S.t('一键收藏全部到想看')),
+            ),
+          ),
         ContentSection(
           title: S.t('参与作品'),
           child: _sectionBody(
@@ -398,19 +476,7 @@ class _PersonPageState extends State<PersonPage> {
                         ? null
                         : () => context.pushNamed(
                             '/info/',
-                            arguments: BangumiItem.fromJson({
-                              'id': entry.id,
-                              'type': entry.type == 0 ? 2 : entry.type,
-                              'name': entry.name,
-                              'name_cn': entry.nameCn,
-                              'image': entry.image,
-                              'rating': {
-                                'rank': 0,
-                                'score': 0.0,
-                                'total': 0,
-                                'count': <String, dynamic>{},
-                              },
-                            }),
+                            arguments: _itemFor(entry),
                           ),
                   ),
               ],

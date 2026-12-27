@@ -15,6 +15,7 @@ import 'package:anikumo/services/network/proxy_utils.dart';
 import 'package:anikumo/services/network/system_proxy_service.dart';
 import 'package:anikumo/services/player/ab_loop.dart';
 import 'package:anikumo/services/player/audio_eq.dart';
+import 'package:anikumo/services/player/video_filters.dart';
 import 'package:anikumo/services/player/playback_cache_policy.dart';
 import 'package:anikumo/services/player/playback_tuner.dart';
 import 'package:anikumo/services/player/player_enhance.dart';
@@ -29,6 +30,7 @@ import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/utils/media.dart';
 import 'package:anikumo/services/platform/platform_environment_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/notifications/playback_dnd.dart';
 
 part 'player_playback_controller.g.dart';
 
@@ -114,12 +116,19 @@ abstract class _PlayerPlaybackController with Store {
   bool isBuffering = true;
   @observable
   bool completed = false;
+
   /// Batch 277 (#2): A-B segment loop points. Session
   /// state only; cleared on every episode init.
   @observable
   Duration? abLoopA;
   @observable
   Duration? abLoopB;
+
+  /// B368 (#1): A-B repeat target (0 = endless) and the
+  /// passes already seeked back. Plain fields: the panel
+  /// label refreshes off the observable points.
+  int abLoopRepeatTarget = 0;
+  int abLoopRepeatsDone = 0;
 
   @observable
   Duration currentPosition = Duration.zero;
@@ -162,6 +171,7 @@ abstract class _PlayerPlaybackController with Store {
     // an episode switch always drops them.
     abLoopA = null;
     abLoopB = null;
+    abLoopRepeatsDone = 0;
   }
 
   /// Batch 277 (#2): marks point A at the playhead.
@@ -184,6 +194,14 @@ abstract class _PlayerPlaybackController with Store {
   void clearAbLoop() {
     abLoopA = null;
     abLoopB = null;
+    abLoopRepeatsDone = 0;
+  }
+
+  /// B368 (#1): sets the repeat target (0 = endless) and
+  /// restarts the pass counter.
+  void setAbLoopRepeatTarget(int target) {
+    abLoopRepeatTarget = target < 0 ? 0 : target;
+    abLoopRepeatsDone = 0;
   }
 
   /// 本次会话是否从距结尾 [nearEndWatchedThreshold] 以内的位置起播。
@@ -210,8 +228,10 @@ abstract class _PlayerPlaybackController with Store {
       await player.play();
       startOffset = 0;
     } catch (e) {
-      AnikumoLogger()
-          .w('PlayerController: failed to restart from beginning', error: e);
+      AnikumoLogger().w(
+        'PlayerController: failed to restart from beginning',
+        error: e,
+      );
     }
   }
 
@@ -318,8 +338,9 @@ abstract class _PlayerPlaybackController with Store {
       GStorage.getSetting(SettingsKeys.defaultSuperResolutionMode),
     );
     hAenable = GStorage.getSetting(SettingsKeys.hAenable);
-    androidEnableOpenSLES =
-        GStorage.getSetting(SettingsKeys.androidEnableOpenSLES);
+    androidEnableOpenSLES = GStorage.getSetting(
+      SettingsKeys.androidEnableOpenSLES,
+    );
     hardwareDecoder = GStorage.getSetting(SettingsKeys.hardwareDecoder);
     autoPlay = GStorage.getSetting(SettingsKeys.autoPlay);
     playerDebugMode = GStorage.getSetting(SettingsKeys.playerDebugMode);
@@ -381,6 +402,12 @@ abstract class _PlayerPlaybackController with Store {
           voiceEnhance: VoiceEnhance.load(),
         ),
       );
+      // B369 (#7): saved picture filter preset.
+      await VideoFilters.applyToPlayer(
+        player,
+        VideoFilters.loadDefault(),
+        enhanceProperties: PlayerEnhance.currentProperties(),
+      );
       if (!isCurrentPlayer(player)) {
         return await _discardIfNotCurrent(candidate);
       }
@@ -426,7 +453,10 @@ abstract class _PlayerPlaybackController with Store {
         } else if (SystemProxyService.isActive) {
           final proxy = SystemProxyService.proxyFor('https');
           if (proxy != null) {
-            await pp.setProperty("http-proxy", 'http://${proxy.$1}:${proxy.$2}');
+            await pp.setProperty(
+              "http-proxy",
+              'http://${proxy.$1}:${proxy.$2}',
+            );
             if (!isCurrentPlayer(player)) {
               return await _discardIfNotCurrent(candidate);
             }
@@ -435,9 +465,7 @@ abstract class _PlayerPlaybackController with Store {
         }
       }
 
-      await player.setAudioTrack(
-        AudioTrack.auto(),
-      );
+      await player.setAudioTrack(AudioTrack.auto());
       if (!isCurrentPlayer(player)) {
         return await _discardIfNotCurrent(candidate);
       }
@@ -456,19 +484,15 @@ abstract class _PlayerPlaybackController with Store {
         PlaybackTunerSession.start(
           player: player,
           isCurrent: () => isCurrentPlayer(player),
-          onNotice: (message) =>
-              AnikumoDialog.showToast(message: message),
-          adaptCache:
-              PlayerEnhance.autoCacheSecsEnabled && !isLocalPlayback(),
+          onNotice: (message) => AnikumoDialog.showToast(message: message),
+          adaptCache: PlayerEnhance.autoCacheSecsEnabled && !isLocalPlayback(),
           dropGuard: PlayerEnhance.autoDropGuardEnabled,
           maxCacheIndex:
               GStorage.getSetting(SettingsKeys.bufferProfile) == 'saver'
-                  ? 1
-                  : 3,
-          vfChainActive:
-              PlayerEnhance.currentProperties().containsKey('vf'),
-          srActive: () =>
-              superResolutionMode != SuperResolutionMode.off,
+              ? 1
+              : 3,
+          vfChainActive: PlayerEnhance.currentProperties().containsKey('vf'),
+          srActive: () => superResolutionMode != SuperResolutionMode.off,
           baselineBytes: () => cachePolicy.bufferSize,
           capBytes: cachePolicy.bufferSize <= 4 * 1024 * 1024
               ? cachePolicy.bufferSize
@@ -490,8 +514,9 @@ abstract class _PlayerPlaybackController with Store {
 
       String? videoRenderer;
       if (Platform.isAndroid) {
-        final String androidVideoRenderer =
-            GStorage.getSetting(SettingsKeys.androidVideoRenderer);
+        final String androidVideoRenderer = GStorage.getSetting(
+          SettingsKeys.androidVideoRenderer,
+        );
 
         if (androidVideoRenderer == 'auto') {
           // Android 14 及以上使用基于 Vulkan 的 MPV GPU-NEXT 视频输出，着色器性能更好
@@ -549,16 +574,21 @@ abstract class _PlayerPlaybackController with Store {
           );
           if (actionableMessage != null) {
             AnikumoDialog.showToast(
-                message: actionableMessage, showActionButton: true);
+              message: actionableMessage,
+              showActionButton: true,
+            );
           } else if (showPlayerError) {
             AnikumoDialog.showToast(
-                message: S.f('播放器内部错误 {} {}', [event.toString(), videoUrl()]),
-                duration: const Duration(seconds: 5),
-                showActionButton: true);
+              message: S.f('播放器内部错误 {} {}', [event.toString(), videoUrl()]),
+              duration: const Duration(seconds: 5),
+              showActionButton: true,
+            );
           }
         }
-        AnikumoLogger().e('PlayerController: Player intent error ${videoUrl()}',
-            error: event);
+        AnikumoLogger().e(
+          'PlayerController: Player intent error ${videoUrl()}',
+          error: event,
+        );
       });
 
       if (superResolutionMode != SuperResolutionMode.off) {
@@ -576,8 +606,11 @@ abstract class _PlayerPlaybackController with Store {
       }
 
       await player.open(
-        Media(videoUrl(),
-            start: Duration(seconds: offset), httpHeaders: httpHeaders),
+        Media(
+          videoUrl(),
+          start: Duration(seconds: offset),
+          httpHeaders: httpHeaders,
+        ),
         play: autoPlay,
       );
       if (!isCurrentPlayer(player)) {
@@ -648,8 +681,10 @@ abstract class _PlayerPlaybackController with Store {
     try {
       mediaPlayer!.setRate(playerSpeed);
     } catch (e) {
-      AnikumoLogger()
-          .e('PlayerController: failed to set playback speed', error: e);
+      AnikumoLogger().e(
+        'PlayerController: failed to set playback speed',
+        error: e,
+      );
     }
   }
 
@@ -704,6 +739,8 @@ abstract class _PlayerPlaybackController with Store {
     }
     if (playing != state.playing) {
       playing = state.playing;
+      // B374 (#36): playback DND queue/flush transitions.
+      PlaybackDnd.setPlaying(state.playing);
     }
     if (isBuffering != state.buffering) {
       isBuffering = state.buffering;
@@ -724,13 +761,21 @@ abstract class _PlayerPlaybackController with Store {
     // point B, jump back to point A. Fires on the regular
     // 1-second state sync, which is precise enough for a
     // segment loop and costs nothing while unarmed.
-    final abTarget = abLoopSeekTarget(
+    final abAction = abLoopDecision(
       position: state.position,
       a: abLoopA,
       b: abLoopB,
+      repeatsDone: abLoopRepeatsDone,
+      repeatTarget: abLoopRepeatTarget,
     );
-    if (abTarget != null) {
-      unawaited(player.seek(abTarget).catchError((_) {}));
+    if (abAction == AbLoopAction.repeat) {
+      abLoopRepeatsDone++;
+      unawaited(player.seek(abLoopA!).catchError((_) {}));
+    } else if (abAction == AbLoopAction.finish) {
+      // Counted loop done: disarm, play on past B.
+      abLoopA = null;
+      abLoopB = null;
+      abLoopRepeatsDone = 0;
     }
   }
 

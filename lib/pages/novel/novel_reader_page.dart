@@ -12,6 +12,7 @@ import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_pla
 import '../../bean/dialog/dialog.dart';
 import '../../models/novel_item.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/accessibility.dart';
 import '../../services/novel/legado_http.dart';
 import '../../services/novel/legado_parse.dart';
 import '../../services/novel/moyuan_host.dart';
@@ -20,9 +21,11 @@ import '../../services/reader_chrome_prefs.dart';
 import '../../services/novel/novel_features.dart';
 import '../../services/novel/novel_reader_layout.dart';
 import '../../services/novel/novel_reader_themes.dart';
+import 'novel_layout_preset_sheet.dart';
 import '../../services/novel/novel_bookmarks.dart';
 import '../../services/novel/tts_presets.dart';
 import '../../services/novel/tts_service.dart';
+import '../../services/novel/tts_sleep.dart';
 import '../../services/player/audio_controller.dart';
 import '../../services/novel/novel_sources.dart';
 import '../../services/novel/novel_downloads.dart';
@@ -30,6 +33,7 @@ import '../../services/novel/novel_library.dart';
 import '../../services/novel/novel_stats.dart';
 import '../../services/storage/storage.dart';
 import 'novel_selection_sheet.dart';
+import 'package:anikumo/pages/reader/eye_care_widgets.dart';
 import 'novel_highlights_page.dart';
 import 'novel_fonts_page.dart';
 import 'novel_purification_page.dart';
@@ -63,6 +67,20 @@ typedef NovelReaderArgs = ({
 /// preview was served — the tail then explains that and
 /// offers the browser view instead of a warning alone.
 enum NovelChapterTail { none, complete, truncated, verification }
+
+/// B376: decode-width cap for in-chapter illustrations —
+/// screen width at device pixel ratio, bounded so a huge
+/// source image never allocates a full-size bitmap for a
+/// column-wide display.
+int _illustrationCacheWidth(BuildContext context) {
+  final width =
+      (MediaQuery.sizeOf(context).width *
+              MediaQuery.devicePixelRatioOf(context))
+          .round();
+  if (width < 720) return 720;
+  if (width > 1600) return 1600;
+  return width;
+}
 
 NovelChapterTail novelChapterTail({
   required bool hasContent,
@@ -219,10 +237,32 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
 
   Future<void> _readingTools(String action) async {
     _chromeTimer?.cancel();
+    // B364 (#62): layout presets apply in place.
+    if (action == 'presets') {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => Theme(
+          data: _chromeTheme,
+          child: NovelLayoutPresetSheet(
+            onApplied: () {
+              _reloadFont();
+              if (mounted) setState(() {});
+            },
+          ),
+        ),
+      );
+      if (mounted) _armChromeTimer();
+      return;
+    }
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => switch (action) {
           'fonts' => const NovelFontsPage(),
+          'eye' => Scaffold(
+            appBar: AppBar(title: Text(S.t('阅读护眼模式'))),
+            body: const SingleChildScrollView(child: EyeCareSettingsSection()),
+          ),
           'rules' => const NovelPurificationPage(),
           _ => NovelHighlightsPage(
             bookKey: _item.storageKey,
@@ -452,6 +492,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   // fires.
   bool _ttsSleepAfterChapter = false;
   Timer? _ttsSleepTimer;
+  // B353 (#19): when the sleep timer was armed, for the
+  // remaining-time label.
+  DateTime? _ttsSleepArmedAt;
+  String _ttsSleepMode = '';
 
   @override
   void dispose() {
@@ -518,6 +562,31 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       }
     }());
     _tts.speakParagraphs(paragraphs);
+    _armPersistedTtsSleep();
+  }
+
+  /// B353 (#19): re-arm the remembered sleep mode when
+  /// reading starts (only when nothing is armed yet).
+  void _armPersistedTtsSleep() {
+    if (_ttsSleepTimer != null || _ttsSleepAfterChapter) return;
+    final mode = TtsSleep.normalize(
+      GStorage.getSetting(SettingsKeys.novelTtsSleepMode),
+    );
+    if (mode.isNotEmpty) _applyTtsSleep(mode);
+  }
+
+  void _applyTtsSleep(String mode) {
+    _ttsSleepTimer?.cancel();
+    _ttsSleepTimer = null;
+    _ttsSleepMode = TtsSleep.normalize(mode);
+    _ttsSleepAfterChapter = TtsSleep.stopsAfterChapter(_ttsSleepMode);
+    _ttsSleepArmedAt = DateTime.now();
+    final minutes = TtsSleep.minutesOf(_ttsSleepMode);
+    if (minutes != null) {
+      _ttsSleepTimer = Timer(Duration(minutes: minutes), () {
+        if (mounted) _stopTts();
+      });
+    }
   }
 
   // Batch 270: media-session bridge for listening —
@@ -601,6 +670,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     _ttsSleepAfterChapter = false;
     _ttsSleepTimer?.cancel();
     _ttsSleepTimer = null;
+    _ttsSleepArmedAt = null;
+    _ttsSleepMode = '';
     _tts.stop();
   }
 
@@ -612,14 +683,24 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       builder: (ctx) => Theme(
         data: _chromeTheme,
         child: SimpleDialog(
-          title: Text(S.t('定时关闭朗读')),
+          title: Text(
+            _ttsSleepArmedAt != null &&
+                    TtsSleep.minutesOf(_ttsSleepMode) != null
+                ? S.f('定时关闭朗读（还剩 {} 分钟）', [
+                    TtsSleep.remainingMinutes(
+                      _ttsSleepMode,
+                      _ttsSleepArmedAt!,
+                      DateTime.now(),
+                    ),
+                  ])
+                : S.t('定时关闭朗读'),
+          ),
           children: [
             for (final (value, label) in [
               ('off', S.t('关闭定时')),
               ('chapter', S.t('读完本章停')),
-              ('15', S.t('15 分钟后停')),
-              ('30', S.t('30 分钟后停')),
-              ('60', S.t('60 分钟后停')),
+              for (final m in TtsSleep.minuteChoices)
+                ('$m', S.f('{} 分钟后停', [m])),
             ])
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(ctx, value),
@@ -630,15 +711,13 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       ),
     );
     if (choice == null || !mounted) return;
-    _ttsSleepTimer?.cancel();
-    _ttsSleepTimer = null;
-    _ttsSleepAfterChapter = choice == 'chapter';
-    final minutes = int.tryParse(choice);
-    if (minutes != null) {
-      _ttsSleepTimer = Timer(Duration(minutes: minutes), () {
-        if (mounted) _stopTts();
-      });
-    }
+    final mode = choice == 'off' ? '' : choice;
+    // B353 (#19): remember the pick as the default for
+    // the next listening session.
+    await GStorage.putSetting(SettingsKeys.novelTtsSleepMode, mode);
+    if (!mounted) return;
+    _applyTtsSleep(mode);
+    final minutes = TtsSleep.minutesOf(mode);
     setState(() {});
     AnikumoDialog.showToast(
       message: switch (choice) {
@@ -1051,7 +1130,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   Widget build(BuildContext context) {
     final baseTheme = Theme.of(context);
     final highlights = NovelHighlights.forBook(_item.storageKey);
-    final fontSize = GStorage.getSetting(SettingsKeys.novelFontSize);
+    // B363 (#60): reader's own font/line-height steps
+    // multiply the reader settings.
+    final fontSize = readerEffectiveFontSize(
+      GStorage.getSetting(SettingsKeys.novelFontSize),
+      GStorage.getSetting(SettingsKeys.readerFontScale),
+    );
     // Batch 235 （排版主题 pack): the chosen paper theme,
     // only while the pack is installed.
     final readerTheme = _readerTheme;
@@ -1062,9 +1146,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     // overrides — unset follows the theme preset (or
     // the built-in 1.75 / 14 px), so an untouched
     // install renders exactly as before.
-    final lineHeight = effectiveNovelLineHeight(
-      override: GStorage.getSetting(SettingsKeys.novelLineHeight),
-      preset: readerTheme?.lineHeight ?? 1.75,
+    final lineHeight = readerEffectiveLineHeight(
+      effectiveNovelLineHeight(
+        override: GStorage.getSetting(SettingsKeys.novelLineHeight),
+        preset: readerTheme?.lineHeight ?? 1.75,
+      ),
+      GStorage.getSetting(SettingsKeys.readerLineHeightScale),
     );
     final paragraphSpacing = effectiveNovelParagraphSpacing(
       GStorage.getSetting(SettingsKeys.novelParagraphSpacing),
@@ -1091,6 +1178,8 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                       ),
                       PopupMenuItem(value: 'rules', child: Text(S.t('小说净化规则'))),
                       PopupMenuItem(value: 'fonts', child: Text(S.t('小说正文字体'))),
+                      PopupMenuItem(value: 'eye', child: Text(S.t('阅读护眼模式'))),
+                      PopupMenuItem(value: 'presets', child: Text(S.t('排版预设'))),
                     ],
                   ),
                   IconButton(
@@ -1127,258 +1216,311 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 ],
               )
             : null,
-        body: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onTap: _toggleChrome,
-          child: _webViewMode && _webView != null
-              ? _webView!.build(context)
-              : _loading
-              ? const Center(child: CircularProgressIndicator())
-              : _errorText != null
-              // B346: scrollable — long errors + 3 actions
-              // overflowed landscape height in a fixed Column.
-              ? LayoutBuilder(
-                  builder: (context, constraints) => SingleChildScrollView(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        minHeight: constraints.maxHeight,
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          NovelErrorState(message: _errorText!, onRetry: _load),
-                          // Batch 197: a walled chapter with no
-                          // readable preview offers the
-                          // in-place solve here too.
-                          if (_verification != null)
-                            TextButton.icon(
-                              onPressed: _promptVerification,
-                              icon: const Icon(
-                                AnikumoIcons.password_rounded,
-                                size: 18,
-                              ),
-                              label: Text(S.t('输入验证码')),
-                            ),
-                          TextButton.icon(
-                            onPressed: () {
-                              _forcedWebViewIndex = _index;
-                              _load();
-                            },
-                            icon: const Icon(AnikumoIcons.public, size: 18),
-                            label: Text(S.t('用网页模式打开本章（图片章常用）')),
-                          ),
-                          TextButton.icon(
-                            onPressed: _switchingSource ? null : _switchSource,
-                            icon: const Icon(AnikumoIcons.swap_horiz, size: 18),
-                            label: Text(
-                              _switchingSource ? S.t('正在换源…') : S.t('换个书源继续读'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                )
-              // Batch 73: landscape/wide screens cap the
-              // reading column and center it — full-width
-              // lines at ~900dp are hard to track back
-              // across. Portrait phones are narrower than
-              // the cap and see no change.
-              : Center(
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 760),
-                    child: ListView.builder(
-                      // A fresh scrollable per chapter: the new
-                      // chapter always starts at the top.
-                      key: ValueKey(_index),
-                      controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
-                      // Batch 184: the tail exists only when the
-                      // chapter-end state says so (see
-                      // novelChapterTail) — never as an
-                      // unconditional +1.
-                      itemCount:
-                          _blocks.length +
-                          (novelChapterTail(
-                                    hasContent: novelBlocksHaveContent(_blocks),
-                                    possiblyTruncated: _possiblyTruncated,
-                                    verificationRequired: _verificationRequired,
-                                  ) ==
-                                  NovelChapterTail.none
-                              ? 0
-                              : 1),
-                      itemBuilder: (context, index) {
-                        if (index == _blocks.length) {
-                          final tail = novelChapterTail(
-                            hasContent: novelBlocksHaveContent(_blocks),
-                            possiblyTruncated: _possiblyTruncated,
-                            verificationRequired: _verificationRequired,
-                          );
-                          // Batch 195: a walled chapter's tail is
-                          // an explanation plus the way through —
-                          // the web view, where the site's check
-                          // can actually be completed.
-                          if (tail == NovelChapterTail.verification) {
-                            return Padding(
-                              padding: const EdgeInsets.only(top: 24),
-                              child: Column(
-                                children: [
-                                  Text(
-                                    S.t('— 源站要求完成验证后才能阅读全文 · 以上只是开头预览 —'),
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: theme.colorScheme.error,
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: _toggleChrome,
+                child: _webViewMode && _webView != null
+                    ? _webView!.build(context)
+                    : _loading
+                    ? const Center(child: CircularProgressIndicator())
+                    : _errorText != null
+                    // B346: scrollable — long errors + 3 actions
+                    // overflowed landscape height in a fixed Column.
+                    ? LayoutBuilder(
+                        builder: (context, constraints) =>
+                            SingleChildScrollView(
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minHeight: constraints.maxHeight,
+                                ),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    NovelErrorState(
+                                      message: _errorText!,
+                                      onRetry: _load,
                                     ),
-                                  ),
-                                  const SizedBox(height: 8),
-                                  // Batch 197: when the challenge
-                                  // has the image-code shape, the
-                                  // fastest way through is right
-                                  // here — no browser detour.
-                                  if (_verification != null)
+                                    // Batch 197: a walled chapter with no
+                                    // readable preview offers the
+                                    // in-place solve here too.
+                                    if (_verification != null)
+                                      TextButton.icon(
+                                        onPressed: _promptVerification,
+                                        icon: const Icon(
+                                          AnikumoIcons.password_rounded,
+                                          size: 18,
+                                        ),
+                                        label: Text(S.t('输入验证码')),
+                                      ),
                                     TextButton.icon(
-                                      onPressed: _promptVerification,
+                                      onPressed: () {
+                                        _forcedWebViewIndex = _index;
+                                        _load();
+                                      },
                                       icon: const Icon(
-                                        AnikumoIcons.password_rounded,
+                                        AnikumoIcons.public,
                                         size: 18,
                                       ),
-                                      label: Text(S.t('输入验证码')),
+                                      label: Text(S.t('用网页模式打开本章（图片章常用）')),
                                     ),
-                                  TextButton.icon(
-                                    onPressed: () {
-                                      _forcedWebViewIndex = _index;
-                                      _load();
-                                    },
-                                    icon: const Icon(
-                                      AnikumoIcons.public,
-                                      size: 18,
+                                    TextButton.icon(
+                                      onPressed: _switchingSource
+                                          ? null
+                                          : _switchSource,
+                                      icon: const Icon(
+                                        AnikumoIcons.swap_horiz,
+                                        size: 18,
+                                      ),
+                                      label: Text(
+                                        _switchingSource
+                                            ? S.t('正在换源…')
+                                            : S.t('换个书源继续读'),
+                                      ),
                                     ),
-                                    label: Text(S.t('在网页中打开本章完成验证')),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            );
-                          }
-                          final truncated = tail == NovelChapterTail.truncated;
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 24),
-                            child: Column(
-                              children: [
-                                Center(
-                                  child: Text(
-                                    truncated
-                                        ? S.t('— 内容可能不完整 · 源站分页未取完 —')
-                                        : novelChapterIsImageOnly(_blocks)
-                                        ? S.t('— 本章由源站以图片形式提供 —')
-                                        : S.t('— 本章完 —'),
-                                    style: theme.textTheme.bodySmall?.copyWith(
-                                      color: truncated
-                                          ? theme.colorScheme.error
-                                          : theme.colorScheme.outline,
+                            ),
+                      )
+                    // Batch 73: landscape/wide screens cap the
+                    // reading column and center it — full-width
+                    // lines at ~900dp are hard to track back
+                    // across. Portrait phones are narrower than
+                    // the cap and see no change.
+                    : Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 760),
+                          child: ListView.builder(
+                            // A fresh scrollable per chapter: the new
+                            // chapter always starts at the top.
+                            key: ValueKey(_index),
+                            controller: _scrollController,
+                            padding: const EdgeInsets.fromLTRB(20, 12, 20, 40),
+                            // Batch 184: the tail exists only when the
+                            // chapter-end state says so (see
+                            // novelChapterTail) — never as an
+                            // unconditional +1.
+                            itemCount:
+                                _blocks.length +
+                                (novelChapterTail(
+                                          hasContent: novelBlocksHaveContent(
+                                            _blocks,
+                                          ),
+                                          possiblyTruncated: _possiblyTruncated,
+                                          verificationRequired:
+                                              _verificationRequired,
+                                        ) ==
+                                        NovelChapterTail.none
+                                    ? 0
+                                    : 1),
+                            itemBuilder: (context, index) {
+                              if (index == _blocks.length) {
+                                final tail = novelChapterTail(
+                                  hasContent: novelBlocksHaveContent(_blocks),
+                                  possiblyTruncated: _possiblyTruncated,
+                                  verificationRequired: _verificationRequired,
+                                );
+                                // Batch 195: a walled chapter's tail is
+                                // an explanation plus the way through —
+                                // the web view, where the site's check
+                                // can actually be completed.
+                                if (tail == NovelChapterTail.verification) {
+                                  return Padding(
+                                    padding: const EdgeInsets.only(top: 24),
+                                    child: Column(
+                                      children: [
+                                        Text(
+                                          S.t('— 源站要求完成验证后才能阅读全文 · 以上只是开头预览 —'),
+                                          textAlign: TextAlign.center,
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: theme.colorScheme.error,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                        // Batch 197: when the challenge
+                                        // has the image-code shape, the
+                                        // fastest way through is right
+                                        // here — no browser detour.
+                                        if (_verification != null)
+                                          TextButton.icon(
+                                            onPressed: _promptVerification,
+                                            icon: const Icon(
+                                              AnikumoIcons.password_rounded,
+                                              size: 18,
+                                            ),
+                                            label: Text(S.t('输入验证码')),
+                                          ),
+                                        TextButton.icon(
+                                          onPressed: () {
+                                            _forcedWebViewIndex = _index;
+                                            _load();
+                                          },
+                                          icon: const Icon(
+                                            AnikumoIcons.public,
+                                            size: 18,
+                                          ),
+                                          label: Text(S.t('在网页中打开本章完成验证')),
+                                        ),
+                                      ],
                                     ),
+                                  );
+                                }
+                                final truncated =
+                                    tail == NovelChapterTail.truncated;
+                                return Padding(
+                                  padding: const EdgeInsets.only(top: 24),
+                                  child: Column(
+                                    children: [
+                                      Center(
+                                        child: Text(
+                                          truncated
+                                              ? S.t('— 内容可能不完整 · 源站分页未取完 —')
+                                              : novelChapterIsImageOnly(_blocks)
+                                              ? S.t('— 本章由源站以图片形式提供 —')
+                                              : S.t('— 本章完 —'),
+                                          style: theme.textTheme.bodySmall
+                                              ?.copyWith(
+                                                color: truncated
+                                                    ? theme.colorScheme.error
+                                                    : theme.colorScheme.outline,
+                                              ),
+                                        ),
+                                      ),
+                                      // Batch 200: a short chapter can
+                                      // also be a wall the engine could
+                                      // not describe (its form matched
+                                      // nothing) — give the truncated
+                                      // tail the same way through as the
+                                      // verification tail: the web view,
+                                      // whose cookies sync back on exit.
+                                      if (truncated) ...[
+                                        const SizedBox(height: 8),
+                                        TextButton.icon(
+                                          onPressed: () {
+                                            _forcedWebViewIndex = _index;
+                                            _load();
+                                          },
+                                          icon: const Icon(
+                                            AnikumoIcons.public,
+                                            size: 18,
+                                          ),
+                                          label: Text(S.t('在网页中打开本章')),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                );
+                              }
+                              final block = _blocks[index];
+                              return switch (block) {
+                                NovelTextBlock(:final text) => Padding(
+                                  padding: EdgeInsets.only(
+                                    bottom: paragraphSpacing,
+                                  ),
+                                  // Only an actively selected paragraph creates an overlay.
+                                  child: _paragraph(
+                                    index,
+                                    text,
+                                    theme.textTheme.bodyLarge?.copyWith(
+                                      fontSize: fontSize,
+                                      height: lineHeight,
+                                      color: readerTheme?.foreground,
+                                      fontFamily: _fontFamily,
+                                    ),
+                                    highlights,
                                   ),
                                 ),
-                                // Batch 200: a short chapter can
-                                // also be a wall the engine could
-                                // not describe (its form matched
-                                // nothing) — give the truncated
-                                // tail the same way through as the
-                                // verification tail: the web view,
-                                // whose cookies sync back on exit.
-                                if (truncated) ...[
-                                  const SizedBox(height: 8),
-                                  TextButton.icon(
-                                    onPressed: () {
-                                      _forcedWebViewIndex = _index;
-                                      _load();
-                                    },
-                                    icon: const Icon(
-                                      AnikumoIcons.public,
-                                      size: 18,
+                                NovelImageBlock(:final url, :final headers) =>
+                                  Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom: paragraphSpacing,
                                     ),
-                                    label: Text(S.t('在网页中打开本章')),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          );
-                        }
-                        final block = _blocks[index];
-                        return switch (block) {
-                          NovelTextBlock(:final text) => Padding(
-                            padding: EdgeInsets.only(bottom: paragraphSpacing),
-                            // Only an actively selected paragraph creates an overlay.
-                            child: _paragraph(
-                              index,
-                              text,
-                              theme.textTheme.bodyLarge?.copyWith(
-                                fontSize: fontSize,
-                                height: lineHeight,
-                                color: readerTheme?.foreground,
-                                fontFamily: _fontFamily,
-                              ),
-                              highlights,
-                            ),
-                          ),
-                          NovelImageBlock(:final url, :final headers) =>
-                            Padding(
-                              padding: EdgeInsets.only(
-                                bottom: paragraphSpacing,
-                              ),
-                              child: url.startsWith('file://')
-                                  ? Image.file(
-                                      File(url.substring('file://'.length)),
-                                      fit: BoxFit.fitWidth,
-                                      errorBuilder: (context, _, _) =>
-                                          const SizedBox(
-                                            height: 120,
-                                            child: Center(
-                                              child: Icon(
-                                                AnikumoIcons
-                                                    .broken_image_outlined,
-                                              ),
+                                    child: url.startsWith('file://')
+                                        ? Image.file(
+                                            File(
+                                              url.substring('file://'.length),
                                             ),
+                                            // B376: illustrations
+                                            // display column-wide;
+                                            // cap the decode at
+                                            // screen width x dpr
+                                            // (max 1600) instead of
+                                            // the source's full size.
+                                            cacheWidth: _illustrationCacheWidth(
+                                              context,
+                                            ),
+                                            fit: BoxFit.fitWidth,
+                                            errorBuilder: (context, _, _) =>
+                                                const SizedBox(
+                                                  height: 120,
+                                                  child: Center(
+                                                    child: Icon(
+                                                      AnikumoIcons
+                                                          .broken_image_outlined,
+                                                    ),
+                                                  ),
+                                                ),
+                                          )
+                                        : CachedNetworkImage(
+                                            imageUrl: url,
+                                            // Batch 252: completed
+                                            // headers (UA / chapter
+                                            // Referer / jar cookies)
+                                            // — see
+                                            // novelImageRequestHeaders.
+                                            httpHeaders:
+                                                novelImageRequestHeaders(
+                                                  blockHeaders: headers,
+                                                  sourceHeaders:
+                                                      NovelApi.headersFor(
+                                                        _item,
+                                                      ),
+                                                  chapterUrl: _chapter.url,
+                                                  imageUrl: url,
+                                                  cookieHeader:
+                                                      novelCookieHeaderFor(url),
+                                                ),
+                                            fit: BoxFit.fitWidth,
+                                            // B376: see the
+                                            // file:// branch above.
+                                            memCacheWidth:
+                                                _illustrationCacheWidth(
+                                                  context,
+                                                ),
+                                            placeholder: (context, _) =>
+                                                Container(
+                                                  height: 180,
+                                                  color: theme
+                                                      .colorScheme
+                                                      .surfaceContainerHighest,
+                                                ),
+                                            errorWidget: (context, _, _) =>
+                                                Container(
+                                                  height: 120,
+                                                  color: theme
+                                                      .colorScheme
+                                                      .surfaceContainerHighest,
+                                                  child: const Icon(
+                                                    AnikumoIcons
+                                                        .broken_image_outlined,
+                                                  ),
+                                                ),
                                           ),
-                                    )
-                                  : CachedNetworkImage(
-                                      imageUrl: url,
-                                      // Batch 252: completed
-                                      // headers (UA / chapter
-                                      // Referer / jar cookies)
-                                      // — see
-                                      // novelImageRequestHeaders.
-                                      httpHeaders: novelImageRequestHeaders(
-                                        blockHeaders: headers,
-                                        sourceHeaders: NovelApi.headersFor(
-                                          _item,
-                                        ),
-                                        chapterUrl: _chapter.url,
-                                        imageUrl: url,
-                                        cookieHeader: novelCookieHeaderFor(url),
-                                      ),
-                                      fit: BoxFit.fitWidth,
-                                      placeholder: (context, _) => Container(
-                                        height: 180,
-                                        color: theme
-                                            .colorScheme
-                                            .surfaceContainerHighest,
-                                      ),
-                                      errorWidget: (context, _, _) => Container(
-                                        height: 120,
-                                        color: theme
-                                            .colorScheme
-                                            .surfaceContainerHighest,
-                                        child: const Icon(
-                                          AnikumoIcons.broken_image_outlined,
-                                        ),
-                                      ),
-                                    ),
-                            ),
-                        };
-                      },
-                    ),
-                  ),
-                ),
+                                  ),
+                              };
+                            },
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+            // B359 (#41): eye-care warm/dim overlay.
+            const EyeCareOverlay(),
+          ],
         ),
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,

@@ -40,13 +40,15 @@ class SkipLibraryEntry {
         int.tryParse(json['id']?.toString() ?? '');
     if (id == null || id <= 0) return null;
     int clampSeconds(Object? value) =>
-        ((value as num?)?.toInt() ?? 0).clamp(0, SkipSettings.maxSeconds);
+        ((value is num ? value.toInt() : 0)).clamp(0, SkipSettings.maxSeconds);
     return SkipLibraryEntry(
       bangumiId: id,
       title: json['title']?.toString() ?? '',
       opSeconds: clampSeconds(json['op']),
       edSeconds: clampSeconds(json['ed']),
-      updatedAtMs: (json['updatedAt'] as num?)?.toInt() ?? 0,
+      updatedAtMs: json['updatedAt'] is num
+          ? (json['updatedAt'] as num).toInt()
+          : 0,
     );
   }
 }
@@ -59,39 +61,70 @@ class SkipLibrary {
   // ---- pure codecs (unit-tested) ----
 
   /// Title sidecar: bangumiId -> {title, updatedAt}.
-  static Map<int, ({String title, int updatedAtMs})> decodeTitles(String raw) {
-    if (raw.isEmpty) return {};
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return {};
-      final result = <int, ({String title, int updatedAtMs})>{};
-      for (final entry in decoded.entries) {
-        final id = int.tryParse(entry.key.toString());
-        final value = entry.value;
-        if (id == null || value is! Map) continue;
-        result[id] = (
-          title: value['title']?.toString() ?? '',
-          updatedAtMs: (value['updatedAt'] as num?)?.toInt() ?? 0,
-        );
-      }
-      return result;
-    } catch (_) {
-      return {};
+  /// B375: bad rows are isolated into the rich result's
+  /// badRows and preserved verbatim on rewrite; a wholly
+  /// unreadable document is flagged corrupt.
+  static ({
+    Map<int, ({String title, int updatedAtMs})> titles,
+    Map<String, dynamic> badRows,
+    bool corrupt,
+  })
+  decodeTitlesRich(String raw) {
+    final titles = <int, ({String title, int updatedAtMs})>{};
+    final badRows = <String, dynamic>{};
+    if (raw.trim().isEmpty) {
+      return (titles: titles, badRows: badRows, corrupt: false);
     }
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      return (titles: titles, badRows: badRows, corrupt: true);
+    }
+    if (decoded is! Map) {
+      return (titles: titles, badRows: badRows, corrupt: true);
+    }
+    for (final entry in decoded.entries) {
+      final key = entry.key.toString();
+      final id = int.tryParse(key);
+      final value = entry.value;
+      if (id == null || value is! Map) {
+        badRows[key] = value;
+        continue;
+      }
+      final updatedAt = value['updatedAt'];
+      if (updatedAt != null && updatedAt is! num) {
+        badRows[key] = value;
+        continue;
+      }
+      titles[id] = (
+        title: value['title']?.toString() ?? '',
+        updatedAtMs: (updatedAt as num?)?.toInt() ?? 0,
+      );
+    }
+    return (titles: titles, badRows: badRows, corrupt: false);
+  }
+
+  static Map<int, ({String title, int updatedAtMs})> decodeTitles(String raw) =>
+      decodeTitlesRich(raw).titles;
+
+  static String encodeTitlesRich(
+    Map<int, ({String title, int updatedAtMs})> titles,
+    Map<String, dynamic> badRows,
+  ) {
+    return jsonEncode({
+      for (final e in badRows.entries) e.key: e.value,
+      for (final e in titles.entries)
+        e.key.toString(): {
+          'title': e.value.title,
+          'updatedAt': e.value.updatedAtMs,
+        },
+    });
   }
 
   static String encodeTitles(
     Map<int, ({String title, int updatedAtMs})> titles,
-  ) {
-    return jsonEncode(
-      titles.map(
-        (id, meta) => MapEntry(id.toString(), {
-          'title': meta.title,
-          'updatedAt': meta.updatedAtMs,
-        }),
-      ),
-    );
-  }
+  ) => encodeTitlesRich(titles, const {});
 
   /// Joins overrides with the title sidecar, newest first. Works
   /// marked before titles existed show an empty title.
@@ -170,26 +203,52 @@ class SkipLibrary {
     );
   }
 
-  static Future<void> _persist(List<SkipLibraryEntry> entries) async {
+  /// Rewrites both stores from [entries]. B375: rows
+  /// whose lengths did not change keep their provenance
+  /// (a learned/unset end must not silently become a
+  /// manual mark just because another work was edited),
+  /// bad rows survive verbatim, and a corrupt store is
+  /// never clobbered. Returns false when nothing was
+  /// written because a store was unreadable.
+  static Future<bool> _persist(List<SkipLibraryEntry> entries) async {
+    final overrides = SkipSettings.decodeOverridesRich(
+      GStorage.getSetting(SettingsKeys.skipMemoryJson),
+    );
+    final titles = decodeTitlesRich(
+      GStorage.getSetting(SettingsKeys.skipLibraryTitlesJson),
+    );
+    if (overrides.corrupt || titles.corrupt) return false;
+    final nextOverrides = <int, SkipOverride>{};
+    final nextTitles = <int, ({String title, int updatedAtMs})>{};
+    for (final e in entries) {
+      final existing = overrides.entries[e.bangumiId];
+      final unchanged =
+          existing != null &&
+          existing.opSeconds == e.opSeconds &&
+          existing.edSeconds == e.edSeconds;
+      nextOverrides[e.bangumiId] = SkipOverride(
+        opSeconds: e.opSeconds,
+        edSeconds: e.edSeconds,
+        opSource: unchanged ? existing.opSource : SkipMarkSource.manual,
+        edSource: unchanged ? existing.edSource : SkipMarkSource.manual,
+      );
+      nextTitles[e.bangumiId] = (title: e.title, updatedAtMs: e.updatedAtMs);
+    }
     await GStorage.putSetting(
       SettingsKeys.skipMemoryJson,
-      SkipSettings.encodeOverrides({
-        for (final e in entries)
-          e.bangumiId: (opSeconds: e.opSeconds, edSeconds: e.edSeconds),
-      }),
+      SkipSettings.encodeOverridesRich(nextOverrides, overrides.badRows),
     );
     await GStorage.putSetting(
       SettingsKeys.skipLibraryTitlesJson,
-      encodeTitles({
-        for (final e in entries)
-          e.bangumiId: (title: e.title, updatedAtMs: e.updatedAtMs),
-      }),
+      encodeTitlesRich(nextTitles, titles.badRows),
     );
+    return true;
   }
 
-  /// Records (or updates) the mark for one work. Called from the
-  /// player sheet and the library editor; playback of the same
-  /// work then applies it automatically via [SkipSettings].
+  /// Records (or updates) the manual mark for one work.
+  /// Called from the player sheet and the library editor;
+  /// playback of the same work then applies it
+  /// automatically via [SkipSettings].
   static Future<void> upsert({
     required int bangumiId,
     required String title,
@@ -211,6 +270,135 @@ class SkipLibrary {
     await _persist(list);
   }
 
+  /// B375: records one learned end (B368) without
+  /// touching the other end or the global default.
+  /// Returns false — and writes nothing — when that end
+  /// already carries a manual mark (learning never
+  /// overwrites the user), when the learned value is
+  /// effectively the one already stored (the auto-skip
+  /// seek itself must not re-teach every episode), or
+  /// when a store is corrupt.
+  static Future<bool> upsertLearned({
+    required int bangumiId,
+    required String title,
+    int? opSeconds,
+    int? edSeconds,
+    int? nowMs,
+  }) async {
+    if (opSeconds == null && edSeconds == null) return false;
+    final overrides = SkipSettings.decodeOverridesRich(
+      GStorage.getSetting(SettingsKeys.skipMemoryJson),
+    );
+    final titles = decodeTitlesRich(
+      GStorage.getSetting(SettingsKeys.skipLibraryTitlesJson),
+    );
+    if (overrides.corrupt || titles.corrupt) return false;
+    final existing = overrides.entries[bangumiId];
+    bool blocked(int? learned, int? stored, SkipMarkSource? source) {
+      if (learned == null) return false;
+      if (source == SkipMarkSource.manual) return true;
+      if (source == SkipMarkSource.learned &&
+          stored != null &&
+          (learned - stored).abs() <= 2) {
+        return true;
+      }
+      return false;
+    }
+
+    if (blocked(opSeconds, existing?.opSeconds, existing?.opSource) ||
+        blocked(edSeconds, existing?.edSeconds, existing?.edSource)) {
+      return false;
+    }
+    final nextOverrides = {...overrides.entries};
+    nextOverrides[bangumiId] = SkipOverride(
+      opSeconds: (opSeconds ?? existing?.opSeconds ?? 0).clamp(
+        0,
+        SkipSettings.maxSeconds,
+      ),
+      edSeconds: (edSeconds ?? existing?.edSeconds ?? 0).clamp(
+        0,
+        SkipSettings.maxSeconds,
+      ),
+      opSource: opSeconds != null
+          ? SkipMarkSource.learned
+          : existing?.opSource ?? SkipMarkSource.unset,
+      edSource: edSeconds != null
+          ? SkipMarkSource.learned
+          : existing?.edSource ?? SkipMarkSource.unset,
+    );
+    final nextTitles = {...titles.titles};
+    nextTitles[bangumiId] = (
+      title: title,
+      updatedAtMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    await GStorage.putSetting(
+      SettingsKeys.skipMemoryJson,
+      SkipSettings.encodeOverridesRich(nextOverrides, overrides.badRows),
+    );
+    await GStorage.putSetting(
+      SettingsKeys.skipLibraryTitlesJson,
+      encodeTitlesRich(nextTitles, titles.badRows),
+    );
+    return true;
+  }
+
+  /// B376 (M4): records only the ends the user actually
+  /// changed in the player skip sheet (null = untouched).
+  /// The untouched end keeps its stored value/source —
+  /// or stays [SkipMarkSource.unset] so it keeps
+  /// following the global default instead of freezing
+  /// today's default into a manual mark. Returns false
+  /// when nothing was written (no changed end, or a
+  /// corrupt store).
+  static Future<bool> upsertManualEnds({
+    required int bangumiId,
+    required String title,
+    int? opSeconds,
+    int? edSeconds,
+    int? nowMs,
+  }) async {
+    if (opSeconds == null && edSeconds == null) return false;
+    final overrides = SkipSettings.decodeOverridesRich(
+      GStorage.getSetting(SettingsKeys.skipMemoryJson),
+    );
+    final titles = decodeTitlesRich(
+      GStorage.getSetting(SettingsKeys.skipLibraryTitlesJson),
+    );
+    if (overrides.corrupt || titles.corrupt) return false;
+    final existing = overrides.entries[bangumiId];
+    final nextOverrides = {...overrides.entries};
+    nextOverrides[bangumiId] = SkipOverride(
+      opSeconds: (opSeconds ?? existing?.opSeconds ?? 0).clamp(
+        0,
+        SkipSettings.maxSeconds,
+      ),
+      edSeconds: (edSeconds ?? existing?.edSeconds ?? 0).clamp(
+        0,
+        SkipSettings.maxSeconds,
+      ),
+      opSource: opSeconds != null
+          ? SkipMarkSource.manual
+          : existing?.opSource ?? SkipMarkSource.unset,
+      edSource: edSeconds != null
+          ? SkipMarkSource.manual
+          : existing?.edSource ?? SkipMarkSource.unset,
+    );
+    final nextTitles = {...titles.titles};
+    nextTitles[bangumiId] = (
+      title: title,
+      updatedAtMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+    );
+    await GStorage.putSetting(
+      SettingsKeys.skipMemoryJson,
+      SkipSettings.encodeOverridesRich(nextOverrides, overrides.badRows),
+    );
+    await GStorage.putSetting(
+      SettingsKeys.skipLibraryTitlesJson,
+      encodeTitlesRich(nextTitles, titles.badRows),
+    );
+    return true;
+  }
+
   static Future<void> remove(int bangumiId) async {
     await _persist(entries()..removeWhere((e) => e.bangumiId == bangumiId));
   }
@@ -222,7 +410,7 @@ class SkipLibrary {
   static Future<int> importJson(String raw) async {
     final incoming = decodeExport(raw);
     if (incoming.isEmpty) return 0;
-    await _persist(mergeEntries(entries(), incoming));
-    return incoming.length;
+    final saved = await _persist(mergeEntries(entries(), incoming));
+    return saved ? incoming.length : 0;
   }
 }

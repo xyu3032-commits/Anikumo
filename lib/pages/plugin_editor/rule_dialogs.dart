@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/loading_indicator.dart';
 import 'package:anikumo/pages/plugin_editor/rule_management_widgets.dart';
+import 'package:anikumo/pages/plugin_editor/rule_sandbox_dialog.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/plugin/plugin_import_parser.dart';
@@ -34,19 +35,19 @@ Future<RuleAddSource?> showRuleAddDialog(BuildContext context) =>
                   RuleAddSource.clipboard,
                   AnikumoIcons.content_paste_rounded,
                   '从剪贴板导入',
-                  '粘贴规则链接或 JSON'
+                  '粘贴规则链接或 JSON',
                 ),
                 (
                   RuleAddSource.file,
                   AnikumoIcons.file_open_outlined,
                   '从文件导入',
-                  '读取本地 JSON 规则文件'
+                  '读取本地 JSON 规则文件',
                 ),
                 (
                   RuleAddSource.create,
                   AnikumoIcons.edit_note_rounded,
                   '新建规则',
-                  '从模板开始编写'
+                  '从模板开始编写',
                 ),
               ])
                 Padding(
@@ -60,8 +61,10 @@ Future<RuleAddSource?> showRuleAddDialog(BuildContext context) =>
                       leading: Icon(option.$2, color: colors.onSurfaceVariant),
                       title: Text(S.t(option.$3)),
                       subtitle: Text(S.t(option.$4)),
-                      trailing:
-                          const Icon(AnikumoIcons.arrow_forward_rounded, size: 20),
+                      trailing: const Icon(
+                        AnikumoIcons.arrow_forward_rounded,
+                        size: 20,
+                      ),
                       onTap: () => Navigator.of(context).pop(option.$1),
                     ),
                   ),
@@ -70,39 +73,48 @@ Future<RuleAddSource?> showRuleAddDialog(BuildContext context) =>
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(S.t('取消'))),
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(S.t('取消')),
+            ),
           ],
         );
       },
     );
 
 Future<bool> confirmRuleDeletion(
-        BuildContext context, Set<String> names) async =>
+  BuildContext context,
+  Set<String> names,
+) async =>
     await AnikumoDialog.show<bool>(
       context: context,
       builder: (context) => _RuleDialog(
-        title: names.length == 1 ? S.t('删除这条规则？') : S.f('删除 {} 条规则？', [names.length]),
+        title: names.length == 1
+            ? S.t('删除这条规则？')
+            : S.f('删除 {} 条规则？', [names.length]),
         icon: AnikumoIcons.delete_outline_rounded,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(names.take(5).join('、') + (names.length > 5 ? S.t(' 等') : ''),
-                style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              names.take(5).join('、') + (names.length > 5 ? S.t(' 等') : ''),
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
             const SizedBox(height: 12),
             Text(S.t('删除后将不再使用这些来源搜索番剧。你可以稍后重新导入规则。')),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.of(context).pop(false),
-              child: Text(S.t('保留'))),
+            onPressed: () => Navigator.of(context).pop(false),
+            child: Text(S.t('保留')),
+          ),
           FilledButton(
             style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
-                minimumSize: const Size(88, 48)),
+              backgroundColor: Theme.of(context).colorScheme.error,
+              foregroundColor: Theme.of(context).colorScheme.onError,
+              minimumSize: const Size(88, 48),
+            ),
             onPressed: () => Navigator.of(context).pop(true),
             child: Text(S.t('删除')),
           ),
@@ -129,23 +141,26 @@ Future<void> showRuleShareDialog(BuildContext context, Plugin plugin) async {
           Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.surfaceContainerLow,
-                borderRadius: BorderRadius.circular(16)),
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(16),
+            ),
             constraints: const BoxConstraints(maxHeight: 180),
             child: SingleChildScrollView(
-              child: SelectableText(link,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(fontFamily: 'monospace')),
+              child: SelectableText(
+                link,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(fontFamily: 'monospace'),
+              ),
             ),
           ),
         ],
       ),
       actions: [
         TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: Text(S.t('关闭'))),
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(S.t('关闭')),
+        ),
         FilledButton.icon(
           icon: const Icon(AnikumoIcons.copy_rounded, size: 18),
           label: Text(S.t('复制链接')),
@@ -157,7 +172,10 @@ Future<void> showRuleShareDialog(BuildContext context, Plugin plugin) async {
               AnikumoDialog.showToast(message: S.t('规则链接已复制'));
             } catch (_) {
               if (context.mounted) {
-                AnikumoDialog.showToast(context: context, message: S.t('复制失败，请重试'));
+                AnikumoDialog.showToast(
+                  context: context,
+                  message: S.t('复制失败，请重试'),
+                );
               }
             }
           },
@@ -175,17 +193,18 @@ Future<String?> showRuleImportDialog(
   BuildContext context,
   PluginsController controller, {
   String initialValue = '',
-}) =>
-    AnikumoDialog.show<String>(
-      context: context,
-      clickMaskDismiss: false,
-      builder: (context) =>
-          _RuleImportDialog(controller: controller, initialValue: initialValue),
-    );
+}) => AnikumoDialog.show<String>(
+  context: context,
+  clickMaskDismiss: false,
+  builder: (context) =>
+      _RuleImportDialog(controller: controller, initialValue: initialValue),
+);
 
 class _RuleImportDialog extends StatefulWidget {
-  const _RuleImportDialog(
-      {required this.controller, required this.initialValue});
+  const _RuleImportDialog({
+    required this.controller,
+    required this.initialValue,
+  });
   final PluginsController controller;
   final String initialValue;
 
@@ -238,9 +257,11 @@ class _RuleImportDialogState extends State<_RuleImportDialog> {
     if (!mounted) return;
     setState(() => _saving = false);
     if (result.plugins.isEmpty) {
-      setState(() => _error = result.failures.isEmpty
-          ? S.t('没有识别到规则，请粘贴规则链接或 JSON。')
-          : result.failures.first);
+      setState(
+        () => _error = result.failures.isEmpty
+            ? S.t('没有识别到规则，请粘贴规则链接或 JSON。')
+            : result.failures.first,
+      );
       return;
     }
     setState(() {
@@ -252,7 +273,45 @@ class _RuleImportDialogState extends State<_RuleImportDialog> {
       if (!mounted) return;
       AnikumoDialog.dismiss(context: context);
       AnikumoDialog.showToast(
-          message: S.f('已导入 {} 条规则，跳过重复 {} 条，失败 {} 条', [result.plugins.length, result.duplicateCount, result.failureCount]));
+        message: S.f('已导入 {} 条规则，跳过重复 {} 条，失败 {} 条', [
+          result.plugins.length,
+          result.duplicateCount,
+          result.failureCount,
+        ]),
+      );
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _saving = false;
+          _error = S.t('保存失败，内容已保留，请重试。');
+        });
+      }
+    }
+  }
+
+  /// B366 (#72): sandbox preview — trial-run first,
+  /// import only the confirmed, non-blocked sources.
+  Future<void> _sandbox() async {
+    if (_saving) return;
+    final selected = await showRuleSandboxDialog(
+      context,
+      pastedText: _text.text,
+      installedNames: {
+        for (final plugin in widget.controller.pluginList) plugin.name,
+      },
+    );
+    if (selected == null || selected.isEmpty || !mounted) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.controller.updatePlugins(selected);
+      if (!mounted) return;
+      AnikumoDialog.dismiss(context: context);
+      AnikumoDialog.showToast(
+        message: S.f('沙盒通过，已导入 {} 条规则', [selected.length]),
+      );
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -265,46 +324,58 @@ class _RuleImportDialogState extends State<_RuleImportDialog> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-        canPop: !_saving,
-        child: _RuleDialog(
-          title: '导入规则',
-          icon: AnikumoIcons.content_paste_go_rounded,
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(S.t('支持规则文件 URL（http/https 直链）、规则仓库地址（GitHub 仓库或 index.json 目录，会转到仓库页批量导入）、多条 anikumo:// 链接、单条 JSON 或 JSON 数组。同名规则会被替换。')),
-              const SizedBox(height: 20),
-              TextField(
-                controller: _text,
-                enabled: !_saving,
-                minLines: 4,
-                maxLines: 8,
-                onChanged: (_) => setState(() => _error = null),
-                decoration: ruleInputDecoration(context,
-                        label: S.t('规则内容'), hint: S.t('在这里粘贴规则链接或 JSON'))
-                    .copyWith(
-                        alignLabelWithHint: true,
-                        errorText: _error,
-                        errorMaxLines: 4),
-              ),
-            ],
+    canPop: !_saving,
+    child: _RuleDialog(
+      title: '导入规则',
+      icon: AnikumoIcons.content_paste_go_rounded,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            S.t(
+              '支持规则文件 URL（http/https 直链）、规则仓库地址（GitHub 仓库或 index.json 目录，会转到仓库页批量导入）、多条 anikumo:// 链接、单条 JSON 或 JSON 数组。同名规则会被替换。',
+            ),
           ),
-          actions: [
-            TextButton(
-              onPressed: _saving ? null : () => Navigator.of(context).pop(),
-              child: Text(S.t('取消')),
-            ),
-            FilledButton.icon(
-              onPressed: _saving || _text.text.trim().isEmpty ? null : _import,
-              icon: _saving
-                  ? const LoadingIndicator(size: 20)
-                  : const Icon(AnikumoIcons.download_rounded, size: 18),
-              label: Text(_saving ? S.t('正在导入') : S.t('导入规则')),
-            ),
-          ],
+          const SizedBox(height: 20),
+          TextField(
+            controller: _text,
+            enabled: !_saving,
+            minLines: 4,
+            maxLines: 8,
+            onChanged: (_) => setState(() => _error = null),
+            decoration:
+                ruleInputDecoration(
+                  context,
+                  label: S.t('规则内容'),
+                  hint: S.t('在这里粘贴规则链接或 JSON'),
+                ).copyWith(
+                  alignLabelWithHint: true,
+                  errorText: _error,
+                  errorMaxLines: 4,
+                ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
+          child: Text(S.t('取消')),
         ),
-      );
+        OutlinedButton(
+          onPressed: _saving || _text.text.trim().isEmpty ? null : _sandbox,
+          child: Text(S.t('沙盒预览')),
+        ),
+        FilledButton.icon(
+          onPressed: _saving || _text.text.trim().isEmpty ? null : _import,
+          icon: _saving
+              ? const LoadingIndicator(size: 20)
+              : const Icon(AnikumoIcons.download_rounded, size: 18),
+          label: Text(_saving ? S.t('正在导入') : S.t('导入规则')),
+        ),
+      ],
+    ),
+  );
 }
 
 class _RuleDialog extends StatelessWidget {

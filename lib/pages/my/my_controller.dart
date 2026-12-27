@@ -9,6 +9,7 @@ import 'package:anikumo/repositories/download_repository.dart';
 import 'package:anikumo/repositories/history_repository.dart';
 import 'package:anikumo/services/danmaku/shield_word_subscription.dart';
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/privacy/spoiler_text_guard.dart';
 import 'package:anikumo/services/update/auto_updater.dart';
 import 'package:mobx/mobx.dart';
 
@@ -81,23 +82,62 @@ abstract class _MyController with Store {
 
   StreamSubscription<DanmakuShieldChange>? _shieldSubscription;
 
-  bool isDanmakuBlocked(String? danmaku) {
-    if (danmaku == null || danmaku.isEmpty) return false;
-    for (String item in ShieldWordListCodec.mergeWords(
-        shieldList, ShieldWordSubscriptions.instance.subscriptions)) {
+  // B376: precompiled shield rules. isDanmakuBlocked runs
+  // per danmaku and used to re-merge the word lists and
+  // recompile every /regex/ rule on each call. The merged
+  // list + compiled patterns are cached and rebuilt only
+  // when the manual list refreshes (_shieldManualRevision)
+  // or the subscriptions change (their revision notifier).
+  // Each entry is (plainWord, regex): exactly one is set.
+  int _shieldManualRevision = 0;
+  (int, int)? _shieldCacheKey;
+  List<(String?, RegExp?)> _shieldCompiled = const [];
+
+  List<(String?, RegExp?)> _compiledShieldRules() {
+    final key = (
+      _shieldManualRevision,
+      ShieldWordSubscriptions.instance.revision.value,
+    );
+    if (_shieldCacheKey == key) return _shieldCompiled;
+    final compiled = <(String?, RegExp?)>[];
+    for (final item in ShieldWordListCodec.mergeWords(
+      shieldList,
+      ShieldWordSubscriptions.instance.subscriptions,
+    )) {
       if (item.isEmpty) continue;
       if (item.startsWith('/') && item.endsWith('/')) {
         if (item.length <= 2) continue;
-        String pattern = item.substring(1, item.length - 1);
+        final pattern = item.substring(1, item.length - 1);
         try {
-          if (RegExp(pattern).hasMatch(danmaku)) return true;
+          compiled.add((null, RegExp(pattern)));
         } catch (_) {
-          AnikumoLogger()
-              .e('Danmaku: invalid danmaku shield regex pattern: $pattern');
-          continue;
+          // Logged once per word-list change instead of
+          // once per danmaku; the rule stays inert either
+          // way, exactly as before.
+          AnikumoLogger().e(
+            'Danmaku: invalid danmaku shield regex pattern: $pattern',
+          );
         }
       } else {
-        if (danmaku.contains(item)) return true;
+        compiled.add((item, null));
+      }
+    }
+    _shieldCacheKey = key;
+    _shieldCompiled = compiled;
+    return compiled;
+  }
+
+  bool isDanmakuBlocked(String? danmaku) {
+    if (danmaku == null || danmaku.isEmpty) return false;
+    // Batch 358 (#39): spoiler-looking danmaku is
+    // covered by not rendering it (canvas text has no
+    // tap-to-reveal lane).
+    if (SpoilerTextGuard.shouldMask(danmaku)) return true;
+    for (final (word, regex) in _compiledShieldRules()) {
+      if (regex != null) {
+        if (regex.hasMatch(danmaku)) return true;
+      } else if (word != null && danmaku.contains(word)) {
+        return true;
       }
     }
     return false;
@@ -105,18 +145,23 @@ abstract class _MyController with Store {
 
   Future<void> loadShieldList() async {
     // Keep this subscription alive during playback.
-    _shieldSubscription ??=
-        _shieldRepository.changes.listen((_) => _refreshShieldList());
+    _shieldSubscription ??= _shieldRepository.changes.listen(
+      (_) => _refreshShieldList(),
+    );
     _refreshShieldList();
     try {
       await _shieldRepository.initialize();
     } catch (e) {
-      AnikumoLogger()
-          .e('Danmaku: failed to initialize shield sync state', error: e);
+      AnikumoLogger().e(
+        'Danmaku: failed to initialize shield sync state',
+        error: e,
+      );
     }
   }
 
   void _refreshShieldList() {
+    // B376: invalidate the precompiled shield cache.
+    _shieldManualRevision++;
     runInAction(() {
       shieldList
         ..clear()
@@ -128,10 +173,11 @@ abstract class _MyController with Store {
     final error = DanmakuShieldRule.validate(item);
     if (error != null) {
       AnikumoDialog.showToast(
-          message: switch (error) {
-        DanmakuShieldRuleError.empty => S.t('请输入关键词'),
-        DanmakuShieldRuleError.tooLong => S.t('关键词过长'),
-      });
+        message: switch (error) {
+          DanmakuShieldRuleError.empty => S.t('请输入关键词'),
+          DanmakuShieldRuleError.tooLong => S.t('关键词过长'),
+        },
+      );
       return false;
     }
     return _saveShieldRule(item, deleted: false);

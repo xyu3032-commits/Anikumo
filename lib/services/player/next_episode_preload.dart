@@ -83,6 +83,11 @@ abstract final class NextEpisodePreload {
     final seconds = headSeconds;
     if (seconds <= 0 || url.isEmpty || _warmed.contains(url)) return;
     if (!url.startsWith('http')) return;
+    // B376: cap the warmed-URL set; evicting the oldest
+    // only means that URL may be re-warmed once more.
+    while (_warmed.length >= 128) {
+      _warmed.remove(_warmed.first);
+    }
     _warmed.add(url);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 8);

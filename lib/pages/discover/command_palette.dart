@@ -3,6 +3,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/services/hub/command_registry.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// 命令面板： type a few characters, jump straight to a feature.
 /// Matching is pure (see command_registry); this widget is only the
@@ -16,7 +17,13 @@ Future<void> showCommandPalette(BuildContext context) {
       var query = '';
       return StatefulBuilder(
         builder: (context, setSheetState) {
-          final results = matchCommands(query);
+          // B376: guest mode hides personal entries here
+          // too, not only on the pages themselves.
+          final results = matchCommands(
+            query,
+            hubCommands,
+            PrivacyGate.guestMode,
+          );
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.viewInsetsOf(context).bottom,
@@ -34,8 +41,7 @@ Future<void> showCommandPalette(BuildContext context) {
                         prefixIcon: Icon(AnikumoIcons.search_rounded),
                         border: OutlineInputBorder(),
                       ),
-                      onChanged: (value) =>
-                          setSheetState(() => query = value),
+                      onChanged: (value) => setSheetState(() => query = value),
                     ),
                   ),
                   Expanded(
@@ -47,7 +53,8 @@ Future<void> showCommandPalette(BuildContext context) {
                               final command = results[index];
                               return ListTile(
                                 leading: const Icon(
-                                    AnikumoIcons.arrow_forward_rounded),
+                                  AnikumoIcons.arrow_forward_rounded,
+                                ),
                                 title: Text(S.t(command.title)),
                                 onTap: () {
                                   Navigator.of(sheetContext).pop();

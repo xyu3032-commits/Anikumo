@@ -23,6 +23,15 @@ Future<void> showCastSheet(
   required String videoUrl,
   required String title,
   Duration startPosition = Duration.zero,
+  // B366 (#70): cast remote extras. Episode switching
+  // resolves the new episode locally and returns its
+  // castable URL (null = could not); danmaku stays on
+  // the phone — renderers cannot draw it.
+  int episodeCount = 0,
+  int currentEpisode = 0,
+  Future<String?> Function(int episode)? onSelectEpisode,
+  bool? danmakuOn,
+  void Function(bool value)? onToggleDanmaku,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
@@ -32,6 +41,11 @@ Future<void> showCastSheet(
       videoUrl: videoUrl,
       title: title,
       startPosition: startPosition,
+      episodeCount: episodeCount,
+      currentEpisode: currentEpisode,
+      onSelectEpisode: onSelectEpisode,
+      danmakuOn: danmakuOn,
+      onToggleDanmaku: onToggleDanmaku,
     ),
   );
 }
@@ -41,11 +55,21 @@ class _CastSheet extends StatefulWidget {
     required this.videoUrl,
     required this.title,
     required this.startPosition,
+    required this.episodeCount,
+    required this.currentEpisode,
+    required this.onSelectEpisode,
+    required this.danmakuOn,
+    required this.onToggleDanmaku,
   });
 
   final String videoUrl;
   final String title;
   final Duration startPosition;
+  final int episodeCount;
+  final int currentEpisode;
+  final Future<String?> Function(int episode)? onSelectEpisode;
+  final bool? danmakuOn;
+  final void Function(bool value)? onToggleDanmaku;
 
   @override
   State<_CastSheet> createState() => _CastSheetState();
@@ -65,6 +89,8 @@ class _CastSheetState extends State<_CastSheet> {
   Duration _duration = Duration.zero;
   double _volume = 50;
   Timer? _poller;
+  late int _episode = widget.currentEpisode;
+  late bool _danmakuOn = widget.danmakuOn ?? false;
 
   @override
   void initState() {
@@ -222,6 +248,43 @@ class _CastSheetState extends State<_CastSheet> {
     } catch (e) {
       AnikumoLogger().w('Cast: volume failed', error: e);
     }
+  }
+
+  Future<void> _selectEpisode(int episode) async {
+    final device = _active;
+    final resolve = widget.onSelectEpisode;
+    if (device == null || resolve == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      final url = await resolve(episode);
+      if (url == null || url.isEmpty) {
+        AnikumoDialog.showToast(message: S.t('这一集无法投屏，已保持当前集'));
+        return;
+      }
+      await device.setUrl(url, title: widget.title);
+      await device.play();
+      if (!mounted) return;
+      setState(() {
+        _episode = episode;
+        _playing = true;
+        _position = Duration.zero;
+        _duration = Duration.zero;
+      });
+    } catch (e) {
+      AnikumoLogger().w('Cast: episode switch failed', error: e);
+      AnikumoDialog.showToast(message: S.t('切换集数失败，电视仍在播放当前集'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _seekBy(int deltaSeconds) async {
+    final target = castSeekTarget(
+      position: _position,
+      duration: _duration,
+      deltaSeconds: deltaSeconds,
+    );
+    await _seekTo(target.inSeconds.toDouble());
   }
 
   Future<void> _stop() async {
@@ -420,6 +483,59 @@ class _CastSheetState extends State<_CastSheet> {
             ),
           ],
         ),
+        // B366 (#70): remote extras — ±10s, episode
+        // picker, phone-side danmaku switch.
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            TextButton(
+              onPressed: () => _seekBy(-10),
+              child: Text(S.t('快退 10 秒')),
+            ),
+            TextButton(
+              onPressed: () => _seekBy(10),
+              child: Text(S.t('快进 10 秒')),
+            ),
+          ],
+        ),
+        if (widget.onSelectEpisode != null && widget.episodeCount > 1) ...[
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(S.t('选集'), style: theme.textTheme.titleSmall),
+          ),
+          const SizedBox(height: 6),
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final ep in castEpisodeTargets(
+                  episodeCount: widget.episodeCount,
+                  currentEpisode: _episode,
+                ))
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text('$ep'),
+                      selected: ep == _episode,
+                      onSelected: _busy ? null : (_) => _selectEpisode(ep),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (widget.onToggleDanmaku != null)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(S.t('手机弹幕')),
+            subtitle: Text(S.t('弹幕只显示在手机上，电视无法渲染弹幕')),
+            value: _danmakuOn,
+            onChanged: (value) {
+              setState(() => _danmakuOn = value);
+              widget.onToggleDanmaku?.call(value);
+            },
+          ),
       ],
     );
   }

@@ -1,22 +1,32 @@
 import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
+import 'package:anikumo/services/backup/backup_crypto.dart';
 import 'package:anikumo/services/backup/local_backup.dart';
 import 'package:anikumo/services/logging/logger.dart';
-import 'package:anikumo/services/storage/settings_keys.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/utils/path_guard.dart';
 
 /// Batch 274 (#41): scheduled local backups. On app
 /// start (deferred, like the notification checks), if
 /// the schedule is enabled and the interval has
-/// elapsed, a plain JSON backup lands in the
-/// app-private `anikumo_backups` folder; the newest
-/// [keepCount] are kept. Auto backups are NOT
-/// encrypted — the folder is app-private, and storing
-/// a backup password would defeat the point of #40's
-/// user-held password; the settings copy says so.
+/// elapsed, a backup lands in the app-private
+/// `anikumo_backups` folder.
+///
+/// Batch 354 (#22): the number of versions kept is a
+/// setting (was a fixed 3), pruning only ever touches
+/// `auto-backup-*` files (manual exports elsewhere
+/// are never deleted), and scheduled backups can be
+/// encrypted with the same ENC2 format as manual
+/// encrypted exports — restoring one goes through
+/// the normal import path, which asks for the
+/// password. The password is stored on-device (a
+/// scheduled run cannot ask); the settings copy says
+/// so plainly. Encrypted-on but no password set =
+/// the run is skipped, never silently downgraded to
+/// a plain backup.
 abstract final class AutoBackupService {
-  static const int keepCount = 3;
   static bool _running = false;
 
   static bool isDue({
@@ -30,6 +40,35 @@ abstract final class AutoBackupService {
     return nowMs - lastMs >= days * Duration.millisecondsPerDay;
   }
 
+  /// Versions to keep, clamped to a sane range.
+  static int effectiveKeepCount(int raw) => raw.clamp(1, 30);
+
+  static bool isAutoBackupFileName(String name) =>
+      name.startsWith('auto-backup-') &&
+      (name.endsWith('.json') || name.endsWith('.json.enc'));
+
+  /// B367: temp name a backup is written under before
+  /// the rename to its final name. Deliberately NOT an
+  /// auto-backup file name, so listing/pruning never
+  /// counts a half-written backup as a version.
+  static String tempFileNameFor(String finalName) => '$finalName.tmp';
+
+  static bool isAutoBackupTempName(String name) =>
+      name.startsWith('auto-backup-') && name.contains('.tmp');
+
+  /// Names to delete so only the newest [keep]
+  /// auto-backup versions remain. Input may be in
+  /// any order and may contain foreign files — those
+  /// are never returned. The stamp in the name sorts
+  /// chronologically.
+  static List<String> pruneNames(List<String> names, int keep) {
+    final ours = [
+      for (final n in names)
+        if (isAutoBackupFileName(n)) n,
+    ]..sort((a, b) => b.compareTo(a));
+    return ours.skip(effectiveKeepCount(keep)).toList();
+  }
+
   static Future<Directory> backupDirectory() async {
     final docs = await getApplicationDocumentsDirectory();
     final dir = Directory('${docs.path}/anikumo_backups');
@@ -39,11 +78,13 @@ abstract final class AutoBackupService {
     return dir;
   }
 
+  /// Newest first.
   static Future<List<File>> listBackups() async {
     final dir = await backupDirectory();
     final files = <File>[];
     await for (final entity in dir.list()) {
-      if (entity is File && entity.path.endsWith('.json')) {
+      if (entity is File &&
+          isAutoBackupFileName(entity.uri.pathSegments.last)) {
         files.add(entity);
       }
     }
@@ -53,38 +94,60 @@ abstract final class AutoBackupService {
 
   /// Runs a backup right now regardless of the
   /// schedule (the settings page's manual button).
-  static Future<bool> runNow() async {
-    await GStorage.putSetting(SettingsKeys.lastAutoBackupMs, 0);
-    await GStorage.putSetting(SettingsKeys.autoBackupEnabled, true);
-    return runIfDue();
-  }
+  /// Does not flip the schedule on.
+  static Future<bool> runNow() => _run(force: true);
 
   /// Runs one automatic backup when due; returns true
   /// when a file was written.
-  static Future<bool> runIfDue() async {
+  static Future<bool> runIfDue() => _run(force: false);
+
+  static Future<bool> _run({required bool force}) async {
     // B348: launch-scheduled + manual runs racing write the
     // same minute-stamped file and prune each other's work.
     if (_running) return false;
     _running = true;
     try {
-      return await _runIfDue();
+      return await _runInner(force: force);
     } finally {
       _running = false;
     }
   }
 
-  static Future<bool> _runIfDue() async {
+  static Future<void> _sweepStaleTemps(Directory dir) async {
     try {
-      if (!GStorage.getSetting(SettingsKeys.autoBackupEnabled)) {
+      await for (final entity in dir.list()) {
+        if (entity is File &&
+            isAutoBackupTempName(entity.uri.pathSegments.last)) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  static Future<bool> _runInner({required bool force}) async {
+    try {
+      if (!force && !readSettingOrDefault(SettingsKeys.autoBackupEnabled)) {
         return false;
       }
       final now = DateTime.now();
-      final due = isDue(
-        nowMs: now.millisecondsSinceEpoch,
-        lastMs: GStorage.getSetting(SettingsKeys.lastAutoBackupMs),
-        intervalDays: GStorage.getSetting(SettingsKeys.autoBackupIntervalDays),
-      );
+      final due =
+          force ||
+          isDue(
+            nowMs: now.millisecondsSinceEpoch,
+            lastMs: readSettingOrDefault(SettingsKeys.lastAutoBackupMs),
+            intervalDays: readSettingOrDefault(
+              SettingsKeys.autoBackupIntervalDays,
+            ),
+          );
       if (!due) return false;
+      final encrypted = readSettingOrDefault(SettingsKeys.autoBackupEncrypted);
+      final password = readSettingOrDefault(SettingsKeys.autoBackupPassword);
+      if (encrypted && password.isEmpty) {
+        AnikumoLogger().w('AutoBackup: encryption on but no password; skipped');
+        return false;
+      }
       final json = await LocalBackup.exportJson();
       final dir = await backupDirectory();
       final stamp =
@@ -92,15 +155,35 @@ abstract final class AutoBackupService {
           '${now.month.toString().padLeft(2, '0')}'
           '${now.day.toString().padLeft(2, '0')}'
           '-${now.hour.toString().padLeft(2, '0')}'
-          '${now.minute.toString().padLeft(2, '0')}';
-      final file = File('${dir.path}/auto-backup-$stamp.json');
-      await file.writeAsString(json, flush: true);
+          '${now.minute.toString().padLeft(2, '0')}'
+          '${now.second.toString().padLeft(2, '0')}';
+      final finalName =
+          'auto-backup-$stamp.json${encrypted ? '.enc' : ''}';
+      final file = File('${dir.path}/$finalName');
+      // B367: write under a temp name and rename into
+      // place, so being killed mid-write cannot leave a
+      // truncated file posing as the newest backup.
+      // Pruning below only ever sees complete versions.
+      // Stale temps from a killed run are swept first
+      // (the _running guard keeps this single-writer).
+      await _sweepStaleTemps(dir);
+      await atomicWriteString(
+        File('${dir.path}/${tempFileNameFor(finalName)}'),
+        encrypted ? BackupCrypto.encrypt(json, password) : json,
+      );
+      await renameFileOver(
+        File('${dir.path}/${tempFileNameFor(finalName)}'),
+        file,
+      );
       await GStorage.putSetting(
         SettingsKeys.lastAutoBackupMs,
         now.millisecondsSinceEpoch,
       );
+      final keep = effectiveKeepCount(
+        readSettingOrDefault(SettingsKeys.autoBackupKeepCount),
+      );
       final all = await listBackups();
-      for (final old in all.skip(keepCount)) {
+      for (final old in all.skip(keep)) {
         try {
           await old.delete();
         } catch (_) {}

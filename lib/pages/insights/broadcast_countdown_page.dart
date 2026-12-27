@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
+import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/repositories/collect_repository.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/calendar/broadcast_countdown.dart';
+import 'package:anikumo/services/calendar/calendar_ics.dart';
 import 'package:anikumo/services/calendar/watch_calendar.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/platform/home_widget_publisher.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -70,6 +74,17 @@ class _BroadcastCountdownPageState extends State<BroadcastCountdownPage> {
           ));
         }
       }
+      // B350 (#7): mirror the countdown into the Android
+      // home widget whenever fresh data lands.
+      unawaited(
+        HomeWidgetPublisher.publishCountdown(
+          buildCountdowns(
+            slots: slots,
+            now: DateTime.now(),
+            selectedIds: _selected,
+          ),
+        ),
+      );
       if (mounted) {
         setState(() {
           _slots = slots;
@@ -97,6 +112,41 @@ class _BroadcastCountdownPageState extends State<BroadcastCountdownPage> {
         encodeCountdownSelection(_selected),
       );
     } catch (_) {}
+    unawaited(
+      HomeWidgetPublisher.publishCountdown(
+        buildCountdowns(
+          slots: _slots,
+          now: DateTime.now(),
+          selectedIds: _selected,
+        ),
+      ),
+    );
+  }
+
+  /// Batch 352 (#13): export followed shows as .ics
+  /// (weekly all-day events — no air time in the data).
+  Future<void> _exportIcs() async {
+    try {
+      final slots = _selected.isEmpty
+          ? _slots
+          : [
+              for (final s in _slots)
+                if (_selected.contains(s.bangumiId)) s,
+            ];
+      final result = await exportFollowedCalendarFile(slots);
+      await Clipboard.setData(ClipboardData(text: result.file.path));
+      if (!mounted) return;
+      AnikumoDialog.showToast(
+        context: context,
+        message: result.count > 0
+            ? S.f('已导出 {} 条日程，文件路径已复制', [result.count])
+            : S.t('没有可导出的日程'),
+      );
+    } catch (_) {
+      if (mounted) {
+        AnikumoDialog.showToast(context: context, message: S.t('导出失败，请稍后重试'));
+      }
+    }
   }
 
   String _label(CountdownEntry entry, DateTime now) {
@@ -129,7 +179,26 @@ class _BroadcastCountdownPageState extends State<BroadcastCountdownPage> {
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: [
                   Text(
-                    S.t('桌面小部件显示今日放送；这里按放送日倒计时，点选要展示的番（不选则全部展示）'),
+                    S.t(
+                      'Android 桌面小部件的今日放送下方会同步显示倒计时（其他平台无桌面小部件）；这里按放送日倒计时，点选要展示的番（不选则全部展示）',
+                    ),
+                    style: const TextStyle(
+                      color: ImmersivePalette.muted,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: _slots.isEmpty ? null : _exportIcs,
+                      icon: const Icon(Icons.event_repeat_rounded, size: 18),
+                      label: Text(S.t('导出追番日历 (.ics)')),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    S.t('放送数据只有星期没有时刻，导出为每周重复的全天日程，可导入系统日历'),
                     style: const TextStyle(
                       color: ImmersivePalette.muted,
                       fontSize: 12,

@@ -414,7 +414,13 @@ readable = chapters.isNotEmpty;
 // Keep the entry visible and do not cache the verdict.
 return true;
 }
+// B376: cap the verdict cache; eviction only costs a
+// re-check of that title.
+_cache.remove(item.storageKey);
 _cache[item.storageKey] = (DateTime.now(), readable);
+while (_cache.length > 256) {
+  _cache.remove(_cache.keys.first);
+}
 return readable;
 }
 

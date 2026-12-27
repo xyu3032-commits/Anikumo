@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:anikumo/services/notifications/playback_dnd.dart';
 import 'package:anikumo/services/player/external_playback_launcher.dart';
 import 'package:anikumo/pages/player/controller/player_danmaku_controller.dart';
 import 'package:anikumo/pages/player/controller/player_debug_controller.dart';
@@ -25,6 +26,7 @@ import 'package:anikumo/services/platform/home_widget_publisher.dart';
 import 'package:anikumo/services/player/audio_controller.dart';
 import 'package:anikumo/services/player/eye_care.dart';
 import 'package:anikumo/services/player/subtitle_overlay.dart';
+import 'package:anikumo/services/subtitle/subtitle_offset_store.dart';
 import 'package:anikumo/utils/async_session.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -357,6 +359,26 @@ class PlayerController implements Disposable {
         return false;
       }
     }
+    // B349 (#2): apply this work's remembered subtitle offset
+    // at playback start (init runs per episode/road switch),
+    // instead of waiting for the subtitle sheet to open.
+    final subPlatform = player.platform;
+    if (subPlatform is NativePlayer) {
+      try {
+        await subPlatform.setProperty(
+          'sub-delay',
+          SubtitleOffsetStore.initApplyValue(
+            SubtitleOffsetStore.all(),
+            SubtitleOffsetStore.workKeyForBangumi(params.bangumiId),
+          ).toStringAsFixed(2),
+        );
+      } catch (e) {
+        AnikumoLogger().w('Subtitle: init sub-delay unsupported', error: e);
+      }
+      if (!_ownsInitialization(initialization, player)) {
+        return false;
+      }
+    }
     AnikumoLogger().i('PlayerController: video initialized');
     playback.loading = false;
 
@@ -505,6 +527,8 @@ class PlayerController implements Disposable {
     if (adoptedByMiniPlayer) {
       return;
     }
+    // B374 (#36): leaving the player flushes queued toasts.
+    PlaybackDnd.setPlaying(false);
     beginShutdown();
   }
 

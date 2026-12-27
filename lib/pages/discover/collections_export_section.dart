@@ -12,7 +12,15 @@ import 'package:anikumo/services/share/collections_export.dart';
 /// JSON / CSV from the backup page, reusing the same
 /// save-file flow as the backup export.
 class CollectionsExportSection extends StatefulWidget {
-  const CollectionsExportSection({super.key});
+  const CollectionsExportSection({
+    super.key,
+    this.externalBusy = false,
+    this.onBusyChanged,
+  });
+
+  /// B376: backup-page-wide busy mutual exclusion.
+  final bool externalBusy;
+  final void Function(bool busy)? onBusyChanged;
 
   @override
   State<CollectionsExportSection> createState() =>
@@ -22,10 +30,16 @@ class CollectionsExportSection extends StatefulWidget {
 class _CollectionsExportSectionState
     extends State<CollectionsExportSection> {
   bool _busy = false;
+  bool get _effectiveBusy => _busy || widget.externalBusy;
+
+  void _setBusy(bool busy) {
+    if (mounted) setState(() => _busy = busy);
+    widget.onBusyChanged?.call(busy);
+  }
 
   Future<void> _export({required bool csv}) async {
-    if (_busy) return;
-    setState(() => _busy = true);
+    if (_effectiveBusy) return;
+    _setBusy(true);
     try {
       final rows = await CollectionsExport.gather();
       final content = csv
@@ -57,7 +71,7 @@ class _CollectionsExportSectionState
         );
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      _setBusy(false);
     }
   }
 
@@ -67,13 +81,13 @@ class _CollectionsExportSectionState
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         OutlinedButton.icon(
-          onPressed: _busy ? null : () => _export(csv: false),
+          onPressed: _effectiveBusy ? null : () => _export(csv: false),
           icon: const Icon(AnikumoIcons.download_rounded),
           label: Text(S.t('导出收藏（JSON）')),
         ),
         const SizedBox(height: 10),
         OutlinedButton.icon(
-          onPressed: _busy ? null : () => _export(csv: true),
+          onPressed: _effectiveBusy ? null : () => _export(csv: true),
           icon: const Icon(AnikumoIcons.list_alt_rounded),
           label: Text(S.t('导出收藏（CSV）')),
         ),

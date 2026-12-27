@@ -12,8 +12,9 @@
 /// - danmaku burst with sparse dialogue (action /
 ///   climax moments draw comment floods) -> speed up;
 /// - near-silent stretch (almost no danmaku, no
-///   subtitle) -> slight slow-down per spec (quiet
-///   scenes keep their pace);
+///   subtitle) -> speed up by the user-set quiet rate
+///   (B368 #5: no-dialogue stretches fast-forward,
+///   dialogue restores the base speed);
 /// - no signal at all -> keep the base speed, stated
 ///   as the degradation path.
 ///
@@ -24,14 +25,7 @@ library;
 
 enum SmartSpeedIntensity { gentle, standard, strong }
 
-enum SmartSpeedReason {
-  dialogue,
-  climax,
-  quiet,
-  neutral,
-  noData,
-  manualPaused,
-}
+enum SmartSpeedReason { dialogue, climax, quiet, neutral, noData, manualPaused }
 
 class SmartSpeedDecision {
   const SmartSpeedDecision(this.speed, this.reason);
@@ -41,10 +35,13 @@ class SmartSpeedDecision {
 }
 
 /// Factor applied to the base speed per reason/intensity.
+/// [quietRate] is the B368 no-dialogue multiplier
+/// (1.0 = never speed up), clamped to 1..3.
 double smartSpeedFactor(
   SmartSpeedReason reason,
-  SmartSpeedIntensity intensity,
-) {
+  SmartSpeedIntensity intensity, {
+  double quietRate = 1.5,
+}) {
   final step = switch (intensity) {
     SmartSpeedIntensity.gentle => 0.1,
     SmartSpeedIntensity.standard => 0.2,
@@ -52,7 +49,7 @@ double smartSpeedFactor(
   };
   return switch (reason) {
     SmartSpeedReason.dialogue => 1 - step,
-    SmartSpeedReason.quiet => 1 - step / 2,
+    SmartSpeedReason.quiet => quietRate.clamp(1.0, 3.0).toDouble(),
     SmartSpeedReason.climax => 1 + step,
     _ => 1.0,
   };
@@ -69,15 +66,21 @@ SmartSpeedDecision decideSmartSpeed({
   required SmartSpeedIntensity intensity,
   double? danmakuPerMinute,
   double? subtitleCharsPerMinute,
+  double quietRate = 1.5,
 }) {
   if (danmakuPerMinute == null && subtitleCharsPerMinute == null) {
     return SmartSpeedDecision(baseSpeed, SmartSpeedReason.noData);
   }
   final danmaku = danmakuPerMinute ?? 0;
   final subtitle = subtitleCharsPerMinute ?? 0;
-  final reason = _classify(danmaku, subtitle,
-      hasSubtitle: subtitleCharsPerMinute != null);
-  final speed = (baseSpeed * smartSpeedFactor(reason, intensity))
+  final reason = _classify(
+    danmaku,
+    subtitle,
+    hasSubtitle: subtitleCharsPerMinute != null,
+  );
+  final speed =
+      (baseSpeed *
+              smartSpeedFactor(reason, intensity, quietRate: quietRate))
       .clamp(0.5, 3.0)
       .toDouble();
   // Round to 0.05 steps so the rate does not jitter.
@@ -125,6 +128,28 @@ double? danmakuDensityPerMinute(
     count += bucketsBySecond[s]?.length ?? 0;
   }
   return count * 60 / (windowSeconds * 2);
+}
+
+/// B350 (#5): subtitle density (chars per minute) in a
+/// ±[windowSeconds] window around [positionSeconds], from
+/// parsed external-subtitle cues. Null when no cues are
+/// loaded (embedded tracks are not parsed — degradation
+/// stated in settings); a measured empty window is 0.
+double? subtitleDensityPerMinute(
+  List<({double startSeconds, double endSeconds, int chars})>? cues,
+  double positionSeconds, {
+  int windowSeconds = 30,
+}) {
+  if (cues == null || cues.isEmpty) return null;
+  final from = positionSeconds - windowSeconds;
+  final to = positionSeconds + windowSeconds;
+  var chars = 0;
+  for (final cue in cues) {
+    if (cue.endSeconds < from) continue;
+    if (cue.startSeconds > to) break;
+    chars += cue.chars;
+  }
+  return chars * 60 / (windowSeconds * 2);
 }
 
 /// Manual-override gate: a hand-set speed pauses smart

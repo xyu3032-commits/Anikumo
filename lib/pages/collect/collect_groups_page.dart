@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
+import 'package:anikumo/pages/collect/collect_share_dialog.dart';
+import 'package:anikumo/pages/collect/smart_groups_sheet.dart';
 import 'package:anikumo/services/collect/collect_groups.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -27,6 +31,19 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
   void initState() {
     super.initState();
     _state = CollectGroupsState.load();
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
+    super.dispose();
+  }
+
+  void _onPrivacyChanged() {
+    if (mounted) setState(() => _state = CollectGroupsState.load());
   }
 
   Future<void> _persist() async {
@@ -38,20 +55,28 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
     final ctrl = TextEditingController();
     final name = await showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(S.t('新建分组')),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: InputDecoration(hintText: S.t('分组名称')),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text(S.t('取消'))),
-          TextButton(
-            onPressed: () => Navigator.pop(c, ctrl.text.trim()),
-            child: Text(S.t('确定')),
+      builder: (c) => Theme(
+        data: immersiveHomeTheme(Theme.of(c)),
+        child: Builder(
+          builder: (c) => AlertDialog(
+            title: Text(S.t('新建分组')),
+            content: TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(hintText: S.t('分组名称')),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: Text(S.t('取消')),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(c, ctrl.text.trim()),
+                child: Text(S.t('确定')),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     if (name == null || name.isEmpty) return;
@@ -66,20 +91,28 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
     );
     final text = await showDialog<String>(
       context: context,
-      builder: (c) => AlertDialog(
-        title: Text(S.t('编辑标签')),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: InputDecoration(hintText: S.t('空格分隔多个标签')),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: Text(S.t('取消'))),
-          TextButton(
-            onPressed: () => Navigator.pop(c, ctrl.text),
-            child: Text(S.t('确定')),
+      builder: (c) => Theme(
+        data: immersiveHomeTheme(Theme.of(c)),
+        child: Builder(
+          builder: (c) => AlertDialog(
+            title: Text(S.t('编辑标签')),
+            content: TextField(
+              controller: ctrl,
+              autofocus: true,
+              decoration: InputDecoration(hintText: S.t('空格分隔多个标签')),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(c),
+                child: Text(S.t('取消')),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(c, ctrl.text),
+                child: Text(S.t('确定')),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
     if (text == null) return;
@@ -89,13 +122,60 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
 
   @override
   Widget build(BuildContext context) {
+    // B375: guest mode hides grouping; locked privacy
+    // space hides hidden groups (name included) and works.
+    if (PrivacyGate.guestMode) {
+      return Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: Scaffold(
+          appBar: AppBar(title: Text(S.t('收藏分组'))),
+          body: Center(child: Text(S.t('访客模式下分组已隐藏'))),
+        ),
+      );
+    }
+    final hidden = PrivacySpace.hiddenChecker();
+    final visibleGroups = [
+      for (final g in _state.groups)
+        if (!PrivacySpace.isHiddenGroup(g.id)) g,
+    ];
     final items = GStorage.collectibles.values
+        .where((c) => !hidden('anime:${c.bangumiItem.id}'))
         .map((c) => c.bangumiItem)
         .toList();
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Scaffold(
-        appBar: AppBar(title: Text(S.t('收藏分组'))),
+        appBar: AppBar(
+          title: Text(S.t('收藏分组')),
+          actions: [
+            // B371 (#20): smart grouping preview.
+            IconButton(
+              icon: const Icon(Icons.auto_awesome_outlined),
+              tooltip: S.t('智能分组'),
+              onPressed: () async {
+                final changed =
+                    await showSmartGroupsSheet(context, state: _state);
+                if (changed && mounted) {
+                  setState(() => _state = CollectGroupsState.load());
+                }
+              },
+            ),
+            // Batch 358 (#38): import a shared group.
+            IconButton(
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              tooltip: S.t('导入分享码'),
+              onPressed: () async {
+                final changed = await importGroupShareCode(
+                  context,
+                  state: _state,
+                );
+                if (changed && mounted) {
+                  setState(() => _state = CollectGroupsState.load());
+                }
+              },
+            ),
+          ],
+        ),
         floatingActionButton: FloatingActionButton.extended(
           onPressed: _addGroup,
           icon: const Icon(Icons.add),
@@ -104,12 +184,12 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (_state.groups.isEmpty)
+            if (visibleGroups.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
                 child: Text(S.t('还没有分组，点右下角新建'), textAlign: TextAlign.center),
               ),
-            for (final g in _state.groups)
+            for (final g in visibleGroups)
               ListTile(
                 leading: CircleAvatar(
                   backgroundColor: Color(g.colorValue),
@@ -121,13 +201,24 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
                     _state.groupOf.values.where((l) => l.contains(g.id)).length,
                   ]),
                 ),
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  tooltip: S.t('删除分组（不删收藏）'),
-                  onPressed: () async {
-                    _state.deleteGroup(g.id);
-                    await _persist();
-                  },
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.share_outlined),
+                      tooltip: S.t('分享分组'),
+                      onPressed: () =>
+                          showGroupShareCode(context, group: g, state: _state),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline),
+                      tooltip: S.t('删除分组（不删收藏）'),
+                      onPressed: () async {
+                        _state.deleteGroup(g.id);
+                        await _persist();
+                      },
+                    ),
+                  ],
                 ),
               ),
             const Divider(height: 32),
@@ -141,7 +232,7 @@ class _CollectGroupsPageState extends State<CollectGroupsPage> {
                 subtitle: Wrap(
                   spacing: 6,
                   children: [
-                    for (final g in _state.groups)
+                    for (final g in visibleGroups)
                       FilterChip(
                         label: Text(
                           g.name,

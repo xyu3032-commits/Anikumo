@@ -175,3 +175,38 @@ abstract final class ThemeSongService {
     }
   }
 }
+
+/// Batch 358 (#40): matches a recognition result to one
+/// of the work's registered theme songs by normalized
+/// title (case/space/punctuation-insensitive, either
+/// side containing the other). Null when nothing is
+/// close — the recognized track then stands alone.
+ThemeSong? matchRecognizedTheme(
+  MusicRecognition recognized,
+  List<ThemeSong> songs,
+) {
+  String norm(String value) {
+    final buffer = StringBuffer();
+    for (final rune in value.toLowerCase().runes) {
+      final isWord =
+          (rune >= 0x30 && rune <= 0x39) || // digits
+          (rune >= 0x61 && rune <= 0x7A) || // a-z
+          rune >= 0x2E80; // CJK and beyond
+      if (isWord) buffer.writeCharCode(rune);
+    }
+    return buffer.toString();
+  }
+
+  final target = norm(recognized.title);
+  if (target.isEmpty) return null;
+  for (final song in songs) {
+    final candidate = norm(song.title);
+    if (candidate.isEmpty) continue;
+    if (candidate == target ||
+        candidate.contains(target) ||
+        target.contains(candidate)) {
+      return song;
+    }
+  }
+  return null;
+}

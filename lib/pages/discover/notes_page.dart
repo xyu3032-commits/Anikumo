@@ -10,6 +10,7 @@ import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// 番剧笔记 (hub 区二）: short private notes attached to bangumis —
 /// 「第 8 集封神」「等第二季一起看」 — stored locally, never synced.
@@ -90,7 +91,14 @@ class _NotesPageState extends State<NotesPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('番剧笔记'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final entries = _notes.entries.toList()
       ..sort((a, b) => a.key.compareTo(b.key));
     return Scaffold(

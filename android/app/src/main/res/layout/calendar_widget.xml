@@ -27,4 +27,14 @@
         android:maxLines="4"
         android:textColor="#FFFFFF"
         android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/cw_countdown"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:ellipsize="end"
+        android:maxLines="4"
+        android:textColor="#D8CCFF"
+        android:textSize="12sp" />
 </LinearLayout>

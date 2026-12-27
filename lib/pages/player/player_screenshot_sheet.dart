@@ -13,6 +13,8 @@ import 'package:anikumo/pages/player/quote_card_dialog.dart';
 import 'package:anikumo/services/player/screenshot_candidate.dart';
 import 'package:anikumo/services/player/screenshot_export_service.dart';
 import 'package:anikumo/services/player/screenshot_image_cache.dart';
+import 'package:anikumo/services/player/screenshot_album.dart';
+import 'package:anikumo/services/player/scene_moments.dart';
 import 'package:mobx/mobx.dart' as mobx;
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -633,6 +635,41 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
     },
   );
 
+  // B361 (#50): save this frame as a scene moment
+  // (screenshot + timestamp; no real clip cutting).
+  Widget _sceneButton() => FilledButton.tonalIcon(
+        style: _actionStyle(),
+        onPressed: collection.saving || current == null
+            ? null
+            : () async {
+                final item = current!;
+                final now = DateTime.now().millisecondsSinceEpoch;
+                await SceneMomentStore.add(SceneMoment(
+                  id: 'scene-$now',
+                  bangumiId: 0,
+                  title: item.title,
+                  episode: item.episode,
+                  positionSeconds: item.position.inSeconds,
+                  createdAtMs: now,
+                ));
+                await ScreenshotAlbum.add(
+                  id: 'scene-$now',
+                  bytes: item.bytes,
+                  title: item.title,
+                  episode: item.episode,
+                  kind: 'scene',
+                );
+                if (mounted) {
+                  setState(() {
+                    _notice = S.t('已收藏名场面');
+                    _noticeError = false;
+                  });
+                }
+              },
+        icon: const Icon(Icons.bookmark_add_outlined, size: 20),
+        label: Text(S.t('收藏名场面')),
+      );
+
   // B332 (#28): quote card from the current frame.
   Widget _quoteButton() => FilledButton.tonalIcon(
         style: _actionStyle(),
@@ -767,6 +804,8 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
                   children: [
                     Expanded(child: _quoteButton()),
                     const SizedBox(width: 8),
+                    Expanded(child: _sceneButton()),
+                    const SizedBox(width: 8),
                     Expanded(child: save),
                   ],
                 ),
@@ -778,6 +817,8 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
               pick,
               const SizedBox(width: 8),
               _quoteButton(),
+              const SizedBox(width: 8),
+              _sceneButton(),
               const Spacer(),
               selectAll,
               const SizedBox(width: 8),

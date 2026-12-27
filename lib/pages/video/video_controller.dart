@@ -23,7 +23,11 @@ import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/pages/player/controller/player_danmaku_controller.dart';
 import 'package:anikumo/services/player/danmaku_thinning.dart';
 import 'package:anikumo/services/player/episode_resolve_index.dart';
+import 'package:anikumo/services/player/playback_failover.dart';
 import 'package:anikumo/services/player/road_preference.dart';
+import 'package:anikumo/pages/download/download_controller.dart';
+import 'package:anikumo/services/download/offline_prefetch.dart';
+import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/player/next_episode_preload.dart';
 import 'package:anikumo/services/video_source/resolved_source_cache.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -506,6 +510,10 @@ abstract class _VideoPageController with Store implements Disposable {
     int currentRoad = 0,
     int offset = 0,
     required PlayerController playerController,
+    // B351 (#11): mid-playback stall failover — the road
+    // that froze is excluded and the walk starts from the
+    // next road, at the same episode and offset.
+    int? failoverFromRoad,
   }) async {
     final session = _playbackSessions.begin();
     final selection = VideoEpisodeSelection(
@@ -536,12 +544,21 @@ abstract class _VideoPageController with Store implements Disposable {
     // time), then the requested one, then the rest. With auto-switch
     // enabled, a failed resolve walks the list instead of failing
     // the episode on the first dead road.
-    final autoSwitch = GStorage.getSetting(SettingsKeys.autoSwitchRoad);
-    final roadOrder = RoadPreference.order(
-      totalRoads: roadList.length,
-      preferred: RoadPreference.preferredRoad(currentPlugin.name),
-      current: currentRoad,
-    );
+    final autoSwitch = GStorage.getSetting(SettingsKeys.autoSwitchRoad) ||
+        failoverFromRoad != null;
+    // B351 (#11): a stalled road is never retried first —
+    // the remembered-road preference points at it precisely
+    // because it played until it froze.
+    final roadOrder = failoverFromRoad != null
+        ? failoverRoadOrder(
+            totalRoads: roadList.length,
+            stalledRoad: failoverFromRoad,
+          )
+        : RoadPreference.order(
+            totalRoads: roadList.length,
+            preferred: RoadPreference.preferredRoad(currentPlugin.name),
+            current: currentRoad,
+          );
     String? lastError;
     var attempted = 0;
     for (final roadIndex in roadOrder) {
@@ -824,6 +841,9 @@ abstract class _VideoPageController with Store implements Disposable {
         next.pageUrl == current.pageUrl) {
       return;
     }
+    // Batch 352 (#15): offline smart prefetch of the
+    // next episode (opt-in, low queue priority).
+    unawaited(_maybeOfflinePrefetch(next));
     _prefetchVideoSourceService ??= WebViewVideoSourceService();
     await _prefetchVideoSourceService!.prefetch(
       next.pageUrl,
@@ -850,6 +870,112 @@ abstract class _VideoPageController with Store implements Disposable {
       // Batch 313 (#24): warm the stream head so the
       // switch opens on a live connection.
       unawaited(NextEpisodePreload.warmHead(hit.url));
+    }
+  }
+
+  Future<void> _maybeOfflinePrefetch(EpisodeRef next) async {
+    try {
+      final episodeNumber = next.sortNumber ?? next.listIndex + 1;
+      final existing = downloadRepository.getEpisode(
+        bangumiItem.id,
+        currentPlugin.name,
+        episodeNumber,
+      );
+      if (!OfflinePrefetch.shouldPrefetch(
+        enabled: GStorage.getSetting(
+          SettingsKeys.offlinePrefetchEnabled,
+        ),
+        wifiOnly: GStorage.getSetting(
+          SettingsKeys.offlinePrefetchWifiOnly,
+        ),
+        metered: MeteredNetworkService.isMetered,
+        hasNext: true,
+        alreadyHave: existing != null &&
+            existing.status != DownloadStatus.failed,
+        offlineMode: isOfflineMode,
+      )) {
+        return;
+      }
+      final recordKey = '${currentPlugin.name}_${bangumiItem.id}';
+      final entry = PrefetchEntry(
+        recordKey: recordKey,
+        bangumiId: bangumiItem.id,
+        pluginName: currentPlugin.name,
+        episodeNumber: episodeNumber,
+        registeredAtMs: DateTime.now().millisecondsSinceEpoch,
+      );
+      var registry = OfflinePrefetch.decodeRegistry(
+        GStorage.getSetting(SettingsKeys.offlinePrefetchRegistryJson),
+      );
+      // Space discipline: evict oldest prefetched only.
+      final capBytes =
+          GStorage.getSetting(SettingsKeys.offlinePrefetchCapMb) *
+              1024 *
+              1024;
+      int bytesOf(PrefetchEntry e) =>
+          downloadRepository
+              .getEpisode(e.bangumiId, e.pluginName, e.episodeNumber)
+              ?.totalBytes ??
+          0;
+      // B367 (#2): never evict an episode whose download is
+      // still active — deleting its files/record under a
+      // running task corrupts the task and the record. Manual
+      // downloads leave the registry at adoption time (see
+      // DownloadController), so registry membership alone no
+      // longer proves "still just a prefetch".
+      bool isEvictable(PrefetchEntry e) => !OfflinePrefetch
+          .isActiveDownloadStatus(
+            downloadRepository
+                .getEpisode(e.bangumiId, e.pluginName, e.episodeNumber)
+                ?.status,
+          );
+      final plan = OfflinePrefetch.evictionPlan(
+        entries: registry,
+        bytesOf: bytesOf,
+        capBytes: capBytes,
+        keepKey: entry.key,
+        isEvictable: isEvictable,
+      );
+      final evictedKeys = <String>{};
+      for (final evict in plan) {
+        // Re-check at delete time: the episode may have been
+        // adopted/resumed while earlier evictions ran. A
+        // skipped entry stays registered for a later round.
+        if (!isEvictable(evict)) continue;
+        // Go through the controller so any queued task is
+        // cancelled and the record list refreshes, instead of
+        // deleting files under a live task.
+        await inject<DownloadController>().deleteEpisode(
+          evict.bangumiId,
+          evict.pluginName,
+          evict.episodeNumber,
+        );
+        evictedKeys.add(evict.key);
+      }
+      registry = [
+        for (final e in registry)
+          if (!evictedKeys.contains(e.key) && e.key != entry.key) e,
+        entry,
+      ];
+      await GStorage.putSetting(
+        SettingsKeys.offlinePrefetchRegistryJson,
+        OfflinePrefetch.encodeRegistry(registry),
+      );
+      await inject<DownloadController>().startDownload(
+        bangumiId: bangumiItem.id,
+        bangumiName: bangumiItem.nameCn.isNotEmpty
+            ? bangumiItem.nameCn
+            : bangumiItem.name,
+        bangumiCover: bangumiItem.images['large'] ?? '',
+        pluginName: currentPlugin.name,
+        episodeNumber: episodeNumber,
+        episodeName: next.displayTitle,
+        road: next.roadIndex,
+        episodePageUrl: next.pageUrl,
+        priority: -1,
+      );
+    } catch (_) {
+      // Prefetch is best-effort; never disturb playback.
     }
   }
 

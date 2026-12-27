@@ -12,12 +12,59 @@ library;
 /// `Bearer ...` headers and URL userinfo
 /// (`https://user:pass@host`). Ordinary text, ids and
 /// stack frames pass through untouched.
+/// B375 (#5): a log-safe description of a secret value —
+/// pair count, length and a short FNV-1a fingerprint,
+/// never the value itself. Enough to tell "same cookie
+/// as last time" from "empty" in a bug report.
+String describeSecretForLog(String value) {
+  var hash = 0x811c9dc5;
+  for (final unit in value.codeUnits) {
+    hash = ((hash ^ unit) * 0x01000193) & 0xFFFFFFFF;
+  }
+  final pairs = value.isEmpty
+      ? 0
+      : value.split(';').where((p) => p.trim().isNotEmpty).length;
+  return 'pairs=$pairs length=${value.length} '
+      'fnv=${hash.toRadixString(16).padLeft(8, '0')}';
+}
+
 String redactLogSecrets(String line) {
   var out = line;
+  // B375 (#5): cookie headers first. A cookie value is a
+  // `;`-joined list, so the generic pair rule below
+  // (value stops at `;`) would leak every pair after the
+  // first, and the plural "cookies:" never matched at
+  // all. Quoted values redact just the quoted span;
+  // unquoted ones run to end of line.
+  out = out.replaceAllMapped(
+    RegExp(
+      r'''(set-cookie|cookies?)("|')?\s*[:=]\s*("[^"]*"|'[^']*')''',
+      caseSensitive: false,
+    ),
+    (m) => '${m[1]}${m[2] ?? ''}=***',
+  );
+  out = out.replaceAllMapped(
+    RegExp(
+      r'''(set-cookie|cookies?)("|')?\s*[:=]\s*\S.*$''',
+      caseSensitive: false,
+    ),
+    (m) => '${m[1]}${m[2] ?? ''}=***',
+  );
+  // Well-known session cookie names appearing as bare
+  // pairs (no Cookie: prefix), e.g. in a URL or a
+  // Set-Cookie fragment quoted mid-line.
+  out = out.replaceAllMapped(
+    RegExp(
+      r'\b(cf_clearance|__cf_bm|PHPSESSID|JSESSIONID|connect\.sid|'
+      r'sessionid|session_id|auth_token|remember_token)=[^\s;,&]+',
+      caseSensitive: false,
+    ),
+    (m) => '${m[1]}=***',
+  );
   // key=value / key: value / "key":"value" pairs.
   out = out.replaceAllMapped(
     RegExp(
-      r'''(access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|secret|client[_-]?secret|api[_-]?key|authorization|cookie|session[_-]?id)("|')?\s*[:=]\s*(Bearer\s+[^\s,;}\]&]+|"([^"]*)"|'([^']*)'|([^\s,;}\]&]+))''',
+      r'''(access[_-]?token|refresh[_-]?token|id[_-]?token|token|password|passwd|secret|client[_-]?secret|api[_-]?key|x-api-key|private[_-]?key|credential|authorization|signature|x-amz-signature|x-amz-credential|session[_-]?id)("|')?\s*[:=]\s*(Bearer\s+[^\s,;}\]&]+|"([^"]*)"|'([^']*)'|([^\s,;}\]&]+))''',
       caseSensitive: false,
     ),
     (m) => '${m[1]}${m[2] ?? ''}=***',

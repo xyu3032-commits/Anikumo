@@ -38,9 +38,9 @@ abstract final class SubtitleOffsetStore {
   }
 
   static String encodeAll(Map<String, double> offsets) => jsonEncode({
-        for (final entry in offsets.entries)
-          if (normalize(entry.value) != 0) entry.key: normalize(entry.value),
-      });
+    for (final entry in offsets.entries)
+      if (normalize(entry.value) != 0) entry.key: normalize(entry.value),
+  });
 
   static double offsetFor(Map<String, double> offsets, String workKey) =>
       offsets[workKey] ?? 0;
@@ -60,6 +60,21 @@ abstract final class SubtitleOffsetStore {
     }
     return next;
   }
+
+  /// B349 (#2): the storage key for a Bangumi work, shared by
+  /// the subtitle sheet and playback init so both agree.
+  static String workKeyForBangumi(int bangumiId) => 'bangumi:$bangumiId';
+
+  /// B349 (#2): value to push to mpv `sub-delay` the moment
+  /// playback (re)initializes — episode/road switches build a
+  /// fresh player, so the remembered offset must be re-applied
+  /// then, not only when the subtitle sheet opens. Always a
+  /// concrete value (0 included) so a previous work's offset
+  /// never leaks into this one. A manual adjustment made in
+  /// the sheet is already persisted, so re-applying the stored
+  /// value preserves it rather than overriding the user.
+  static double initApplyValue(Map<String, double> offsets, String workKey) =>
+      workKey.isEmpty ? 0 : normalize(offsetFor(offsets, workKey));
 
   // ---- storage wrappers ----
 

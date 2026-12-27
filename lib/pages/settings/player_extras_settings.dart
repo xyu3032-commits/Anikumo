@@ -540,7 +540,7 @@ class _SmartSpeedSettingsSectionState
         SettingsTile.switchTile(
           leading: Icons.speed_rounded,
           title: Text(S.t('智能变速')),
-          description: Text(S.t('按弹幕密度判断：对话段降速、高潮段提速；手动设速后暂停，无弹幕数据时保持原速')),
+          description: Text(S.t('按弹幕与外挂字幕密度判断：无台词段加速、有台词恢复原速、对话密集段降速；手动设速后暂停，无数据时保持原速（内嵌字幕不解析）')),
           initialValue: enabled,
           onToggle: (value) async {
             await GStorage.putSetting<bool>(
@@ -563,6 +563,90 @@ class _SmartSpeedSettingsSectionState
           onChanged: (value) async {
             await GStorage.putSetting(
               SettingsKeys.smartSpeedIntensity,
+              value,
+            );
+            setState(() {});
+          },
+        ),
+        // B368 (#5): no-dialogue speed-up multiplier.
+        SettingsDropdownTile<double>(
+          leading: Icons.fast_forward_rounded,
+          title: Text(S.t('无台词加速倍率')),
+          description: Text(S.t('字幕与弹幕都很稀疏时按此倍率加速，有台词自动恢复')),
+          value: readSettingOrDefault(SettingsKeys.smartSpeedQuietRate),
+          options: {
+            1.0: '1.0x',
+            1.25: '1.25x',
+            1.5: '1.5x',
+            2.0: '2.0x',
+          },
+          fallbackLabel: '1.5x',
+          onChanged: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.smartSpeedQuietRate,
+              value,
+            );
+            setState(() {});
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// B356 (#29): adaptive quality switch + height cap.
+/// The player reads these live on its 1s tick.
+class AdaptiveQualitySettingsSection extends StatefulWidget {
+  const AdaptiveQualitySettingsSection({super.key});
+
+  @override
+  State<AdaptiveQualitySettingsSection> createState() =>
+      _AdaptiveQualitySettingsSectionState();
+}
+
+class _AdaptiveQualitySettingsSectionState
+    extends State<AdaptiveQualitySettingsSection> {
+  @override
+  Widget build(BuildContext context) {
+    final enabled = readSettingOrDefault(
+      SettingsKeys.adaptiveQualityEnabled,
+    );
+    return SettingsSection(
+      title: Text(S.t('画质自适应')),
+      tiles: [
+        SettingsTile.switchTile(
+          leading: Icons.hd_rounded,
+          title: Text(S.t('画质自适应')),
+          description: Text(
+            S.t('卡顿时自动降清晰度不断播，网络稳定后慢慢升回；仅对提供多档清晰度的线路生效，单档线路不切换'),
+          ),
+          initialValue: enabled,
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.adaptiveQualityEnabled,
+              value ?? !enabled,
+            );
+            setState(() {});
+          },
+        ),
+        SettingsDropdownTile<int>(
+          leading: Icons.vertical_align_top_rounded,
+          title: Text(S.t('清晰度上限')),
+          value: readSettingOrDefault(
+            SettingsKeys.adaptiveQualityMaxHeight,
+          ),
+          options: {
+            0: S.t('不限'),
+            480: '480p',
+            720: '720p',
+            1080: '1080p',
+            1440: '1440p',
+            2160: '2160p',
+          },
+          fallbackLabel: S.t('不限'),
+          onChanged: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.adaptiveQualityMaxHeight,
               value,
             );
             setState(() {});

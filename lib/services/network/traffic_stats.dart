@@ -62,6 +62,7 @@ Map<String, Map<String, int>> addTrafficBytes(
   required int bytes,
   required DateTime now,
   int keepDays = 400,
+  String source = '',
 }) {
   if (bytes <= 0) return buckets;
   final next = {
@@ -70,6 +71,12 @@ Map<String, Map<String, int>> addTrafficBytes(
   final key = trafficDayKey(now);
   final day = next.putIfAbsent(key, () => {});
   day[kind.name] = (day[kind.name] ?? 0) + bytes;
+  // B363 (#59): per-source (host) bucket alongside the
+  // kind totals, same day map, 'src:' prefixed.
+  final host = source.trim().toLowerCase();
+  if (host.isNotEmpty) {
+    day['src:$host'] = (day['src:$host'] ?? 0) + bytes;
+  }
   final cutoff = trafficDayKey(now.subtract(Duration(days: keepDays)));
   next.removeWhere((dayKey, _) => dayKey.compareTo(cutoff) < 0);
   return next;
@@ -133,13 +140,14 @@ abstract final class TrafficStats {
     return _buckets = decodeTrafficBuckets(raw);
   }
 
-  static void record(TrafficKind kind, int bytes) {
+  static void record(TrafficKind kind, int bytes, {String source = ''}) {
     if (bytes <= 0) return;
     _buckets = addTrafficBytes(
       load(),
       kind: kind,
       bytes: bytes,
       now: DateTime.now(),
+      source: source,
     );
     _dirty = true;
     _flushTimer ??= Timer(const Duration(seconds: 5), flush);
@@ -162,4 +170,47 @@ abstract final class TrafficStats {
     _flushTimer = null;
     await GStorage.putSetting(SettingsKeys.trafficStatsJson, '');
   }
+}
+
+/// B363 (#59): this month's per-source ranking, largest
+/// first. Sources recorded before per-source buckets
+/// existed simply do not appear — never back-filled.
+List<({String source, int bytes})> trafficSourceRanking(
+  Map<String, Map<String, int>> buckets, {
+  required DateTime now,
+  int limit = 10,
+}) {
+  final prefix =
+      '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-';
+  final totals = <String, int>{};
+  buckets.forEach((key, value) {
+    if (!key.startsWith(prefix)) return;
+    value.forEach((bucket, bytes) {
+      if (!bucket.startsWith('src:')) return;
+      final host = bucket.substring(4);
+      totals[host] = (totals[host] ?? 0) + bytes;
+    });
+  });
+  final ranked = [
+    for (final e in totals.entries) (source: e.key, bytes: e.value),
+  ]..sort((a, b) => b.bytes.compareTo(a.bytes));
+  return ranked.take(limit).toList();
+}
+
+enum TrafficCapState { none, ok, near, over }
+
+/// B363 (#59): monthly cap state. [capMb] <= 0 means
+/// no cap; near = at least 80% used.
+({TrafficCapState state, double fraction}) trafficCapState({
+  required int usedBytes,
+  required int capMb,
+}) {
+  if (capMb <= 0) return (state: TrafficCapState.none, fraction: 0);
+  final capBytes = capMb * 1024 * 1024;
+  final fraction = capBytes == 0 ? 0.0 : usedBytes / capBytes;
+  if (fraction >= 1) return (state: TrafficCapState.over, fraction: fraction);
+  if (fraction >= 0.8) {
+    return (state: TrafficCapState.near, fraction: fraction);
+  }
+  return (state: TrafficCapState.ok, fraction: fraction);
 }

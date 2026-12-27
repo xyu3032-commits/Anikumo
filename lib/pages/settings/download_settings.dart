@@ -28,28 +28,78 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
   late bool downloadDanmaku;
   late bool wifiOnlyDownloads;
   late int rateLimitKbps;
+  late bool nightOnly;
+  late int nightStartHour;
+  late int nightEndHour;
+  late bool autoCleanWatched;
+  late bool prefetchEnabled;
+  late bool prefetchWifiOnly;
+  late int prefetchCapMb;
   String downloadDirectory = '';
   String defaultDownloadDirectory = '';
+  bool customDirectoryUsable = true;
   bool isSelectingDirectory = false;
 
   @override
   void initState() {
     super.initState();
-    parallelEpisodes =
-        GStorage.getSetting(SettingsKeys.downloadParallelEpisodes);
-    parallelSegments =
-        GStorage.getSetting(SettingsKeys.downloadParallelSegments);
+    parallelEpisodes = GStorage.getSetting(
+      SettingsKeys.downloadParallelEpisodes,
+    );
+    parallelSegments = GStorage.getSetting(
+      SettingsKeys.downloadParallelSegments,
+    );
     downloadDanmaku = GStorage.getSetting(SettingsKeys.downloadDanmaku);
     wifiOnlyDownloads = GStorage.getSetting(SettingsKeys.wifiOnlyDownloads);
     rateLimitKbps = GStorage.getSetting(SettingsKeys.downloadRateLimitKbps);
+    nightOnly = GStorage.getSetting(SettingsKeys.downloadNightOnly);
+    nightStartHour = GStorage.getSetting(SettingsKeys.downloadNightStartHour);
+    nightEndHour = GStorage.getSetting(SettingsKeys.downloadNightEndHour);
+    autoCleanWatched = GStorage.getSetting(
+      SettingsKeys.downloadAutoCleanWatched,
+    );
+    prefetchEnabled = GStorage.getSetting(SettingsKeys.offlinePrefetchEnabled);
+    prefetchWifiOnly = GStorage.getSetting(
+      SettingsKeys.offlinePrefetchWifiOnly,
+    );
+    prefetchCapMb = GStorage.getSetting(SettingsKeys.offlinePrefetchCapMb);
     downloadDirectory = _directoryService.customDirectory;
+    customDirectoryUsable =
+        _directoryService.lastFallbackDirectory == null;
     _loadDefaultDownloadDirectory();
+    _directoryService.customDirectoryUsable().then((usable) {
+      if (mounted) setState(() => customDirectoryUsable = usable);
+    });
   }
 
   bool get _hasCustomDirectory => downloadDirectory.isNotEmpty;
 
+  // B375 (#8): when the custom directory fell back,
+  // the effective directory is the default — showing
+  // the custom path here claimed downloads land there.
   String get _effectiveDownloadDirectory =>
-      _hasCustomDirectory ? downloadDirectory : defaultDownloadDirectory;
+      _hasCustomDirectory && customDirectoryUsable
+          ? downloadDirectory
+          : defaultDownloadDirectory;
+
+  String get _fallbackDescription {
+    final fallback =
+        _directoryService.lastFallbackDirectory ?? downloadDirectory;
+    return switch (_directoryService.lastFallbackReason) {
+      'readonly' => S.f(
+          '自定义下载位置 {} 当前为只读，新下载已回退到默认位置 {}，旧文件仍保留在原位置，请重新选择',
+          [fallback, defaultDownloadDirectory],
+        ),
+      'access' => S.f(
+          '自定义下载位置 {} 访问权限已失效，新下载已回退到默认位置 {}，旧文件仍保留在原位置，请重新选择',
+          [fallback, defaultDownloadDirectory],
+        ),
+      _ => S.f(
+          '自定义下载位置 {} 当前不存在，新下载已回退到默认位置 {}，旧文件仍保留在原位置，请重新选择',
+          [fallback, defaultDownloadDirectory],
+        ),
+    };
+  }
 
   Future<void> _loadDefaultDownloadDirectory() async {
     final directory = await getDefaultDownloadDirectory();
@@ -67,9 +117,12 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
       final selectedPath = await _directoryService.selectDirectory();
       if (selectedPath == null) return;
       if (mounted) {
-        setState(() => downloadDirectory = selectedPath);
+        setState(() {
+          downloadDirectory = selectedPath;
+          customDirectoryUsable = true;
+        });
       }
-      AnikumoDialog.showToast(message: S.t('下载位置已更新，仅对新下载生效'));
+      AnikumoDialog.showToast(message: S.t('下载位置已更新，仅对新下载生效，旧文件不会自动搬移'));
     } on DownloadDirectoryException catch (e) {
       AnikumoDialog.showToast(message: e.message);
     } on FileSystemException catch (e) {
@@ -152,9 +205,11 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      _hasCustomDirectory
-                          ? S.t('当前使用自定义下载位置，修改后仅对新下载生效')
-                          : S.t('当前使用默认下载位置，修改后仅对新下载生效'),
+                      _hasCustomDirectory && !customDirectoryUsable
+                          ? _fallbackDescription
+                          : _hasCustomDirectory
+                          ? S.t('当前使用自定义下载位置，修改后仅对新下载生效，旧文件不会自动搬移')
+                          : S.t('当前使用默认下载位置，修改后仅对新下载生效，旧文件不会自动搬移'),
                       style: TextStyle(
                         color: Theme.of(context).textTheme.bodySmall?.color,
                       ),
@@ -168,12 +223,12 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                         child: LoadingIndicator(),
                       )
                     : _hasCustomDirectory
-                        ? IconButton(
-                            tooltip: S.t('恢复默认'),
-                            icon: const Icon(AnikumoIcons.restore_rounded),
-                            onPressed: _resetDownloadDirectory,
-                          )
-                        : null,
+                    ? IconButton(
+                        tooltip: S.t('恢复默认'),
+                        icon: const Icon(AnikumoIcons.restore_rounded),
+                        onPressed: _resetDownloadDirectory,
+                      )
+                    : null,
                 onPressed: (_) => _selectDownloadDirectory(),
               ),
               SettingsTile.switchTile(
@@ -181,12 +236,12 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                 onToggle: (value) {
                   setState(() => downloadDanmaku = value ?? !downloadDanmaku);
                   GStorage.putSetting(
-                      SettingsKeys.downloadDanmaku, downloadDanmaku);
+                    SettingsKeys.downloadDanmaku,
+                    downloadDanmaku,
+                  );
                 },
                 title: Text(S.t('缓存弹幕')),
-                description: Text(
-                  S.t('下载视频时同时缓存弹幕数据'),
-                ),
+                description: Text(S.t('下载视频时同时缓存弹幕数据')),
                 initialValue: downloadDanmaku,
               ),
             ],
@@ -198,9 +253,12 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                 leading: AnikumoIcons.network_ping_rounded,
                 onToggle: (value) {
                   setState(
-                      () => wifiOnlyDownloads = value ?? !wifiOnlyDownloads);
+                    () => wifiOnlyDownloads = value ?? !wifiOnlyDownloads,
+                  );
                   GStorage.putSetting(
-                      SettingsKeys.wifiOnlyDownloads, wifiOnlyDownloads);
+                    SettingsKeys.wifiOnlyDownloads,
+                    wifiOnlyDownloads,
+                  );
                 },
                 title: Text(S.t('仅在 Wi-Fi 下下载')),
                 description: Text(
@@ -225,7 +283,117 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                 onChanged: (value) {
                   setState(() => rateLimitKbps = value);
                   GStorage.putSetting(
-                      SettingsKeys.downloadRateLimitKbps, rateLimitKbps);
+                    SettingsKeys.downloadRateLimitKbps,
+                    rateLimitKbps,
+                  );
+                },
+              ),
+            ],
+          ),
+          SettingsSection(
+            title: Text(S.t('智能调度')),
+            tiles: [
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.network_ping_rounded,
+                onToggle: (value) {
+                  setState(() => nightOnly = value ?? !nightOnly);
+                  GStorage.putSetting(
+                    SettingsKeys.downloadNightOnly,
+                    nightOnly,
+                  );
+                },
+                title: Text(S.t('仅夜间开始下载')),
+                description: Text(S.t('开启后新下载只在夜间时段开始，已在下载的不中断，排队等到时段内继续')),
+                initialValue: nightOnly,
+              ),
+              SettingsDropdownTile<int>(
+                leading: AnikumoIcons.speed_rounded,
+                title: Text(S.t('夜间开始时间')),
+                description: Text(S.t('夜间时段的起始小时')),
+                value: nightStartHour,
+                options: {
+                  for (var h in [21, 22, 23, 0, 1]) h: S.f('{}:00', [h]),
+                },
+                fallbackLabel: S.f('{}:00', [nightStartHour]),
+                onChanged: (value) {
+                  setState(() => nightStartHour = value);
+                  GStorage.putSetting(
+                    SettingsKeys.downloadNightStartHour,
+                    value,
+                  );
+                },
+              ),
+              SettingsDropdownTile<int>(
+                leading: AnikumoIcons.speed_rounded,
+                title: Text(S.t('夜间结束时间')),
+                description: Text(S.t('夜间时段的结束小时')),
+                value: nightEndHour,
+                options: {
+                  for (var h in [5, 6, 7, 8, 9]) h: S.f('{}:00', [h]),
+                },
+                fallbackLabel: S.f('{}:00', [nightEndHour]),
+                onChanged: (value) {
+                  setState(() => nightEndHour = value);
+                  GStorage.putSetting(SettingsKeys.downloadNightEndHour, value);
+                },
+              ),
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.folder_rounded,
+                onToggle: (value) {
+                  setState(() => autoCleanWatched = value ?? !autoCleanWatched);
+                  GStorage.putSetting(
+                    SettingsKeys.downloadAutoCleanWatched,
+                    autoCleanWatched,
+                  );
+                },
+                title: Text(S.t('下载完自动清理已看')),
+                description: Text(S.t('下载完成的集如果已经看过，自动删除其文件释放空间')),
+                initialValue: autoCleanWatched,
+              ),
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.video_library_rounded,
+                onToggle: (value) {
+                  setState(() => prefetchEnabled = value ?? !prefetchEnabled);
+                  GStorage.putSetting(
+                    SettingsKeys.offlinePrefetchEnabled,
+                    prefetchEnabled,
+                  );
+                },
+                title: Text(S.t('离线智能预取下一集')),
+                description: Text(
+                  S.t('播放时在后台低优先级预下载下一集，手动下载永远优先；空间超限时先删最旧的预取，不动手动下载'),
+                ),
+                initialValue: prefetchEnabled,
+              ),
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.network_ping_rounded,
+                onToggle: (value) {
+                  setState(() => prefetchWifiOnly = value ?? !prefetchWifiOnly);
+                  GStorage.putSetting(
+                    SettingsKeys.offlinePrefetchWifiOnly,
+                    prefetchWifiOnly,
+                  );
+                },
+                title: Text(S.t('预取仅在 Wi-Fi 下')),
+                description: Text(S.t('移动网络下不预取下一集')),
+                initialValue: prefetchWifiOnly,
+              ),
+              SettingsDropdownTile<int>(
+                leading: AnikumoIcons.folder_rounded,
+                title: Text(S.t('预取空间上限')),
+                description: Text(S.t('预取内容超过上限时自动删除最旧的预取集')),
+                value: prefetchCapMb,
+                options: {
+                  512: '512 MB',
+                  1024: '1 GB',
+                  2048: '2 GB',
+                  4096: '4 GB',
+                  8192: '8 GB',
+                },
+                fallbackLabel: S.f('{} MB', [prefetchCapMb]),
+                onChanged: (value) {
+                  setState(() => prefetchCapMb = value);
+                  GStorage.putSetting(SettingsKeys.offlinePrefetchCapMb, value);
                 },
               ),
             ],
@@ -237,10 +405,12 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
                 leading: AnikumoIcons.info_outline_rounded,
                 title: Text(S.t('关于并发设置')),
                 description: Text(
-                  S.t('• 集数并发：同时下载多少集视频\n'
-                      '• 分片并发：每集内同时下载多少个视频片段\n'
-                      '• 较高的并发可提升速度，但可能被服务器限制\n'
-                      '• 修改后对新开始的下载生效'),
+                  S.t(
+                    '• 集数并发：同时下载多少集视频\n'
+                    '• 分片并发：每集内同时下载多少个视频片段\n'
+                    '• 较高的并发可提升速度，但可能被服务器限制\n'
+                    '• 修改后对新开始的下载生效',
+                  ),
                 ),
               ),
             ],

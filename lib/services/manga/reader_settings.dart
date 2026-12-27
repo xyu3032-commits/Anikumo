@@ -4,6 +4,7 @@
 
 import 'dart:convert';
 
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
@@ -30,8 +31,7 @@ String normalizeMangaReaderMode(String raw) {
   return switch (raw) {
     MangaReaderModes.galleryLtr ||
     MangaReaderModes.galleryRtl ||
-    MangaReaderModes.continuous =>
-      raw,
+    MangaReaderModes.continuous => raw,
     'scroll' => MangaReaderModes.continuous,
     _ => MangaReaderModes.galleryLtr,
   };
@@ -58,11 +58,42 @@ abstract final class MangaReaderModeMemory {
     return const {};
   }
 
+  /// B364 (#61): memory can be switched off (stored
+  /// choices stay, they just stop applying).
+  static bool get enabled =>
+      readSettingOrDefault(SettingsKeys.mangaReaderModeMemoryEnabled);
+
   static String? modeForWork(String workKey) {
+    if (!enabled) return null;
     return modeInMap(
       decodeMap(GStorage.getSetting(SettingsKeys.mangaReaderModeByWorkJson)),
       workKey,
     );
+  }
+
+  /// Pure: valid remembered entries, workKey → mode.
+  static Map<String, String> entriesInMap(Map<String, dynamic> map) => {
+    for (final e in map.entries)
+      if (e.key.isNotEmpty && modeInMap(map, e.key) != null)
+        e.key: modeInMap(map, e.key)!,
+  };
+
+  static Map<String, String> entries() => entriesInMap(
+    decodeMap(GStorage.getSetting(SettingsKeys.mangaReaderModeByWorkJson)),
+  );
+
+  static Future<void> clearAll() =>
+      GStorage.putSetting(SettingsKeys.mangaReaderModeByWorkJson, '');
+
+  /// Pure cap: keep the newest [cap] entries (insertion
+  /// order), drop the oldest beyond it.
+  static Map<String, dynamic> pruneMap(
+    Map<String, dynamic> map, {
+    int cap = 300,
+  }) {
+    if (map.length <= cap) return map;
+    final keys = map.keys.toList();
+    return {for (final k in keys.sublist(keys.length - cap)) k: map[k]};
   }
 
   static Future<void> setModeForWork(String workKey, String? mode) async {
@@ -76,7 +107,7 @@ abstract final class MangaReaderModeMemory {
     }
     await GStorage.putSetting(
       SettingsKeys.mangaReaderModeByWorkJson,
-      jsonEncode(map),
+      jsonEncode(pruneMap(map)),
     );
   }
 }

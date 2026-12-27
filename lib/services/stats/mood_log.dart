@@ -62,14 +62,14 @@ class MoodEntry {
   int get score => moodPresetById(moodId)?.score ?? 0;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'wk': workKey,
-        'wt': workTitle,
-        'ep': episodeLabel,
-        'm': moodId,
-        'n': note,
-        'at': createdMs,
-      };
+    'id': id,
+    'wk': workKey,
+    'wt': workTitle,
+    'ep': episodeLabel,
+    'm': moodId,
+    'n': note,
+    'at': createdMs,
+  };
 
   static MoodEntry? fromJson(dynamic json) {
     if (json is! Map) return null;
@@ -87,6 +87,30 @@ class MoodEntry {
     );
   }
 }
+
+/// B349 (#3): whether finishing an episode should pop the
+/// mood-record sheet. Only when the user left the prompt on,
+/// the episode actually finished (completed, or switched away
+/// after watching at least [moodPromptWatchedRatio] of it),
+/// this episode was not already prompted in this session, and
+/// focus mode is not suppressing popups.
+const double moodPromptWatchedRatio = 0.9;
+
+bool shouldPromptMood({
+  required bool promptEnabled,
+  required bool completed,
+  required double watchedRatio,
+  required bool alreadyPrompted,
+  required bool focusActive,
+}) {
+  if (!promptEnabled || alreadyPrompted || focusActive) return false;
+  if (completed) return true;
+  return watchedRatio.isFinite && watchedRatio >= moodPromptWatchedRatio;
+}
+
+/// B349 (#3): per-episode prompt de-dupe key for one session.
+String moodPromptKey(String workKey, String episodeLabel) =>
+    '$workKey|$episodeLabel';
 
 abstract final class MoodLog {
   static const int maxEntries = 2000;
@@ -107,7 +131,10 @@ abstract final class MoodLog {
 
   /// Trajectory for one work, oldest first.
   static List<MoodEntry> trajectory(List<MoodEntry> entries, String workKey) {
-    final mine = [for (final e in entries) if (e.workKey == workKey) e];
+    final mine = [
+      for (final e in entries)
+        if (e.workKey == workKey) e,
+    ];
     mine.sort((a, b) => a.createdMs.compareTo(b.createdMs));
     return mine;
   }
@@ -180,7 +207,10 @@ abstract final class MoodLog {
   }
 
   static Future<void> remove(String id) => GStorage.putSetting(
-        SettingsKeys.moodLogJson,
-        encodeAll([for (final e in all()) if (e.id != id) e]),
-      );
+    SettingsKeys.moodLogJson,
+    encodeAll([
+      for (final e in all())
+        if (e.id != id) e,
+    ]),
+  );
 }

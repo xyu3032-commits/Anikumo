@@ -11,6 +11,7 @@ import 'package:anikumo/bean/widget/fade_slide_in.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/modules/history/history_module.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/player/history_playback_service.dart';
 import 'package:anikumo/services/library/user_library.dart';
@@ -177,7 +178,14 @@ class _RandomEpisodePageState extends State<RandomEpisodePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('随机一集'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = immersiveHomeTheme(Theme.of(context));
     final current = _current;
     return Theme(

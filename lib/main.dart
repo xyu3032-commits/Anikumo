@@ -112,7 +112,10 @@ void main(List<String> args) async {
         }));
     return;
   }
-  await DownloadDirectoryService().restoreAccess();
+  // B376: macOS bookmark restore is IO that nothing on
+  // the first frame reads (download state itself restores
+  // deferred in InitPage) — don't block runApp on it.
+  unawaited(DownloadDirectoryService().restoreAccess());
   final showWindowButton = DesktopWindowConfig.showWindowButton;
   if (isDesktop()) {
     await windowManager.ensureInitialized();
@@ -137,12 +140,22 @@ void main(List<String> args) async {
   if (Platform.isWindows) {
     SystemProxyService.init();
   }
-  await MeteredNetworkService.refresh();
+  // B376: the metered-network probe (platform channel,
+  // up to its 3 s timeout) no longer blocks runApp; the
+  // notifier starts at "not metered" and the refresh +
+  // connectivity listener correct it moments later.
+  unawaited(MeteredNetworkService.refresh());
   ProxyManager.applyProxy();
   // Batch 145: bound the on-disk image stores by bytes (the
-  // managers only cap object counts). Fire-and-forget IO;
-  // runs before the first frame is even requested.
-  unawaited(trimImageCachesToBudgets());
+  // managers only cap object counts). B376: deferred 60 s
+  // so the directory scans never compete with cold start;
+  // the stores are byte-bounded either way, just later.
+  unawaited(
+    Future<void>.delayed(
+      const Duration(seconds: 60),
+      trimImageCachesToBudgets,
+    ),
+  );
   runApp(
     ModularApp(
       module: appModule,

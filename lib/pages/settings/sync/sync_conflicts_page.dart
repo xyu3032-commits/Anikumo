@@ -5,6 +5,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/sync/conflict_merge.dart';
 import 'package:anikumo/services/sync/webdav.dart';
 import 'package:anikumo/services/sync/zone_sync.dart';
 
@@ -17,9 +18,14 @@ String _stamp(DateTime time) {
 /// Batch 274 (#39): parked zone-sync conflicts. A
 /// conflict means this device and the server copy both
 /// changed since the last agreed sync — nothing was
-/// overwritten. The user picks per zone: apply the
-/// server copy, or keep the local data (the next sync
-/// then uploads it).
+/// overwritten.
+///
+/// Batch 354 (#23): the card now compares both sides
+/// (entry counts + server update time) and offers a
+/// third choice — merge both sides (favorites/history
+/// union, de-duplicated; progress newer-wins) — next
+/// to take-remote and keep-local. Nothing is ever
+/// silently overwritten.
 class SyncConflictsPage extends StatefulWidget {
   const SyncConflictsPage({super.key});
 
@@ -29,7 +35,33 @@ class SyncConflictsPage extends StatefulWidget {
 
 class _SyncConflictsPageState extends State<SyncConflictsPage> {
   late List<SyncConflict> _conflicts = SyncConflicts.load();
+  final Map<String, Map<String, String>> _localPayloads = {};
   bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLocalPayloads();
+  }
+
+  Future<void> _loadLocalPayloads() async {
+    for (final conflict in _conflicts) {
+      try {
+        _localPayloads[conflict.zone] = await ZoneSyncService.buildPayload(
+          conflict.zone,
+        );
+      } catch (e) {
+        AnikumoLogger().w('SyncConflicts: local payload failed', error: e);
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _refresh() {
+    _conflicts = SyncConflicts.load();
+    _localPayloads.clear();
+    _loadLocalPayloads();
+  }
 
   Future<void> _applyRemote(SyncConflict conflict) async {
     setState(() => _busy = true);
@@ -47,7 +79,7 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _conflicts = SyncConflicts.load();
+          _refresh();
         });
       }
     }
@@ -68,12 +100,53 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
     if (mounted) {
       setState(() {
         _busy = false;
-        _conflicts = SyncConflicts.load();
+        _refresh();
       });
       AnikumoDialog.showToast(
         context: context,
         message: S.t('已保留本机数据，下次同步将上传'),
       );
+    }
+  }
+
+  Future<void> _merge(SyncConflict conflict) async {
+    setState(() => _busy = true);
+    try {
+      final local =
+          _localPayloads[conflict.zone] ??
+          await ZoneSyncService.buildPayload(conflict.zone);
+      final merged = mergeZonePayloads(
+        conflict.zone,
+        local,
+        conflict.remotePayload,
+      );
+      await ZoneSyncService.applyPayloadExact(conflict.zone, merged);
+      await SyncConflicts.drop(conflict.zone);
+      // Same re-base as keep-local: the merged payload
+      // differs from the remote, so the next sync
+      // uploads it.
+      await ZoneSyncService.markSynced(
+        conflict.zone,
+        ZoneSyncService.hashOfPayload(conflict.remotePayload),
+      );
+      if (mounted) {
+        AnikumoDialog.showToast(
+          context: context,
+          message: S.t('已合并两边数据，下次同步将上传'),
+        );
+      }
+    } catch (e) {
+      AnikumoLogger().w('SyncConflicts: merge failed', error: e);
+      if (mounted) {
+        AnikumoDialog.showToast(context: context, message: S.t('处理失败，请稍后重试'));
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _refresh();
+        });
+      }
     }
   }
 
@@ -107,6 +180,21 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
                           ),
                           const SizedBox(height: 4),
                           Text(
+                            S.f('本机 {} 条 · 服务器 {} 条', [
+                              _localPayloads[conflict.zone] == null
+                                  ? '…'
+                                  : zonePayloadTotalCount(
+                                      conflict.zone,
+                                      _localPayloads[conflict.zone]!,
+                                    ),
+                              zonePayloadTotalCount(
+                                conflict.zone,
+                                conflict.remotePayload,
+                              ),
+                            ]),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          Text(
                             S.f('服务器数据更新于 {}', [
                               _stamp(
                                 DateTime.fromMillisecondsSinceEpoch(
@@ -117,15 +205,22 @@ class _SyncConflictsPageState extends State<SyncConflictsPage> {
                             style: Theme.of(context).textTheme.bodySmall,
                           ),
                           const SizedBox(height: 12),
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
                             children: [
                               FilledButton(
+                                onPressed: _busy
+                                    ? null
+                                    : () => _merge(conflict),
+                                child: Text(S.t('合并两边')),
+                              ),
+                              OutlinedButton(
                                 onPressed: _busy
                                     ? null
                                     : () => _applyRemote(conflict),
                                 child: Text(S.t('采用服务器数据')),
                               ),
-                              const SizedBox(width: 8),
                               OutlinedButton(
                                 onPressed: _busy
                                     ? null

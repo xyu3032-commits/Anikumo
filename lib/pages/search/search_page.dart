@@ -25,6 +25,7 @@ import 'package:anikumo/pages/compare/compare_entries.dart';
 import 'package:anikumo/pages/search/cross_search_widgets.dart';
 import 'package:anikumo/pages/search/search_controller.dart';
 import 'package:anikumo/services/cross_search_trio.dart';
+import 'package:anikumo/services/search/search_zone_weights.dart';
 import 'package:anikumo/services/search/unified_search.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
@@ -48,6 +49,12 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/search/scan_dispatch.dart';
 import 'package:anikumo/services/search/voice_search.dart';
 import 'package:anikumo/pages/search/image_search_sheet.dart';
+import 'package:anikumo/pages/search/search_suggestions_dropdown.dart';
+import 'package:anikumo/services/manga/manga_library.dart';
+import 'package:anikumo/services/novel/novel_library.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
+import 'package:anikumo/services/search/search_suggestions.dart';
 
 part 'search_filter_sheet.dart';
 part 'search_widgets.dart';
@@ -142,13 +149,43 @@ class _SearchPageState extends State<SearchPage> {
   // scanner exists on the mobile platforms only.
   bool _voiceAvailable = false;
 
+  // B362 (#53): film favourite titles for suggestions
+  // (the film store is async, loaded once on open).
+  List<(String, String)> _filmFavoriteTitles = const [];
+
   bool get _scanAvailable => Platform.isAndroid || Platform.isIOS;
 
   @override
   void initState() {
     super.initState();
+    // B376: lock/unlock/hidden-set or guest flips
+    // re-filter suggestions and personal sections now,
+    // not on next page open.
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
     _scroll.addListener(_loadMoreOnScroll);
+    _inputFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
     _controller.loadSearchHistories();
+    unawaited(() async {
+      try {
+        final engine = await VideoEngineService.instance.engine();
+        final favorites = await engine.favorites.list();
+        if (mounted) {
+          setState(
+            () => _filmFavoriteTitles = [
+              for (final favorite in favorites)
+                if (favorite.mediaSnapshot.isNotEmpty)
+                  (
+                    favorite.mediaId,
+                    lg.TVSeries.mediaFromJson(favorite.mediaSnapshot).title,
+                  ),
+            ],
+          );
+        }
+      } catch (_) {}
+    }());
     if (widget.initialQuery.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _submit(widget.initialQuery);
@@ -199,8 +236,14 @@ class _SearchPageState extends State<SearchPage> {
     await _submit(text.trim());
   }
 
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
     _input.dispose();
     _inputFocus.dispose();
     _scroll.dispose();
@@ -216,6 +259,11 @@ class _SearchPageState extends State<SearchPage> {
 
   Future<void> _submit(String value) async {
     final filters = SearchParser(value).toFilterState();
+    // B362 (#53): hot-term counts feed the suggestion
+    // dropdown's resting state.
+    if (filters.keyword.trim().isNotEmpty) {
+      unawaited(SearchHotTerms.record(filters.keyword));
+    }
     final query = SearchParser.fromFilterState(filters);
     _inputFocus.unfocus();
     _writeInput(query);
@@ -1336,10 +1384,117 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  /// B362 (#53): suggestion candidates from every zone's
+  /// local library plus history and hot terms. All local;
+  /// a store that fails to read just contributes nothing.
+  List<SuggestionCandidate> _suggestionCandidates() {
+    // B375: guest mode gets no personal suggestions at
+    // all; locked hidden works' titles never suggest.
+    if (PrivacyGate.guestMode) return const [];
+    final hidden = PrivacySpace.hiddenChecker();
+    // B376: titles of hidden works, used below to also
+    // strip matching history / saved / hot keywords —
+    // a past search for a hidden title must not
+    // resurface as a suggestion.
+    final hiddenTitles = <String>{};
+    final candidates = <SuggestionCandidate>[
+      ...SearchHotTerms.candidates(SearchHotTerms.load()),
+      for (final history in _controller.searchHistories)
+        SuggestionCandidate(history.keyword, SuggestionZone.history, weight: 5),
+      for (final keyword in SavedSearchStore.load())
+        SuggestionCandidate(keyword, SuggestionZone.history, weight: 8),
+    ];
+    try {
+      for (final collectible in GStorage.collectibles.values) {
+        if (hidden('anime:${collectible.bangumiItem.id}')) {
+          hiddenTitles.add(collectible.bangumiItem.nameCn);
+          hiddenTitles.add(collectible.bangumiItem.name);
+          continue;
+        }
+        final item = collectible.bangumiItem;
+        candidates.add(
+          SuggestionCandidate(
+            item.nameCn.isNotEmpty ? item.nameCn : item.name,
+            SuggestionZone.anime,
+          ),
+        );
+        if (item.name.isNotEmpty && item.name != item.nameCn) {
+          candidates.add(SuggestionCandidate(item.name, SuggestionZone.anime));
+        }
+      }
+    } catch (_) {}
+    try {
+      for (final favorite in MangaLibraryStore.loadFavorites()) {
+        if (hidden('manga:${favorite.key}')) {
+          hiddenTitles.add(favorite.title);
+          continue;
+        }
+        candidates.add(
+          SuggestionCandidate(favorite.title, SuggestionZone.manga),
+        );
+      }
+    } catch (_) {}
+    try {
+      for (final favorite in NovelLibraryStore.loadFavorites()) {
+        if (hidden('novel:${favorite.storageKey}')) {
+          hiddenTitles.add(favorite.title);
+          continue;
+        }
+        candidates.add(
+          SuggestionCandidate(favorite.title, SuggestionZone.novel),
+        );
+      }
+    } catch (_) {}
+    for (final (mediaId, title) in _filmFavoriteTitles) {
+      if (hidden('film:$mediaId')) {
+        hiddenTitles.add(title);
+        continue;
+      }
+      candidates.add(SuggestionCandidate(title, SuggestionZone.film));
+    }
+    hiddenTitles.remove('');
+    if (hiddenTitles.isNotEmpty) {
+      candidates.removeWhere(
+        (c) =>
+            (c.zone == SuggestionZone.history ||
+                c.zone == SuggestionZone.hot) &&
+            c.text.trim().length >= 2 &&
+            hiddenTitles.any(
+              (t) => t.contains(c.text.trim()) || c.text.contains(t),
+            ),
+      );
+    }
+    return candidates;
+  }
+
   Widget _header() => Padding(
     key: _searchHeaderKey,
     padding: EdgeInsets.only(top: _hasSearched ? 8 : 24, bottom: 16),
-    child: _searchField(),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _searchField(),
+        // B362 (#53): live suggestions while typing (and
+        // hot/history at rest when the field is focused).
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _input,
+          builder: (context, value, child) {
+            final text = value.text.trim();
+            final show =
+                _inputFocus.hasFocus &&
+                (text.isEmpty || text != _submittedQuery);
+            if (!show) return const SizedBox.shrink();
+            return SearchSuggestionsDropdown(
+              suggestions: rankSuggestions(text, _suggestionCandidates()),
+              onPick: (picked) {
+                _writeInput(picked);
+                _submit(picked);
+              },
+            );
+          },
+        ),
+      ],
+    ),
   );
 
   Widget _discovery() {
@@ -1364,7 +1519,8 @@ class _SearchPageState extends State<SearchPage> {
             ),
           ),
         ),
-        _savedSearchesSection(theme),
+        // B375: guest mode hides saved / recent searches.
+        if (!PrivacyGate.guestMode) _savedSearchesSection(theme),
         Material(
           type: MaterialType.transparency,
           child: ListTile(
@@ -1385,7 +1541,9 @@ class _SearchPageState extends State<SearchPage> {
         const SizedBox(height: 28),
         Observer(
           builder: (_) {
-            final histories = _controller.searchHistories.toList();
+            final histories = PrivacyGate.guestMode
+                ? const []
+                : _controller.searchHistories.toList();
             if (histories.isEmpty) return const SizedBox.shrink();
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1713,12 +1871,22 @@ class _SearchPageState extends State<SearchPage> {
         failed: failed,
         count: allItems.length,
       );
+      // B357 (#36): zone groups follow the user's search
+      // weights; equal weights keep the historical order.
+      final sectionSlivers = <CrossSearchMode, List<Widget>>{
+        CrossSearchMode.anime: animeStatus == UnifiedSectionStatus.empty
+            ? const []
+            : animeSlivers,
+        CrossSearchMode.manga: _mangaSectionSlivers(),
+        CrossSearchMode.novel: _novelSectionSlivers(),
+        CrossSearchMode.film: _filmSectionSlivers(),
+      };
       return [
         modeSwitchSliver,
-        if (animeStatus != UnifiedSectionStatus.empty) ...animeSlivers,
-        ..._mangaSectionSlivers(),
-        ..._novelSectionSlivers(),
-        ..._filmSectionSlivers(),
+        for (final mode in SearchZoneWeights.orderedSections(
+          SearchZoneWeights.load(),
+        ))
+          ...?sectionSlivers[mode],
       ];
     }
     return [modeSwitchSliver, ...animeSlivers];

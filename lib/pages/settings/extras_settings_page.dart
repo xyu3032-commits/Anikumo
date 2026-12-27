@@ -28,7 +28,9 @@ import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/bean/settings/theme_provider.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
+import 'package:anikumo/services/ui/accessibility.dart';
 import 'package:anikumo/services/ui/custom_font.dart';
 import 'package:anikumo/services/ui/glass_style.dart';
 import 'package:file_picker/file_picker.dart';
@@ -50,7 +52,6 @@ class ExtrasSettingsPage extends StatefulWidget {
 }
 
 class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
-  static const _textScales = [0.85, 1.0, 1.15, 1.3];
   static const _tabNames = ['推荐', '精选', '发现', '时光', '时间表', '追番', '我的', '漫画'];
 
   Future<void> _setSmoothMode(bool value) async {
@@ -79,6 +80,33 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
     if (result == null) return;
     await GStorage.putSetting(key, result.hour * 60 + result.minute);
     if (mounted) setState(() {});
+  }
+
+  // B374 (#35): daily digest time (hour + minute keys).
+  Future<void> _pickDigestTime() async {
+    final result = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(
+        hour: readSettingOrDefault(SettingsKeys.dailyDigestHour).clamp(0, 23),
+        minute: readSettingOrDefault(
+          SettingsKeys.dailyDigestMinute,
+        ).clamp(0, 59),
+      ),
+    );
+    if (result == null) return;
+    await GStorage.putSetting(SettingsKeys.dailyDigestHour, result.hour);
+    await GStorage.putSetting(SettingsKeys.dailyDigestMinute, result.minute);
+    if (mounted) setState(() {});
+  }
+
+  String _digestTimeLabel() {
+    final hour = readSettingOrDefault(
+      SettingsKeys.dailyDigestHour,
+    ).clamp(0, 23);
+    final minute = readSettingOrDefault(
+      SettingsKeys.dailyDigestMinute,
+    ).clamp(0, 59);
+    return TimeOfDay(hour: hour, minute: minute).format(context);
   }
 
   String _quietTimeLabel(SettingKey<int> key) {
@@ -149,12 +177,66 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
       return;
     }
     if (changing && !PinLock.verify(secondController.text.trim())) {
-      AnikumoDialog.showToast(message: S.t('当前 PIN 不对'));
+      PinLock.registerFailure();
+      final wait = PinLock.lockRemainingSeconds();
+      AnikumoDialog.showToast(
+        message: wait > 0
+            ? S.f('PIN 输入错误次数过多，请 {} 秒后再试', [wait])
+            : S.t('当前 PIN 不对'),
+      );
       return;
     }
     await PinLock.setPin(pin);
     if (mounted) setState(() {});
     AnikumoDialog.showToast(message: S.t('应用锁已开启，下次打开 App 需要 PIN'));
+  }
+
+  /// B376 (M5): turning the PIN lock off requires the
+  /// current PIN (attempt-limited like a change) —
+  /// anyone holding the unlocked phone must not simply
+  /// tap the lock away.
+  Future<void> _disablePin() async {
+    final controller = TextEditingController();
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(S.t('输入当前 PIN 关闭应用锁')),
+        content: TextField(
+          controller: controller,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          autofocus: true,
+          decoration: InputDecoration(labelText: S.t('当前 PIN')),
+          onSubmitted: (_) => Navigator.pop(context, true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(S.t('确定')),
+          ),
+        ],
+      ),
+    );
+    final pin = controller.text.trim();
+    controller.dispose();
+    if (result != true) return;
+    if (!PinLock.verify(pin)) {
+      PinLock.registerFailure();
+      final wait = PinLock.lockRemainingSeconds();
+      AnikumoDialog.showToast(
+        message: wait > 0
+            ? S.f('PIN 输入错误次数过多，请 {} 秒后再试', [wait])
+            : S.t('当前 PIN 不对'),
+      );
+      return;
+    }
+    PinLock.registerSuccess();
+    await PinLock.clear();
+    if (mounted) setState(() {});
   }
 
   /// Batch 84: pick a ttf/otf file and apply it app-wide.
@@ -268,29 +350,142 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 // one-character-wide vertical strip. It gets
                 // its own full-width row instead.
                 stackTrailing: true,
-                trailing: SizedBox(
-                  width: double.infinity,
-                  child: SegmentedButton<double>(
-                    segments: [
-                      ButtonSegment(value: 0.85, label: Text(S.t('小'))),
-                      ButtonSegment(value: 1.0, label: Text(S.t('标准'))),
-                      ButtonSegment(value: 1.15, label: Text(S.t('大'))),
-                      ButtonSegment(value: 1.3, label: Text(S.t('特大'))),
-                    ],
-                    selected: {
-                      _textScales.contains(textScale) ? textScale : 1.0,
-                    },
-                    onSelectionChanged: (selection) async {
-                      await GStorage.putSetting(
-                        SettingsKeys.textScaleFactor,
-                        selection.first,
-                      );
-                      if (mounted) setState(() {});
-                    },
-                    style: const ButtonStyle(
-                      visualDensity: VisualDensity.compact,
+                trailing: Row(
+                  children: [
+                    Expanded(
+                      child: Slider(
+                        value: snapFontScale(textScale),
+                        min: 0.8,
+                        max: 1.5,
+                        divisions: 14,
+                        label: '${(snapFontScale(textScale) * 100).round()}%',
+                        onChanged: (value) async {
+                          await GStorage.putSetting(
+                            SettingsKeys.textScaleFactor,
+                            snapFontScale(value),
+                          );
+                          if (mounted) setState(() {});
+                        },
+                      ),
                     ),
-                  ),
+                    SizedBox(
+                      width: 52,
+                      child: Text(
+                        '${(snapFontScale(textScale) * 100).round()}%',
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SettingsTile(
+                leading: Icons.format_line_spacing_rounded,
+                title: Text(S.t('全局行距')),
+                description: Text(S.t('0 为跟随主题；只影响未单独设行距的文字')),
+                stackTrailing: true,
+                trailing: Row(
+                  children: [
+                    Expanded(
+                      child: Slider(
+                        value: snapLineHeight(
+                          readSettingOrDefault(SettingsKeys.globalLineHeight),
+                        ),
+                        min: 0,
+                        max: 1.9,
+                        divisions: 38,
+                        onChanged: (value) async {
+                          await GStorage.putSetting(
+                            SettingsKeys.globalLineHeight,
+                            value < 1.1 ? 0.0 : snapLineHeight(value),
+                          );
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ),
+                    SizedBox(
+                      width: 52,
+                      child: Text(
+                        readSettingOrDefault(SettingsKeys.globalLineHeight) <= 0
+                            ? S.t('默认')
+                            : snapLineHeight(
+                                readSettingOrDefault(
+                                  SettingsKeys.globalLineHeight,
+                                ),
+                              ).toStringAsFixed(2),
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SettingsTile(
+                leading: Icons.menu_book_rounded,
+                title: Text(S.t('阅读区字号')),
+                description: Text(S.t('小说阅读器独立档位，叠加在阅读器字号之上')),
+                stackTrailing: true,
+                trailing: Row(
+                  children: [
+                    Expanded(
+                      child: Slider(
+                        value: snapReaderScale(
+                          readSettingOrDefault(SettingsKeys.readerFontScale),
+                        ),
+                        min: 0.8,
+                        max: 1.4,
+                        divisions: 12,
+                        onChanged: (value) async {
+                          await GStorage.putSetting(
+                            SettingsKeys.readerFontScale,
+                            snapReaderScale(value),
+                          );
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ),
+                    SizedBox(
+                      width: 52,
+                      child: Text(
+                        '${(snapReaderScale(readSettingOrDefault(SettingsKeys.readerFontScale)) * 100).round()}%',
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              SettingsTile(
+                leading: Icons.format_line_spacing_rounded,
+                title: Text(S.t('阅读区行距')),
+                description: Text(S.t('小说阅读器独立行距档位')),
+                stackTrailing: true,
+                trailing: Row(
+                  children: [
+                    Expanded(
+                      child: Slider(
+                        value: snapReaderScale(
+                          readSettingOrDefault(
+                            SettingsKeys.readerLineHeightScale,
+                          ),
+                        ),
+                        min: 0.8,
+                        max: 1.4,
+                        divisions: 12,
+                        onChanged: (value) async {
+                          await GStorage.putSetting(
+                            SettingsKeys.readerLineHeightScale,
+                            snapReaderScale(value),
+                          );
+                          if (mounted) setState(() {});
+                        },
+                      ),
+                    ),
+                    SizedBox(
+                      width: 52,
+                      child: Text(
+                        '${(snapReaderScale(readSettingOrDefault(SettingsKeys.readerLineHeightScale)) * 100).round()}%',
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               SettingsTile(
@@ -442,6 +637,12 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   if (mounted) setState(() {});
                 },
               ),
+              SettingsTile(
+                leading: Icons.directions_car_rounded,
+                title: Text(S.t('车载大按钮模式')),
+                description: Text(S.t('大字大钮横屏界面，继续观看/搜索/下载/设置')),
+                onPressed: (_) => context.pushNamed('/tab/discover/car-mode'),
+              ),
               SettingsTile.switchTile(
                 leading: Icons.watch_rounded,
                 title: Text(S.t('手表伴侣')),
@@ -524,6 +725,84 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   if (mounted) setState(() {});
                 },
               ),
+              // Batch 358 (#39): spoiler text guard.
+              SettingsTile.switchTile(
+                leading: Icons.visibility_off_outlined,
+                title: Text(S.t('剧透文本防护')),
+                description: Text(S.t('评论与简介里疑似剧透的内容打码，点击才看；疑似剧透的弹幕不显示')),
+                initialValue: readSettingOrDefault(
+                  SettingsKeys.spoilerTextGuardEnabled,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.spoilerTextGuardEnabled,
+                    value ??
+                        !readSettingOrDefault(
+                          SettingsKeys.spoilerTextGuardEnabled,
+                        ),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              if (readSettingOrDefault(
+                SettingsKeys.spoilerTextGuardEnabled,
+              )) ...[
+                SettingsTile(
+                  leading: Icons.tune_rounded,
+                  title: Text(S.t('防护强度')),
+                  description: Text(S.t('严格档还会打码提到具体集数的内容')),
+                  trailing: Text(switch (readSettingOrDefault(
+                    SettingsKeys.spoilerTextStrength,
+                  )) {
+                    0 => S.t('轻'),
+                    2 => S.t('严格'),
+                    _ => S.t('标准'),
+                  }),
+                  onPressed: (context) async {
+                    final picked = await AnikumoDialog.show<int>(
+                      builder: (dialogContext) => SimpleDialog(
+                        title: Text(S.t('防护强度')),
+                        children: [
+                          for (final option in const [0, 1, 2])
+                            SimpleDialogOption(
+                              onPressed: () => AnikumoDialog.dismiss(
+                                context: dialogContext,
+                                popWith: option,
+                              ),
+                              child: Text(switch (option) {
+                                0 => S.t('轻'),
+                                2 => S.t('严格'),
+                                _ => S.t('标准'),
+                              }),
+                            ),
+                        ],
+                      ),
+                    );
+                    if (picked == null) return;
+                    await GStorage.putSetting(
+                      SettingsKeys.spoilerTextStrength,
+                      picked,
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+                SettingsTile.switchTile(
+                  leading: Icons.smart_toy_outlined,
+                  title: Text(S.t('AI 辅助判定')),
+                  description: Text(S.t('打码处可让 AI 判断是否真剧透，会消耗 AI 额度')),
+                  initialValue: readSettingOrDefault(
+                    SettingsKeys.spoilerTextUseAi,
+                  ),
+                  onToggle: (value) async {
+                    await GStorage.putSetting(
+                      SettingsKeys.spoilerTextUseAi,
+                      value ??
+                          !readSettingOrDefault(SettingsKeys.spoilerTextUseAi),
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ],
               SettingsTile(
                 leading: Icons.emoji_events_outlined,
                 title: Text(S.t('成就徽章')),
@@ -660,6 +939,46 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 onPressed: (_) =>
                     _pickQuietTime(SettingsKeys.notificationQuietEnd),
               ),
+              // B374 (#35): daily update digest.
+              SettingsTile.switchTile(
+                leading: Icons.summarize_outlined,
+                title: Text(S.t('通知每日摘要')),
+                description: Text(S.t('每天固定时间汇总更新提醒一报，当天没更新不打扰')),
+                initialValue: readSettingOrDefault(
+                  SettingsKeys.dailyDigestEnabled,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.dailyDigestEnabled,
+                    value ??
+                        !readSettingOrDefault(SettingsKeys.dailyDigestEnabled),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              SettingsTile(
+                leading: Icons.schedule_outlined,
+                title: Text(S.t('摘要时间')),
+                description: Text(_digestTimeLabel()),
+                onPressed: (_) => _pickDigestTime(),
+              ),
+              // B374 (#36): playback do-not-disturb.
+              SettingsTile.switchTile(
+                leading: Icons.do_not_disturb_outlined,
+                title: Text(S.t('播放勿扰')),
+                description: Text(S.t('播放中提示先排队，暂停或退出后汇总显示')),
+                initialValue: readSettingOrDefault(
+                  SettingsKeys.playbackDndEnabled,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.playbackDndEnabled,
+                    value ??
+                        !readSettingOrDefault(SettingsKeys.playbackDndEnabled),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
               SettingsTile.switchTile(
                 leading: Icons.notifications_rounded,
                 title: Text(S.t('追番更新通知')),
@@ -751,10 +1070,8 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                             child: Text(S.t('修改')),
                           ),
                           TextButton(
-                            onPressed: () async {
-                              await PinLock.clear();
-                              if (mounted) setState(() {});
-                            },
+                            // B376 (M5): verify PIN before off.
+                            onPressed: _disablePin,
                             child: Text(S.t('关闭')),
                           ),
                         ],
@@ -791,6 +1108,11 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                     if (!await PrivacyGate.authenticate()) {
                       return; // cancelled — stay off
                     }
+                  } else if (!await PrivacyGate.authenticate()) {
+                    // B376 (M5): turning the biometric lock
+                    // off also requires verification.
+                    if (mounted) setState(() {});
+                    return;
                   }
                   await GStorage.putSetting(
                     SettingsKeys.appLockEnabled,
@@ -838,17 +1160,114 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   if (mounted) setState(() {});
                 },
               ),
+              // B375: privacy-space background relock timeout.
+              SettingsTile(
+                leading: AnikumoIcons.timer_rounded,
+                title: Text(S.t('隐私空间重锁')),
+                description: Text(S.t('解锁后切到后台超过这个时长，回来隐私空间重新锁定')),
+                trailing: Text(switch (PrivacySpace.relockMinutes) {
+                  0 => S.t('立即锁定'),
+                  -1 => S.t('仅冷启动'),
+                  final minutes => S.f('{} 分钟', [minutes]),
+                }),
+                onPressed: (context) async {
+                  final picked = await AnikumoDialog.show<int>(
+                    builder: (dialogContext) => SimpleDialog(
+                      title: Text(S.t('隐私空间重锁')),
+                      children: [
+                        for (final option in const [0, 1, 5, 15, 30, -1])
+                          SimpleDialogOption(
+                            onPressed: () => AnikumoDialog.dismiss(
+                              context: dialogContext,
+                              popWith: option,
+                            ),
+                            child: Text(switch (option) {
+                              0 => S.t('立即锁定'),
+                              -1 => S.t('仅冷启动'),
+                              _ => S.f('{} 分钟', [option]),
+                            }),
+                          ),
+                      ],
+                    ),
+                  );
+                  if (picked == null) return;
+                  await GStorage.putSetting(
+                    SettingsKeys.privacyRelockMinutes,
+                    picked,
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              // B372 (#26): long-session rest reminder.
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.visibility_off_rounded,
+                title: Text(S.t('久看休息提醒')),
+                description: Text(S.t('连续观看达到时长后，在暂停或集末提醒休息')),
+                initialValue: GStorage.getSetting(
+                  SettingsKeys.restReminderEnabled,
+                ),
+                onToggle: (value) async {
+                  await GStorage.putSetting(
+                    SettingsKeys.restReminderEnabled,
+                    value ??
+                        !GStorage.getSetting(SettingsKeys.restReminderEnabled),
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
+              SettingsTile(
+                leading: AnikumoIcons.visibility_off_rounded,
+                title: Text(S.t('休息提醒间隔')),
+                description: Text(
+                  S.f('连续观看 {} 分钟后提醒', [
+                    GStorage.getSetting(SettingsKeys.restReminderMinutes),
+                  ]),
+                ),
+                onPressed: (context) async {
+                  final picked = await AnikumoDialog.show<int>(
+                    builder: (dialogContext) => SimpleDialog(
+                      title: Text(S.t('休息提醒间隔')),
+                      children: [
+                        for (final option in const [30, 45, 60, 90, 120])
+                          SimpleDialogOption(
+                            onPressed: () => AnikumoDialog.dismiss(
+                              context: dialogContext,
+                              popWith: option,
+                            ),
+                            child: Text(S.f('{} 分钟', [option])),
+                          ),
+                      ],
+                    ),
+                  );
+                  if (picked == null) return;
+                  await GStorage.putSetting(
+                    SettingsKeys.restReminderMinutes,
+                    picked,
+                  );
+                  if (mounted) setState(() {});
+                },
+              ),
               // Batch 275 (#47): guest mode.
               SettingsTile.switchTile(
                 leading: AnikumoIcons.visibility_off_rounded,
                 title: Text(S.t('访客模式')),
-                description: Text(S.t('临时隐藏历史、收藏总览与继续观看（只隐藏显示，不删数据）')),
+                description: Text(
+                  S.t(
+                    '临时隐藏历史、收藏、分组、榜单、热力图、情绪日记与隐私入口（只隐藏显示，不删数据）；退出需验证隐私空间 PIN',
+                  ),
+                ),
                 initialValue: GStorage.getSetting(SettingsKeys.guestMode),
                 onToggle: (value) async {
-                  await GStorage.putSetting(
-                    SettingsKeys.guestMode,
-                    value ?? !GStorage.getSetting(SettingsKeys.guestMode),
-                  );
+                  final target =
+                      value ?? !GStorage.getSetting(SettingsKeys.guestMode);
+                  // B375: leaving guest mode is verified.
+                  if (!target &&
+                      PrivacyGate.guestMode &&
+                      !await confirmExitGuestMode(context)) {
+                    if (mounted) setState(() {});
+                    return;
+                  }
+                  await PrivacyGate.setGuestMode(target);
                   if (mounted) setState(() {});
                 },
               ),
@@ -1176,6 +1595,32 @@ class _StorageManagePageState extends State<StorageManagePage> {
                   subtitle: Text(_label(_downloadBytes)),
                   trailing: TextButton(
                     onPressed: () async {
+                      // B376: confirm before deleting every
+                      // downloaded manga file.
+                      final ok = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogContext) => AlertDialog(
+                          title: Text(S.t('清理漫画下载？')),
+                          content: Text(
+                            S.f('将删除全部已下载漫画的文件（共 {}），不可恢复；需要时可重新下载。', [
+                              _label(_downloadBytes),
+                            ]),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(false),
+                              child: Text(S.t('取消')),
+                            ),
+                            FilledButton(
+                              onPressed: () =>
+                                  Navigator.of(dialogContext).pop(true),
+                              child: Text(S.t('删除')),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (ok != true) return;
                       await MangaDownloadStore.clearAll();
                       await _load();
                     },

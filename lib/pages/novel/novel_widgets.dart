@@ -8,6 +8,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 
 import '../../models/novel_item.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/repaired_cover.dart';
 import 'package:anikumo/utils/title_text.dart';
 
 /// Open a novel's detail page (zone route).
@@ -25,6 +26,8 @@ class NovelCover extends StatelessWidget {
     required this.width,
     required this.height,
     this.radius = 8,
+    this.repairKey,
+    this.repairTitle = '',
   });
 
   final String url;
@@ -32,12 +35,20 @@ class NovelCover extends StatelessWidget {
   final double height;
   final double radius;
 
+  /// B356 (#32): repaired-cover identity, when known.
+  final String? repairKey;
+  final String repairTitle;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: url.isEmpty
+      child: RepairedCover(
+        repairKey: repairKey,
+        width: width,
+        height: height,
+        fallback: url.isEmpty
           ? Container(
               width: width,
               height: height,
@@ -67,6 +78,7 @@ class NovelCover extends StatelessWidget {
                 child: const Icon(AnikumoIcons.broken_image_outlined),
               ),
             ),
+      ),
     );
   }
 }

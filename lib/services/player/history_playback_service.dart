@@ -45,16 +45,21 @@ class HistoryPlaybackService {
     /// episode). Online sessions start at this episode
     /// instead of resuming history.
     int? initialEpisode,
+
+    /// B355 (#26): explicit start second (quote search
+    /// landing on the exact line).
+    int? initialOffsetSeconds,
   }) async {
     if (HistoryEntryKind.normalize(history.entryKind) ==
         HistoryEntryKind.offline) {
-      final args = _offlineArgs(history);
+      final args = _offlineArgs(history, initialEpisode, initialOffsetSeconds);
       return args == null
           ? HistoryPlaybackUnavailable(S.t('未找到可用缓存'))
           : HistoryPlaybackReady(args);
     }
 
-    final args = await _onlineArgs(history, cancelToken, initialEpisode);
+    final args = await _onlineArgs(
+        history, cancelToken, initialEpisode, initialOffsetSeconds);
     return args == null
         ? HistoryPlaybackUnavailable(S.t('在线源不可用，请重新选择播放源'))
         : HistoryPlaybackReady(args);
@@ -64,6 +69,7 @@ class HistoryPlaybackService {
     History history,
     RuleCancelToken? cancelToken,
     int? initialEpisode,
+    int? initialOffsetSeconds,
   ) async {
     if (history.lastSrc.isEmpty) {
       return null;
@@ -95,6 +101,7 @@ class HistoryPlaybackService {
         src: history.lastSrc,
         roads: roads,
         initialEpisode: initialEpisode,
+        initialOffsetSeconds: initialOffsetSeconds,
       );
     } catch (_) {
       AnikumoLogger().w("QueryManager: failed to query roads");
@@ -102,7 +109,11 @@ class HistoryPlaybackService {
     }
   }
 
-  VideoPlaybackArgs? _offlineArgs(History history) {
+  VideoPlaybackArgs? _offlineArgs(
+    History history,
+    int? initialEpisode,
+    int? initialOffsetSeconds,
+  ) {
     final downloadedEpisodes = _downloadController.getCompletedEpisodes(
       history.bangumiItem.id,
       history.adapterName,
@@ -115,6 +126,11 @@ class HistoryPlaybackService {
     DownloadEpisode? targetEpisode;
     DownloadEpisode? numberMatch;
     for (final episode in downloadedEpisodes) {
+      if (initialEpisode != null &&
+          episode.episodeNumber == initialEpisode) {
+        targetEpisode = episode;
+        break;
+      }
       if (history.episodePageUrl.isNotEmpty &&
           episode.episodePageUrl == history.episodePageUrl) {
         targetEpisode = episode;
@@ -144,6 +160,7 @@ class HistoryPlaybackService {
       episodeNumber: targetEpisode.episodeNumber,
       road: targetEpisode.road,
       downloadedEpisodes: downloadedEpisodes,
+      initialOffsetSeconds: initialOffsetSeconds,
     );
   }
 }

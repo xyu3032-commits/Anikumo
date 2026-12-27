@@ -18,6 +18,7 @@ import 'package:anikumo/services/player/eq_presets.dart';
 import 'package:anikumo/services/player/video_quality.dart';
 import 'package:anikumo/services/player/subtitle_overlay.dart';
 import 'package:anikumo/services/player/video_bookmarks.dart';
+import 'package:anikumo/services/subtitle/custom_subtitle_source.dart';
 import 'package:anikumo/services/subtitle/online_subtitle_service.dart';
 import 'package:anikumo/services/subtitle/subtitle_document.dart';
 import 'package:anikumo/services/subtitle/dual_subtitle.dart';
@@ -730,13 +731,13 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
               style: Theme.of(context).textTheme.labelLarge,
             ),
           ),
-          if (OnlineSubtitleService.hasKey)
+          if (OnlineSubtitleService.hasKey || CustomSubtitleSource.hasSource)
             ListTile(
               leading: const Icon(Icons.cloud_download_outlined),
               title: Text(S.t('在线搜索字幕…')),
               onTap: _busy ? null : _openOnlineSubtitles,
             ),
-          if (OnlineSubtitleService.hasKey)
+          if (OnlineSubtitleService.hasKey || CustomSubtitleSource.hasSource)
             ListTile(
               leading: const Icon(Icons.cloud_download_outlined),
               title: Text(S.t('在线搜索字幕（作副字幕）…')),
@@ -745,8 +746,8 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
           else
             ListTile(
               leading: const Icon(Icons.info_outline_rounded),
-              title: Text(S.t('在线字幕需要服务密钥')),
-              subtitle: Text(S.t('在「设置 → 播放设置 → 字幕」中填写字幕服务密钥后，即可在线搜索字幕')),
+              title: Text(S.t('在线字幕需要服务密钥或自填字幕源')),
+              subtitle: Text(S.t('在「设置 → 播放设置 → 字幕」中填写字幕服务密钥或自己的字幕源地址后，即可在线搜索字幕')),
             ),
         ],
       ),

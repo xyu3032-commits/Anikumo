@@ -4,6 +4,7 @@ import 'package:mobx/mobx.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/services/plugin/plugin_validity_tracker.dart';
+import 'package:anikumo/services/plugin/rule_version_archive.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/utils/async_serial_queue.dart';
 
@@ -98,6 +99,9 @@ abstract class _PluginsController with Store {
     bool flag = false;
     for (int i = 0; i < pluginList.length; ++i) {
       if (pluginNameKey(pluginList[i].name) == pluginNameKey(plugin.name)) {
+        // B370 (#14): archive the outgoing version so an
+        // import/update can be rolled back.
+        RuleVersionArchive.archiveOutgoing(pluginList[i], plugin);
         pluginList.replaceRange(i, i + 1, [plugin]);
         flag = true;
         break;

@@ -11,6 +11,7 @@ import 'package:anikumo/services/ai/ai_assistant.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/ai/ai_playlist.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// B336 (#35): AI 片单生成器 — theme/mood/time in,
@@ -180,7 +181,14 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('AI 片单生成器'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Builder(

@@ -50,3 +50,35 @@ Duration? abLoopSeekTarget({
   if (!abLoopActive(a: a, b: b)) return null;
   return position >= b! ? a : null;
 }
+
+enum AbLoopAction {
+  /// B not reached yet (or loop unarmed).
+  none,
+
+  /// Seek back to A for another pass.
+  repeat,
+
+  /// Repeat target reached: disarm and play on.
+  finish,
+}
+
+/// B368 (#1): counted A-B loop. [repeatTarget] 0 means
+/// endless (the original behaviour); N means the segment
+/// plays N times in total, then the loop disarms and
+/// playback continues past B. [repeatsDone] counts the
+/// passes already seeked back. Pure.
+AbLoopAction abLoopDecision({
+  required Duration position,
+  required Duration? a,
+  required Duration? b,
+  required int repeatsDone,
+  required int repeatTarget,
+}) {
+  if (!abLoopActive(a: a, b: b) || position < b!) {
+    return AbLoopAction.none;
+  }
+  if (repeatTarget > 0 && repeatsDone + 1 >= repeatTarget) {
+    return AbLoopAction.finish;
+  }
+  return AbLoopAction.repeat;
+}

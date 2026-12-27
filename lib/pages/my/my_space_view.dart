@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:anikumo/bean/widget/editorial_kit.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/modules/my/watch_stats.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -21,6 +22,23 @@ enum MyDestination {
   libraryHealth,
   watchRoom,
   annualReport,
+  weeklyDigest,
+  quoteSearch,
+  birthdays,
+  catchupPlan,
+  dailyPlan,
+  sceneMoments,
+  seasonReview,
+  ratingPrediction,
+  abandonedWinback,
+  watchHeatmap,
+  moodDiary,
+  privacySpace,
+  guestMode,
+  carMode,
+  migration,
+  series,
+  seasonGuide,
   videoWallpaper,
   traffic,
   watchNotes,
@@ -80,21 +98,56 @@ class MySpaceView extends StatelessWidget {
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 1120),
-              child: wide
-                  ? _WideSpaceLayout(
-                      stats: stats,
-                      onOpen: onOpen,
-                      onSettings: onSettings,
-                      onReport: onReport,
-                      notificationUnread: notificationUnread,
-                    )
-                  : _CompactSpaceLayout(
-                      stats: stats,
-                      onOpen: onOpen,
-                      onSettings: onSettings,
-                      onReport: onReport,
-                      notificationUnread: notificationUnread,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // B375: guest state is always visible on My.
+                  if (PrivacyGate.guestMode)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ImmersivePalette.soft,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.visibility_off_rounded,
+                            size: 18,
+                            color: ImmersivePalette.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              S.t('访客模式中：收藏、历史、分组、榜单、热力图与情绪日记已隐藏，退出需验证'),
+                              style: const TextStyle(
+                                color: ImmersivePalette.ink,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
+                  _ProfileHead(stats: stats, onSettings: onSettings),
+                  const SizedBox(height: 18),
+                  if (onReport != null) ...[
+                    _ReportCard(onTap: onReport!),
+                    const SizedBox(height: 10),
+                  ],
+                  _MyGroupsView(
+                    stats: stats,
+                    onOpen: onOpen,
+                    notificationUnread: notificationUnread,
+                    wide: wide,
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -362,432 +415,438 @@ class _ReportCard extends StatelessWidget {
   }
 }
 
-class _CompactSpaceLayout extends StatelessWidget {
-  const _CompactSpaceLayout({
-    required this.stats,
-    required this.onOpen,
-    required this.onSettings,
-    this.onReport,
-    this.notificationUnread = 0,
+/// B376: one My-page entry. [title] is the S.t source
+/// string; [caption] is already resolved (dynamic
+/// captions read stats/unread at table build time).
+class _MyEntry {
+  const _MyEntry(
+    this.destination,
+    this.icon,
+    this.title, {
+    this.caption = '',
+    this.badge = false,
+    this.guestHidden = false,
+    this.editorial = false,
   });
 
-  final WatchStats stats;
-  final ValueChanged<MyDestination> onOpen;
-  final VoidCallback onSettings;
-  final VoidCallback? onReport;
-  final int notificationUnread;
+  final MyDestination destination;
+  final IconData icon;
+  final String title;
+  final String caption;
+  final bool badge;
 
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _ProfileHead(stats: stats, onSettings: onSettings),
-        const SizedBox(height: 18),
-        if (onReport != null) ...[
-          _ReportCard(onTap: onReport!),
-          const SizedBox(height: 10),
-        ],
-        _FeatureRow(
-          icon: AnikumoIcons.history_rounded,
-          title: S.t('历史记录'),
-          caption: stats.watchedBangumiCount == 0
-              ? S.t('暂无观看记录')
-              : S.t('查看观看记录'),
-          onTap: () => onOpen(MyDestination.history),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.download_rounded,
-          title: S.t('离线下载'),
-          caption: stats.downloadTaskCount == 0
-              ? S.t('管理离线内容')
-              : S.f('{} 集下载任务', [stats.downloadTaskCount]),
-          onTap: () => onOpen(MyDestination.downloads),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.movie_rounded,
-          title: S.t('本地视频'),
-          caption: S.t('播放设备上的视频文件'),
-          onTap: () => onOpen(MyDestination.localVideo),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.inbox_rounded,
-          title: S.t('通知中心'),
-          caption: notificationUnread == 0
-              ? S.t('查看更新与同步通知')
-              : S.f('{} 条未读通知', [notificationUnread]),
-          badgeCount: notificationUnread,
-          onTap: () => onOpen(MyDestination.notifications),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.groups_rounded,
-          title: S.t('好友动态'),
-          caption: S.t('看看好友最近在看什么'),
-          onTap: () => onOpen(MyDestination.friends),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.favorite_rounded,
-          title: S.t('关注人物'),
-          caption: S.t('声优与制作人员的新作品提醒'),
-          onTap: () => onOpen(MyDestination.personFollows),
-        ),
-        _FeatureRow(
-          icon: Icons.psychology_rounded,
-          title: S.t('口味画像'),
-          caption: S.t('本机生成的偏好权重，可调整'),
-          onTap: () => onOpen(MyDestination.taste),
-        ),
-        _FeatureRow(
-          icon: Icons.calendar_month_rounded,
-          title: S.t('观影日历'),
-          caption: S.t('更新日、观看与下载完成都在一页'),
-          onTap: () => onOpen(MyDestination.watchCalendar),
-        ),
-        _FeatureRow(
-          icon: Icons.timer_rounded,
-          title: S.t('放送倒计时'),
-          caption: S.t('追番下一集放送日倒计时，可选展示的番'),
-          onTap: () => onOpen(MyDestination.broadcastCountdown),
-        ),
-        _FeatureRow(
-          icon: Icons.health_and_safety_outlined,
-          title: S.t('收藏健康度'),
-          caption: S.t('失效源、重复、长期未看与进度异常检查'),
-          onTap: () => onOpen(MyDestination.libraryHealth),
-        ),
-        _FeatureRow(
-          icon: Icons.people_outline_rounded,
-          title: S.t('双人同看'),
-          caption: S.t('局域网房间聊天与播放同步'),
-          onTap: () => onOpen(MyDestination.watchRoom),
-        ),
-        _FeatureRow(
-          icon: Icons.bar_chart_outlined,
-          title: S.t('数据年报'),
-          caption: S.t('全年观看与阅读汇总，可生成分享图'),
-          onTap: () => onOpen(MyDestination.annualReport),
-        ),
-        _FeatureRow(
-          icon: Icons.wallpaper_outlined,
-          title: S.t('视频壁纸'),
-          caption: S.t('本地视频或下载剧集作发现页动态背景'),
-          onTap: () => onOpen(MyDestination.videoWallpaper),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.data_usage_rounded,
-          title: S.t('流量用量'),
-          caption: S.t('接口与离线下载用了多少流量'),
-          onTap: () => onOpen(MyDestination.traffic),
-        ),
-        _FeatureRow(
-          icon: Icons.note_alt_outlined,
-          title: S.t('观看笔记'),
-          caption: S.t('时间戳笔记，按作品汇总可导出'),
-          onTap: () => onOpen(MyDestination.watchNotes),
-        ),
-        _FeatureRow(
-          icon: Icons.emoji_events_outlined,
-          title: S.t('成就徽章'),
-          caption: S.t('集数、连打卡、收藏、下载与弹幕徽章'),
-          onTap: () => onOpen(MyDestination.achievements),
-        ),
-        _FeatureRow(
-          icon: Icons.settings_remote_outlined,
-          title: S.t('网页遥控器'),
-          caption: S.t('同局域网浏览器控制播放'),
-          onTap: () => onOpen(MyDestination.webRemote),
-        ),
-        _FeatureRow(
-          icon: Icons.switch_account_rounded,
-          title: S.t('档案切换'),
-          caption: S.t('家人共用设备，每人独立收藏与设置'),
-          onTap: () => onOpen(MyDestination.profiles),
-        ),
-        EditorialSectionHeader(
-          index: '01',
-          label: 'PREFERENCES',
-          title: S.t('内容与偏好'),
-        ),
-        EditorialIndexRow(
-          index: '01',
-          icon: AnikumoIcons.extension_rounded,
-          title: S.t('规则设置'),
-          onTap: () => onOpen(MyDestination.rules),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '02',
-          icon: AnikumoIcons.palette_rounded,
-          title: S.t('外观设置'),
-          onTap: () => onOpen(MyDestination.theme),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '03',
-          icon: AnikumoIcons.play_circle_rounded,
-          title: S.t('播放设置'),
-          onTap: () => onOpen(MyDestination.player),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '04',
-          icon: AnikumoIcons.subtitles_rounded,
-          title: S.t('弹幕设置'),
-          onTap: () => onOpen(MyDestination.danmaku),
-        ),
-        EditorialSectionHeader(
-          index: '02',
-          label: 'DATA & APP',
-          title: S.t('数据与应用'),
-        ),
-        EditorialIndexRow(
-          index: '01',
-          icon: AnikumoIcons.cloud_sync_rounded,
-          title: S.t('同步备份'),
-          onTap: () => onOpen(MyDestination.sync),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '02',
-          icon: AnikumoIcons.cleaning_services_rounded,
-          title: S.t('存储管理'),
-          onTap: () => onOpen(MyDestination.storage),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '03',
-          icon: AnikumoIcons.info_outline_rounded,
-          title: S.t('关于 Anikumo'),
-          onTap: () => onOpen(MyDestination.about),
-        ),
-      ],
-    );
-  }
+  /// B375: hidden while guest mode is on.
+  final bool guestHidden;
+
+  /// Settings-group rows render as editorial index rows;
+  /// everything else as feature rows.
+  final bool editorial;
 }
 
-class _WideSpaceLayout extends StatelessWidget {
-  const _WideSpaceLayout({
+class _MyGroup {
+  const _MyGroup(this.index, this.label, this.title, this.entries);
+
+  final String index;
+  final String label;
+  final String title;
+  final List<_MyEntry> entries;
+}
+
+/// B376: the single entry table both layouts render —
+/// 观看 / 数据 / 工具 / 设置, all 42 destinations exactly
+/// once (35 feature rows + 7 editorial settings rows).
+/// Guest-hidden entries are filtered here so compact
+/// and wide can never drift apart on B375 hiding.
+List<_MyGroup> _myGroups(WatchStats stats, int notificationUnread) {
+  final groups = <_MyGroup>[
+    _MyGroup('01', 'WATCH', '观看', [
+      _MyEntry(
+        MyDestination.history,
+        AnikumoIcons.history_rounded,
+        '历史记录',
+        caption: stats.watchedBangumiCount == 0 ? S.t('暂无观看记录') : S.t('查看观看记录'),
+      ),
+      _MyEntry(
+        MyDestination.downloads,
+        AnikumoIcons.download_rounded,
+        '离线下载',
+        caption: stats.downloadTaskCount == 0
+            ? S.t('管理离线内容')
+            : S.f('{} 集下载任务', [stats.downloadTaskCount]),
+      ),
+      _MyEntry(
+        MyDestination.localVideo,
+        AnikumoIcons.movie_rounded,
+        '本地视频',
+        caption: S.t('播放设备上的视频文件'),
+      ),
+      _MyEntry(
+        MyDestination.watchCalendar,
+        Icons.calendar_month_rounded,
+        '观影日历',
+        caption: S.t('更新日、观看与下载完成都在一页'),
+      ),
+      _MyEntry(
+        MyDestination.broadcastCountdown,
+        Icons.timer_rounded,
+        '放送倒计时',
+        caption: S.t('追番下一集放送日倒计时，可选展示的番'),
+      ),
+      _MyEntry(
+        MyDestination.watchRoom,
+        Icons.people_outline_rounded,
+        '双人同看',
+        caption: S.t('局域网房间聊天与播放同步'),
+      ),
+      _MyEntry(
+        MyDestination.catchupPlan,
+        Icons.celebration_rounded,
+        '补番计划',
+        caption: S.t('完结撒花与每日补番排期'),
+      ),
+      _MyEntry(
+        MyDestination.dailyPlan,
+        Icons.today_rounded,
+        '每日计划',
+        caption: S.t('按空闲时间排今天追什么'),
+      ),
+      _MyEntry(
+        MyDestination.series,
+        Icons.account_tree_outlined,
+        '系列合集',
+        caption: S.t('同系列自动归组，观看顺序与进度'),
+      ),
+      _MyEntry(
+        MyDestination.seasonGuide,
+        Icons.new_releases_outlined,
+        '季度新番导视',
+        caption: S.t('本季新番按你的口味排序推荐'),
+      ),
+      _MyEntry(
+        MyDestination.sceneMoments,
+        Icons.bookmark_rounded,
+        '名场面收藏夹',
+        caption: S.t('播放时收藏的截图与时间点'),
+      ),
+      _MyEntry(
+        MyDestination.quoteSearch,
+        Icons.subtitles_outlined,
+        '台词搜索',
+        caption: S.t('搜一句台词，跳到那一集那一秒'),
+      ),
+      _MyEntry(
+        MyDestination.carMode,
+        Icons.directions_car_rounded,
+        '车载大按钮模式',
+        caption: S.t('大字大钮横屏界面，继续观看/搜索/下载/设置'),
+      ),
+      _MyEntry(
+        MyDestination.videoWallpaper,
+        Icons.wallpaper_outlined,
+        '视频壁纸',
+        caption: S.t('本地视频或下载剧集作发现页动态背景'),
+      ),
+    ]),
+    _MyGroup('02', 'DATA', '数据', [
+      _MyEntry(
+        MyDestination.annualReport,
+        Icons.bar_chart_outlined,
+        '数据年报',
+        caption: S.t('全年观看与阅读汇总，可生成分享图'),
+      ),
+      _MyEntry(
+        MyDestination.weeklyDigest,
+        Icons.auto_awesome_rounded,
+        'AI 观影周报',
+        caption: S.t('每周生成周报卡并推送提醒'),
+      ),
+      _MyEntry(
+        MyDestination.watchHeatmap,
+        Icons.grid_on_rounded,
+        '观看热力图',
+        caption: S.t('全年每天观看记录日历，点某天看详情'),
+        guestHidden: true,
+      ),
+      _MyEntry(
+        MyDestination.moodDiary,
+        Icons.favorite_rounded,
+        '情绪日记',
+        caption: S.t('看完的心情记录与月度曲线'),
+        guestHidden: true,
+      ),
+      _MyEntry(
+        MyDestination.taste,
+        Icons.psychology_rounded,
+        '口味画像',
+        caption: S.t('本机生成的偏好权重，可调整'),
+      ),
+      _MyEntry(
+        MyDestination.ratingPrediction,
+        Icons.star_half_rounded,
+        '评分预测',
+        caption: S.t('按你的打分习惯预测想看作品'),
+      ),
+      _MyEntry(
+        MyDestination.abandonedWinback,
+        Icons.favorite_border_rounded,
+        '弃番挽回',
+        caption: S.t('搁置与抛弃作品的每周提醒'),
+      ),
+      _MyEntry(
+        MyDestination.seasonReview,
+        Icons.auto_stories_rounded,
+        '整季回顾',
+        caption: S.t('看完一季，AI 生成回顾长文'),
+      ),
+      _MyEntry(
+        MyDestination.libraryHealth,
+        Icons.health_and_safety_outlined,
+        '收藏健康度',
+        caption: S.t('失效源、重复、长期未看与进度异常检查'),
+      ),
+      _MyEntry(
+        MyDestination.traffic,
+        AnikumoIcons.data_usage_rounded,
+        '流量用量',
+        caption: S.t('接口与离线下载用了多少流量'),
+      ),
+      _MyEntry(
+        MyDestination.watchNotes,
+        Icons.note_alt_outlined,
+        '观看笔记',
+        caption: S.t('时间戳笔记，按作品汇总可导出'),
+      ),
+      _MyEntry(
+        MyDestination.achievements,
+        Icons.emoji_events_outlined,
+        '成就徽章',
+        caption: S.t('集数、连打卡、收藏、下载与弹幕徽章'),
+      ),
+      _MyEntry(
+        MyDestination.birthdays,
+        Icons.cake_rounded,
+        '生日提醒',
+        caption: S.t('收藏角色与关注声优的生日'),
+      ),
+    ]),
+    _MyGroup('03', 'TOOLS', '工具', [
+      _MyEntry(
+        MyDestination.notifications,
+        AnikumoIcons.inbox_rounded,
+        '通知中心',
+        caption: notificationUnread == 0
+            ? S.t('查看更新与同步通知')
+            : S.f('{} 条未读通知', [notificationUnread]),
+        badge: true,
+      ),
+      _MyEntry(
+        MyDestination.friends,
+        AnikumoIcons.groups_rounded,
+        '好友动态',
+        caption: S.t('看看好友最近在看什么'),
+      ),
+      _MyEntry(
+        MyDestination.personFollows,
+        AnikumoIcons.favorite_rounded,
+        '关注人物',
+        caption: S.t('声优与制作人员的新作品提醒'),
+      ),
+      _MyEntry(
+        MyDestination.migration,
+        Icons.move_to_inbox_rounded,
+        '迁移助手',
+        caption: S.t('导入其他追番应用的 JSON/CSV/TXT 名单'),
+      ),
+      _MyEntry(
+        MyDestination.webRemote,
+        Icons.settings_remote_outlined,
+        '网页遥控器',
+        caption: S.t('同局域网浏览器控制播放'),
+      ),
+      _MyEntry(
+        MyDestination.profiles,
+        Icons.switch_account_rounded,
+        '档案切换',
+        caption: S.t('家人共用设备，每人独立收藏与设置'),
+      ),
+      _MyEntry(
+        MyDestination.privacySpace,
+        Icons.lock_rounded,
+        '隐私空间',
+        caption: S.t('隐藏指定收藏夹与作品，验证后显示'),
+        guestHidden: true,
+      ),
+      _MyEntry(
+        MyDestination.guestMode,
+        Icons.visibility_off_rounded,
+        '访客模式',
+        caption: S.t('一键隐藏历史、收藏与继续观看'),
+      ),
+    ]),
+    _MyGroup('04', 'SETTINGS', '设置', [
+      _MyEntry(
+        MyDestination.rules,
+        AnikumoIcons.extension_rounded,
+        '规则设置',
+        editorial: true,
+      ),
+      _MyEntry(
+        MyDestination.theme,
+        AnikumoIcons.palette_rounded,
+        '外观设置',
+        editorial: true,
+      ),
+      _MyEntry(
+        MyDestination.player,
+        AnikumoIcons.play_circle_rounded,
+        '播放设置',
+        editorial: true,
+      ),
+      _MyEntry(
+        MyDestination.danmaku,
+        AnikumoIcons.subtitles_rounded,
+        '弹幕设置',
+        editorial: true,
+      ),
+      _MyEntry(
+        MyDestination.sync,
+        AnikumoIcons.cloud_sync_rounded,
+        '同步备份',
+        editorial: true,
+      ),
+      _MyEntry(
+        MyDestination.storage,
+        AnikumoIcons.cleaning_services_rounded,
+        '存储管理',
+        editorial: true,
+      ),
+      _MyEntry(
+        MyDestination.about,
+        AnikumoIcons.info_outline_rounded,
+        '关于 Anikumo',
+        editorial: true,
+      ),
+    ]),
+  ];
+  if (!PrivacyGate.guestMode) return groups;
+  return [
+    for (final group in groups)
+      _MyGroup(group.index, group.label, group.title, [
+        for (final entry in group.entries)
+          if (!entry.guestHidden) entry,
+      ]),
+  ];
+}
+
+/// Shared renderer: compact stacks entries, wide pairs
+/// feature rows two-across. Same table, same order.
+class _MyGroupsView extends StatelessWidget {
+  const _MyGroupsView({
     required this.stats,
     required this.onOpen,
-    required this.onSettings,
-    this.onReport,
-    this.notificationUnread = 0,
+    required this.notificationUnread,
+    required this.wide,
   });
 
   final WatchStats stats;
   final ValueChanged<MyDestination> onOpen;
-  final VoidCallback onSettings;
-  final VoidCallback? onReport;
   final int notificationUnread;
+  final bool wide;
+
+  Widget _feature(_MyEntry entry) => _FeatureRow(
+    icon: entry.icon,
+    title: S.t(entry.title),
+    caption: entry.caption,
+    badgeCount: entry.badge ? notificationUnread : 0,
+    onTap: () => onOpen(entry.destination),
+  );
+
+  List<Widget> _groupChildren(_MyGroup group) {
+    final children = <Widget>[
+      EditorialSectionHeader(
+        index: group.index,
+        label: group.label,
+        title: S.t(group.title),
+      ),
+    ];
+    final features = [
+      for (final e in group.entries)
+        if (!e.editorial) e,
+    ];
+    if (wide) {
+      for (var i = 0; i < features.length; i += 2) {
+        children.add(
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: _feature(features[i])),
+              Expanded(
+                child: i + 1 < features.length
+                    ? _feature(features[i + 1])
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ),
+        );
+      }
+    } else {
+      children.addAll(features.map(_feature));
+    }
+    final editorial = [
+      for (final e in group.entries)
+        if (e.editorial) e,
+    ];
+    Widget indexRow(int i) => EditorialIndexRow(
+      index: (i + 1).toString().padLeft(2, '0'),
+      icon: editorial[i].icon,
+      title: S.t(editorial[i].title),
+      onTap: () => onOpen(editorial[i].destination),
+    );
+    if (wide && editorial.isNotEmpty) {
+      final half = (editorial.length + 1) ~/ 2;
+      children.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                children: [
+                  for (var i = 0; i < half; i++) ...[
+                    if (i > 0) const EditorialHairline(),
+                    indexRow(i),
+                  ],
+                ],
+              ),
+            ),
+            Expanded(
+              child: Column(
+                children: [
+                  for (var i = half; i < editorial.length; i++) ...[
+                    if (i > half) const EditorialHairline(),
+                    indexRow(i),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    } else {
+      for (var i = 0; i < editorial.length; i++) {
+        if (i > 0) children.add(const EditorialHairline());
+        children.add(indexRow(i));
+      }
+    }
+    return children;
+  }
 
   @override
   Widget build(BuildContext context) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _ProfileHead(stats: stats, onSettings: onSettings),
-        const SizedBox(height: 18),
-        if (onReport != null) ...[
-          _ReportCard(onTap: onReport!),
-          const SizedBox(height: 10),
-        ],
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _FeatureRow(
-                icon: AnikumoIcons.history_rounded,
-                title: S.t('历史记录'),
-                caption: stats.watchedBangumiCount == 0
-                    ? S.t('暂无观看记录')
-                    : S.t('查看观看记录'),
-                onTap: () => onOpen(MyDestination.history),
-              ),
-            ),
-            Expanded(
-              child: _FeatureRow(
-                icon: AnikumoIcons.download_rounded,
-                title: S.t('离线下载'),
-                caption: stats.downloadTaskCount == 0
-                    ? S.t('管理离线内容')
-                    : S.f('{} 集下载任务', [stats.downloadTaskCount]),
-                onTap: () => onOpen(MyDestination.downloads),
-              ),
-            ),
-          ],
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.movie_rounded,
-          title: S.t('本地视频'),
-          caption: S.t('播放设备上的视频文件'),
-          onTap: () => onOpen(MyDestination.localVideo),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.inbox_rounded,
-          title: S.t('通知中心'),
-          caption: notificationUnread == 0
-              ? S.t('查看更新与同步通知')
-              : S.f('{} 条未读通知', [notificationUnread]),
-          badgeCount: notificationUnread,
-          onTap: () => onOpen(MyDestination.notifications),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.groups_rounded,
-          title: S.t('好友动态'),
-          caption: S.t('看看好友最近在看什么'),
-          onTap: () => onOpen(MyDestination.friends),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.favorite_rounded,
-          title: S.t('关注人物'),
-          caption: S.t('声优与制作人员的新作品提醒'),
-          onTap: () => onOpen(MyDestination.personFollows),
-        ),
-        _FeatureRow(
-          icon: Icons.psychology_rounded,
-          title: S.t('口味画像'),
-          caption: S.t('本机生成的偏好权重，可调整'),
-          onTap: () => onOpen(MyDestination.taste),
-        ),
-        _FeatureRow(
-          icon: Icons.calendar_month_rounded,
-          title: S.t('观影日历'),
-          caption: S.t('更新日、观看与下载完成都在一页'),
-          onTap: () => onOpen(MyDestination.watchCalendar),
-        ),
-        _FeatureRow(
-          icon: Icons.timer_rounded,
-          title: S.t('放送倒计时'),
-          caption: S.t('追番下一集放送日倒计时，可选展示的番'),
-          onTap: () => onOpen(MyDestination.broadcastCountdown),
-        ),
-        _FeatureRow(
-          icon: Icons.health_and_safety_outlined,
-          title: S.t('收藏健康度'),
-          caption: S.t('失效源、重复、长期未看与进度异常检查'),
-          onTap: () => onOpen(MyDestination.libraryHealth),
-        ),
-        _FeatureRow(
-          icon: Icons.people_outline_rounded,
-          title: S.t('双人同看'),
-          caption: S.t('局域网房间聊天与播放同步'),
-          onTap: () => onOpen(MyDestination.watchRoom),
-        ),
-        _FeatureRow(
-          icon: Icons.bar_chart_outlined,
-          title: S.t('数据年报'),
-          caption: S.t('全年观看与阅读汇总，可生成分享图'),
-          onTap: () => onOpen(MyDestination.annualReport),
-        ),
-        _FeatureRow(
-          icon: Icons.wallpaper_outlined,
-          title: S.t('视频壁纸'),
-          caption: S.t('本地视频或下载剧集作发现页动态背景'),
-          onTap: () => onOpen(MyDestination.videoWallpaper),
-        ),
-        _FeatureRow(
-          icon: AnikumoIcons.data_usage_rounded,
-          title: S.t('流量用量'),
-          caption: S.t('接口与离线下载用了多少流量'),
-          onTap: () => onOpen(MyDestination.traffic),
-        ),
-        _FeatureRow(
-          icon: Icons.note_alt_outlined,
-          title: S.t('观看笔记'),
-          caption: S.t('时间戳笔记，按作品汇总可导出'),
-          onTap: () => onOpen(MyDestination.watchNotes),
-        ),
-        _FeatureRow(
-          icon: Icons.emoji_events_outlined,
-          title: S.t('成就徽章'),
-          caption: S.t('集数、连打卡、收藏、下载与弹幕徽章'),
-          onTap: () => onOpen(MyDestination.achievements),
-        ),
-        _FeatureRow(
-          icon: Icons.settings_remote_outlined,
-          title: S.t('网页遥控器'),
-          caption: S.t('同局域网浏览器控制播放'),
-          onTap: () => onOpen(MyDestination.webRemote),
-        ),
-        _FeatureRow(
-          icon: Icons.switch_account_rounded,
-          title: S.t('档案切换'),
-          caption: S.t('家人共用设备，每人独立收藏与设置'),
-          onTap: () => onOpen(MyDestination.profiles),
-        ),
-        EditorialSectionHeader(
-          index: '01',
-          label: 'PREFERENCES',
-          title: S.t('内容与偏好'),
-        ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                children: [
-                  EditorialIndexRow(
-                    index: '01',
-                    icon: AnikumoIcons.extension_rounded,
-                    title: S.t('规则设置'),
-                    onTap: () => onOpen(MyDestination.rules),
-                  ),
-                  const EditorialHairline(),
-                  EditorialIndexRow(
-                    index: '02',
-                    icon: AnikumoIcons.palette_rounded,
-                    title: S.t('外观设置'),
-                    onTap: () => onOpen(MyDestination.theme),
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Column(
-                children: [
-                  EditorialIndexRow(
-                    index: '03',
-                    icon: AnikumoIcons.play_circle_rounded,
-                    title: S.t('播放设置'),
-                    onTap: () => onOpen(MyDestination.player),
-                  ),
-                  const EditorialHairline(),
-                  EditorialIndexRow(
-                    index: '04',
-                    icon: AnikumoIcons.subtitles_rounded,
-                    title: S.t('弹幕设置'),
-                    onTap: () => onOpen(MyDestination.danmaku),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        EditorialSectionHeader(
-          index: '02',
-          label: 'DATA & APP',
-          title: S.t('数据与应用'),
-        ),
-        EditorialIndexRow(
-          index: '01',
-          icon: AnikumoIcons.cloud_sync_rounded,
-          title: S.t('同步备份'),
-          onTap: () => onOpen(MyDestination.sync),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '02',
-          icon: AnikumoIcons.cleaning_services_rounded,
-          title: S.t('存储管理'),
-          onTap: () => onOpen(MyDestination.storage),
-        ),
-        const EditorialHairline(),
-        EditorialIndexRow(
-          index: '03',
-          icon: AnikumoIcons.info_outline_rounded,
-          title: S.t('关于 Anikumo'),
-          onTap: () => onOpen(MyDestination.about),
-        ),
+        for (final group in _myGroups(stats, notificationUnread))
+          ..._groupChildren(group),
       ],
     );
   }

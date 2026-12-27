@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -16,10 +17,23 @@ class CollectGroup {
 
   Map<String, dynamic> toJson() =>
       {'id': id, 'name': name, 'color': colorValue};
-  factory CollectGroup.fromJson(Map<String, dynamic> j) => CollectGroup(
-      id: '${j['id']}',
-      name: '${j['name']}',
-      colorValue: (j['color'] as num?)?.toInt() ?? 0xFFDCBFA0);
+  /// B376: tolerant per-field parse — a bad color or a
+  /// non-string name must not throw the whole group
+  /// table away (see [CollectGroupsState.decode]).
+  factory CollectGroup.fromJson(Map<String, dynamic> j) {
+    String strOf(Object? v) =>
+        v is String ? v : (v is num ? '$v' : '');
+    final color = j['color'];
+    return CollectGroup(
+      id: strOf(j['id']),
+      name: strOf(j['name']),
+      colorValue: color is num
+          ? color.toInt()
+          : (color is String
+              ? int.tryParse(color) ?? 0xFFDCBFA0
+              : 0xFFDCBFA0),
+    );
+  }
 }
 
 class CollectGroupsState {
@@ -37,11 +51,27 @@ class CollectGroupsState {
 
   static String itemKey(String zone, Object id) => '$zone:$id';
 
+  static int _idSeq = 0;
+  static final Random _idRandom = Random();
+
+  /// B375: timestamp alone collided when smart grouping
+  /// created several groups within one millisecond (same
+  /// id = assignments merged into one group). Microseconds
+  /// + process sequence + random, checked against existing
+  /// ids, keeps every group distinct.
+  String _uniqueGroupId() {
+    final existing = groups.map((g) => g.id).toSet();
+    var id = '';
+    do {
+      id = 'g${DateTime.now().microsecondsSinceEpoch}'
+          '-${_idSeq++}-${_idRandom.nextInt(1 << 30)}';
+    } while (existing.contains(id));
+    return id;
+  }
+
   CollectGroup addGroup(String name, int colorValue) {
     final g = CollectGroup(
-        id: 'g${DateTime.now().millisecondsSinceEpoch}',
-        name: name.trim(),
-        colorValue: colorValue);
+        id: _uniqueGroupId(), name: name.trim(), colorValue: colorValue);
     groups.add(g);
     return g;
   }
@@ -87,31 +117,70 @@ class CollectGroupsState {
         'tagsOf': tagsOf,
       });
 
+  /// B376: per-field / per-row isolation — one bad
+  /// group row, a non-list assignment or a string where
+  /// a map belongs drops only itself; the rest of the
+  /// groups, assignments and tags survive. Only a
+  /// wholly unreadable document reads as empty.
   factory CollectGroupsState.decode(String raw) {
     if (raw.isEmpty) return CollectGroupsState();
+    final Object? decoded;
     try {
-      final j = jsonDecode(raw) as Map<String, dynamic>;
-      Map<String, List<String>> parseMap(Object? v) => {
-            for (final e in (v as Map? ?? {}).entries)
-              '${e.key}': [for (final x in (e.value as List? ?? [])) '$x']
-          };
-      return CollectGroupsState(
-        groups: [
-          for (final g in (j['groups'] as List? ?? []))
-            CollectGroup.fromJson((g as Map).cast<String, dynamic>())
-        ],
-        groupOf: parseMap(j['groupOf']),
-        tagsOf: parseMap(j['tagsOf']),
-      );
+      decoded = jsonDecode(raw);
     } catch (_) {
       return CollectGroupsState();
     }
+    return fromDecoded(decoded);
+  }
+
+  /// B376 (perf): build a fresh state from an already
+  /// decoded document (see GStorage.decodeSettingJson) —
+  /// the model objects are new every call, so callers may
+  /// mutate the result; only the JSON decode is memoized.
+  static CollectGroupsState fromDecoded(Object? decoded) {
+    if (decoded is! Map) return CollectGroupsState();
+    final j = decoded;
+    Map<String, List<String>> parseMap(Object? v) {
+      if (v is! Map) return {};
+      final out = <String, List<String>>{};
+      for (final e in v.entries) {
+        final value = e.value;
+        if (value is! List) continue;
+        out['${e.key}'] = [
+          for (final x in value)
+            if (x is String || x is num) '$x',
+        ];
+      }
+      return out;
+    }
+
+    final groups = <CollectGroup>[];
+    final rawGroups = j['groups'];
+    if (rawGroups is List) {
+      for (final g in rawGroups) {
+        if (g is! Map) continue;
+        try {
+          final group =
+              CollectGroup.fromJson(Map<String, dynamic>.from(g));
+          if (group.id.isNotEmpty) groups.add(group);
+        } catch (_) {
+          // One bad row never sinks the table.
+        }
+      }
+    }
+    return CollectGroupsState(
+      groups: groups,
+      groupOf: parseMap(j['groupOf']),
+      tagsOf: parseMap(j['tagsOf']),
+    );
   }
 
   static CollectGroupsState load() {
     try {
-      return CollectGroupsState.decode(
-          GStorage.getSetting(SettingsKeys.collectGroupsJson));
+      // B376 (perf): memoized decode — load() runs on
+      // rebuild paths and the raw string rarely changes.
+      return CollectGroupsState.fromDecoded(
+          GStorage.decodeSettingJson(SettingsKeys.collectGroupsJson));
     } catch (_) {
       return CollectGroupsState();
     }

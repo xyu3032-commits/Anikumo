@@ -6,6 +6,8 @@ import 'package:flutter_modular/flutter_modular.dart';
 import '../../modules/collect/collect_module.dart';
 import '../../repositories/collect_crud_repository.dart';
 import '../../request/apis/bangumi_api.dart';
+import '../privacy/app_lock.dart';
+import '../privacy/privacy_space.dart';
 import '../storage/storage.dart';
 import 'anime_features.dart';
 
@@ -32,15 +34,30 @@ abstract final class AnimeAutoUpdate {
   static Future<void> _save(Map<String, dynamic> state) =>
       GStorage.putSetting(SettingsKeys.animeUpdateCheckJson, jsonEncode(state));
 
+  /// B376 (M2): the update banner never shows in guest
+  /// mode, and lines naming a privacy-hidden work are
+  /// filtered out (pending lines embed the title).
   static List<String> pendingUpdates() {
     if (!AnimeFeatures.isInstalled(AnimeFeatures.autoUpdateId)) {
       return const [];
     }
+    if (PrivacyGate.guestMode) return const [];
     final pending = _state()['pending'];
-    if (pending is List) {
-      return [for (final e in pending) e.toString()];
-    }
-    return const [];
+    if (pending is! List) return const [];
+    final lines = [for (final e in pending) e.toString()];
+    final hidden = PrivacySpace.hiddenChecker();
+    final hiddenTitles = <String>{
+      for (final c in GStorage.collectibles.values)
+        if (hidden('anime:${c.bangumiItem.id}')) ...[
+          if (c.bangumiItem.nameCn.isNotEmpty) c.bangumiItem.nameCn,
+          if (c.bangumiItem.name.isNotEmpty) c.bangumiItem.name,
+        ],
+    };
+    if (hiddenTitles.isEmpty) return lines;
+    return [
+      for (final line in lines)
+        if (!hiddenTitles.any((t) => line.contains('《$t》'))) line,
+    ];
   }
 
   static Future<void> clearPending() async {
@@ -66,8 +83,13 @@ abstract final class AnimeAutoUpdate {
           e.key.toString(): (e.value as num?)?.toInt() ?? 0,
     };
     final fresh = <String>[];
+    final hidden = PrivacySpace.hiddenChecker();
     for (final item in watching) {
       final id = item.bangumiItem.id;
+      // B376 (M2): hidden works generate no banner line
+      // (and keep their old stamp, so the update still
+      // surfaces after unlock).
+      if (hidden('anime:$id')) continue;
       int count;
       try {
         count = await episodeCountOf(id);

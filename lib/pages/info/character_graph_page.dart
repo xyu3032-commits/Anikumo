@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 
 import 'package:anikumo/modules/characters/character_item.dart';
 import 'package:anikumo/pages/info/character_page.dart';
+import 'package:anikumo/pages/info/person_page.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/anime/character_graph.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -11,7 +14,7 @@ import 'package:anikumo/services/ui/immersive_home.dart';
 /// character node opens its character page. When the
 /// source has no actor data the page says the graph
 /// degraded to a character ring.
-class CharacterGraphPage extends StatelessWidget {
+class CharacterGraphPage extends StatefulWidget {
   const CharacterGraphPage({
     super.key,
     required this.subjectTitle,
@@ -21,16 +24,39 @@ class CharacterGraphPage extends StatelessWidget {
   final String subjectTitle;
   final List<CharacterItem> characters;
 
+  @override
+  State<CharacterGraphPage> createState() => _CharacterGraphPageState();
+}
+
+class _CharacterGraphPageState extends State<CharacterGraphPage> {
   static const double _canvas = 900;
+
+  // B371 (#19): actor layer can be hidden for a clean
+  // character-only ring; choice persists.
+  bool _showActors =
+      readSettingOrDefault(SettingsKeys.characterGraphShowActors);
 
   @override
   Widget build(BuildContext context) {
-    final graph = buildCharacterGraph(
-      subjectTitle: subjectTitle,
-      characters: characters,
+    final full = buildCharacterGraph(
+      subjectTitle: widget.subjectTitle,
+      characters: widget.characters,
     );
+    final graph = _showActors
+        ? full
+        : CharacterGraph(
+            nodes: [
+              for (final n in full.nodes)
+                if (n.kind != GraphNodeKind.actor) n,
+            ],
+            edges: [
+              for (final e in full.edges)
+                if (e.from == 'subject') e,
+            ],
+            hasActorEdges: false,
+          );
     final positions = layoutCharacterGraph(graph, size: _canvas);
-    final byId = {for (final c in characters) c.id: c};
+    final byId = {for (final c in widget.characters) c.id: c};
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Scaffold(
@@ -60,6 +86,32 @@ class CharacterGraphPage extends StatelessWidget {
                         ),
                       ),
                     ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 8, 4),
+                    child: Row(
+                      children: [
+                        _legendDot(ImmersivePalette.accent, S.t('作品')),
+                        _legendDot(
+                            const Color(0xFF8FA8C8), S.t('角色')),
+                        if (_showActors)
+                          _legendDot(
+                              const Color(0xFF9DBE9C), S.t('声优')),
+                        const Spacer(),
+                        Text(S.t('声优层'),
+                            style: const TextStyle(
+                                color: ImmersivePalette.muted,
+                                fontSize: 12)),
+                        Switch(
+                          value: _showActors,
+                          onChanged: (v) {
+                            setState(() => _showActors = v);
+                            GStorage.putSetting(
+                                SettingsKeys.characterGraphShowActors, v);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
                   Expanded(
                     child: InteractiveViewer(
                       minScale: 0.4,
@@ -88,6 +140,30 @@ class CharacterGraphPage extends StatelessWidget {
     );
   }
 
+  Widget _legendDot(Color color, String label) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 12),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 10,
+            height: 10,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: color.withValues(alpha: 0.35),
+              border: Border.all(color: color),
+            ),
+          ),
+          const SizedBox(width: 4),
+          Text(label,
+              style: const TextStyle(
+                  color: ImmersivePalette.muted, fontSize: 12)),
+        ],
+      ),
+    );
+  }
+
   Widget _nodeWidget(
     BuildContext context,
     GraphNode node,
@@ -110,7 +186,16 @@ class CharacterGraphPage extends StatelessWidget {
       top: y - diameter / 2,
       width: diameter,
       child: GestureDetector(
-        onTap: node.kind == GraphNodeKind.character
+        onTap: node.kind == GraphNodeKind.actor && node.actorId > 0
+            ? () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => PersonPage(
+                      personId: node.actorId,
+                      personName: node.label,
+                    ),
+                  ),
+                )
+            : node.kind == GraphNodeKind.character
             ? () {
                 final character = byId[node.characterId];
                 Navigator.of(context).push(
@@ -137,7 +222,13 @@ class CharacterGraphPage extends StatelessWidget {
                 border: Border.all(color: color, width: 1.6),
                 image: node.imageUrl.isNotEmpty
                     ? DecorationImage(
-                        image: NetworkImage(node.imageUrl),
+                        // B376: node avatars display at
+                        // diameter*0.62 (<=60dp); decode at
+                        // 2x that instead of full size.
+                        image: ResizeImage(
+                          NetworkImage(node.imageUrl),
+                          width: (diameter * 0.62 * 2).round(),
+                        ),
                         fit: BoxFit.cover,
                       )
                     : null,

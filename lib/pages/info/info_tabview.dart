@@ -10,6 +10,7 @@ import 'package:anikumo/bean/widget/error_widget.dart';
 import 'package:anikumo/bean/widget/fade_slide_in.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/pages/info/character_graph_page.dart';
+import 'package:anikumo/pages/info/watch_providers_section.dart';
 import 'package:anikumo/pages/info/info_comments_view.dart';
 import 'package:anikumo/pages/info/info_controller.dart';
 import 'package:anikumo/pages/info/source_sheet.dart';
@@ -30,6 +31,7 @@ import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/bean/widget/spoiler_cover.dart';
 
 class InfoTabView extends StatefulWidget {
   const InfoTabView({
@@ -263,53 +265,57 @@ class _InfoTabViewState extends State<InfoTabView> {
             children: [
               Text(S.t('简介'), style: TextStyle(fontSize: 18)),
               const SizedBox(height: 8),
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final span = TextSpan(text: widget.bangumiItem.summary);
-                  final tp = TextPainter(
-                    text: span,
-                    textDirection: TextDirection.ltr,
-                  );
-                  tp.layout(maxWidth: constraints.maxWidth);
-                  final numLines = tp.computeLineMetrics().length;
-                  if (numLines > 7) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        SizedBox(
-                          height: fullIntro ? null : 120,
-                          width: MediaQuery.sizeOf(context).width > maxWidth
-                              ? maxWidth
-                              : MediaQuery.sizeOf(context).width - 32,
-                          child: SelectableText(
-                            widget.bangumiItem.summary,
-                            textAlign: TextAlign.start,
-                            scrollBehavior: const ScrollBehavior().copyWith(
-                              scrollbars: false,
+              // Batch 358 (#39): spoiler text cover.
+              SpoilerCover(
+                text: widget.bangumiItem.summary,
+                child: LayoutBuilder(
+                  builder: (context, constraints) {
+                    final span = TextSpan(text: widget.bangumiItem.summary);
+                    final tp = TextPainter(
+                      text: span,
+                      textDirection: TextDirection.ltr,
+                    );
+                    tp.layout(maxWidth: constraints.maxWidth);
+                    final numLines = tp.computeLineMetrics().length;
+                    if (numLines > 7) {
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          SizedBox(
+                            height: fullIntro ? null : 120,
+                            width: MediaQuery.sizeOf(context).width > maxWidth
+                                ? maxWidth
+                                : MediaQuery.sizeOf(context).width - 32,
+                            child: SelectableText(
+                              widget.bangumiItem.summary,
+                              textAlign: TextAlign.start,
+                              scrollBehavior: const ScrollBehavior().copyWith(
+                                scrollbars: false,
+                              ),
+                              scrollPhysics: NeverScrollableScrollPhysics(),
+                              selectionHeightStyle: ui.BoxHeightStyle.max,
                             ),
-                            scrollPhysics: NeverScrollableScrollPhysics(),
-                            selectionHeightStyle: ui.BoxHeightStyle.max,
                           ),
-                        ),
-                        TextButton(
-                          onPressed: () {
-                            setState(() {
-                              fullIntro = !fullIntro;
-                            });
-                          },
-                          child: Text(fullIntro ? S.t('加载更少') : S.t('加载更多')),
-                        ),
-                      ],
-                    );
-                  } else {
-                    return SelectableText(
-                      widget.bangumiItem.summary,
-                      textAlign: TextAlign.start,
-                      scrollPhysics: NeverScrollableScrollPhysics(),
-                      selectionHeightStyle: ui.BoxHeightStyle.max,
-                    );
-                  }
-                },
+                          TextButton(
+                            onPressed: () {
+                              setState(() {
+                                fullIntro = !fullIntro;
+                              });
+                            },
+                            child: Text(fullIntro ? S.t('加载更少') : S.t('加载更多')),
+                          ),
+                        ],
+                      );
+                    } else {
+                      return SelectableText(
+                        widget.bangumiItem.summary,
+                        textAlign: TextAlign.start,
+                        scrollPhysics: NeverScrollableScrollPhysics(),
+                        selectionHeightStyle: ui.BoxHeightStyle.max,
+                      );
+                    }
+                  },
+                ),
               ),
               // Batch 293 (#14): 相关推荐 rail right after
               // the synopsis — horizontal 2:3 posters with
@@ -440,6 +446,9 @@ class _InfoTabViewState extends State<InfoTabView> {
                   },
                 ).toList(),
               ),
+              const SizedBox(height: 16),
+              // B371 (#23): legal watch platforms.
+              WatchProvidersSection(item: widget.bangumiItem),
               const SizedBox(height: 16),
               Text(S.t('配套漫画'), style: TextStyle(fontSize: 18)),
               const SizedBox(height: 8),

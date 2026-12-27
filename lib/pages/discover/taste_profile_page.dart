@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 import 'package:anikumo/services/collect/local_ratings.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/recommend/taste_profile.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -10,7 +12,11 @@ import 'package:anikumo/services/ui/immersive_home.dart';
 /// All on-device; nothing is uploaded.
 List<TasteSignal> tasteSignalsFromLocal() {
   final signals = <TasteSignal>[];
+  // B375: hidden works must not shape the taste rail
+  // (or its "because you like X" subtitle) while locked.
+  final hidden = PrivacySpace.hiddenChecker();
   for (final c in GStorage.collectibles.values) {
+    if (hidden('anime:${c.bangumiItem.id}')) continue;
     final item = c.bangumiItem;
     final rate = LocalRatings.rateOf(item.id);
     signals.add(TasteSignal(
@@ -43,7 +49,14 @@ class _TasteProfilePageState extends State<TasteProfilePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('口味画像'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final profile = buildTasteProfile(tasteSignalsFromLocal(),
         adjustments: _adjustments);
     final top = profile.topTags.take(20).toList();

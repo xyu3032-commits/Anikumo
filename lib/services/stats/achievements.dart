@@ -105,16 +105,69 @@ int _activeDays(List<History> histories) {
 }
 
 /// Batch 313 (#23): badge inputs beyond watch history.
+/// B360 (#46) adds genre exploration, cross-zone activity
+/// and reading time.
 class BadgeInputs {
   final int collectCount;
   final int downloadCount;
   final int danmakuSentCount;
 
+  /// Distinct genre/tag names across watched titles.
+  final int genreCount;
+
+  /// Zones with any activity (anime/manga/novel/film), 0-4.
+  final int zonesActive;
+
+  /// Manga + novel reading minutes.
+  final int readingMinutes;
+
+  /// B365 (#68): total focus-mode minutes.
+  final int focusMinutes;
+
   const BadgeInputs({
     this.collectCount = 0,
     this.downloadCount = 0,
     this.danmakuSentCount = 0,
+    this.genreCount = 0,
+    this.zonesActive = 0,
+    this.readingMinutes = 0,
+    this.focusMinutes = 0,
   });
+}
+
+/// B360 (#46): distinct genre names from watched titles'
+/// tags (top tags only, so one title cannot flood the
+/// count). Pure.
+int genreCountOf(List<History> histories, {int tagsPerTitle = 3}) {
+  final genres = <String>{};
+  for (final h in histories) {
+    for (final tag in h.bangumiItem.tags.take(tagsPerTitle)) {
+      final name = tag.name.trim();
+      if (name.isNotEmpty) genres.add(name);
+    }
+  }
+  return genres.length;
+}
+
+/// B360 (#46): longest consecutive active-day run ever
+/// (not just the current streak). Pure over day keys.
+int longestStreakDays(Set<int> activeDayKeys) {
+  if (activeDayKeys.isEmpty) return 0;
+  final days = <DateTime>[
+    for (final k in activeDayKeys)
+      DateTime(k ~/ 10000, (k ~/ 100) % 100, k % 100),
+  ]..sort();
+  var best = 1;
+  var run = 1;
+  for (var i = 1; i < days.length; i++) {
+    if (days[i].difference(days[i - 1]).inDays == 1) {
+      run++;
+      if (run > best) best = run;
+    } else {
+      run = 1;
+    }
+  }
+  return best;
 }
 
 /// Consecutive active days ending today (or yesterday,
@@ -156,12 +209,12 @@ List<Achievement> evaluateBadges(
 }) {
   final base = evaluateAchievements(histories);
   Achievement build(String series, _Milestone m, int current) => Achievement(
-        id: '$series-${m.threshold}',
-        title: m.title,
-        description: m.description,
-        current: current,
-        threshold: m.threshold,
-      );
+    id: '$series-${m.threshold}',
+    title: m.title,
+    description: m.description,
+    current: current,
+    threshold: m.threshold,
+  );
   final streak = streakDays(activeDayKeysOf(histories), now ?? DateTime.now());
   final extra = <Achievement>[
     for (final m in const [
@@ -188,6 +241,39 @@ List<Achievement> evaluateBadges(
       _Milestone(200, '弹幕达人', '累计发送 200 条弹幕'),
     ])
       build('danmaku', m, inputs.danmakuSentCount),
+    // B360 (#46): longest-ever streak, genre exploration,
+    // four-zone activity and reading time.
+    for (final m in const [
+      _Milestone(14, '连看两周', '最长连续观看 14 天'),
+      _Milestone(60, '连看两月', '最长连续观看 60 天'),
+      _Milestone(180, '半年不断更', '最长连续观看 180 天'),
+    ])
+      build('longstreak', m, longestStreakDays(activeDayKeysOf(histories))),
+    for (final m in const [
+      _Milestone(5, '题材初探', '看过 5 种题材的作品'),
+      _Milestone(15, '口味广博', '看过 15 种题材的作品'),
+      _Milestone(30, '题材全图鉴', '看过 30 种题材的作品'),
+    ])
+      build('genre', m, inputs.genreCount),
+    for (final m in const [
+      _Milestone(2, '双区玩家', '在 2 个区有活动记录'),
+      _Milestone(3, '三区常客', '在 3 个区有活动记录'),
+      _Milestone(4, '四区全勤', '动漫、漫画、小说、影视四区都有活动记录'),
+    ])
+      build('zones', m, inputs.zonesActive.clamp(0, 4)),
+    for (final m in const [
+      _Milestone(10, '阅读入门', '漫画与小说累计阅读 10 小时'),
+      _Milestone(50, '书虫', '漫画与小说累计阅读 50 小时'),
+      _Milestone(200, '活字图书馆', '漫画与小说累计阅读 200 小时'),
+    ])
+      build('reading', m, inputs.readingMinutes ~/ 60),
+    // B365 (#68): focus-mode time.
+    for (final m in const [
+      _Milestone(60, '专注初体验', '专注模式累计 1 小时'),
+      _Milestone(600, '心无旁骛', '专注模式累计 10 小时'),
+      _Milestone(3000, '入定', '专注模式累计 50 小时'),
+    ])
+      build('focus', m, inputs.focusMinutes),
   ];
   final all = [...base, ...extra];
   final unlocked = all.where((a) => a.unlocked).toList();
@@ -201,11 +287,10 @@ List<Achievement> evaluateBadges(
 List<Achievement> newlyUnlocked(
   List<Achievement> badges,
   Set<String> notifiedIds,
-) =>
-    [
-      for (final b in badges)
-        if (b.unlocked && !notifiedIds.contains(b.id)) b,
-    ];
+) => [
+  for (final b in badges)
+    if (b.unlocked && !notifiedIds.contains(b.id)) b,
+];
 
 /// Next locked tier per series prefix, for progress UI.
 Achievement? nextTierOf(List<Achievement> badges, String series) {

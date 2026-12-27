@@ -8,6 +8,7 @@ import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/repositories/download_repository.dart';
 import 'package:anikumo/services/download/background_download_service.dart';
 import 'package:anikumo/services/download/download_manager.dart';
+import 'package:anikumo/services/download/offline_prefetch.dart';
 import 'package:anikumo/utils/format.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -466,6 +467,35 @@ abstract class _DownloadController with Store {
     }
   }
 
+  /// B367 (#2): a manual (re)download adopts the episode —
+  /// drop it from the offline-prefetch registry so cap
+  /// eviction can never delete a user-requested download.
+  /// Prefetch itself starts at priority -1 and keeps its
+  /// registration.
+  Future<void> _forgetPrefetchRegistration(
+    String recordKey,
+    int episodeNumber,
+  ) async {
+    try {
+      final registry = OfflinePrefetch.decodeRegistry(
+        GStorage.getSetting(SettingsKeys.offlinePrefetchRegistryJson),
+      );
+      final next = OfflinePrefetch.withoutEpisode(
+        registry,
+        recordKey: recordKey,
+        episodeNumber: episodeNumber,
+      );
+      if (next.length == registry.length) return;
+      await GStorage.putSetting(
+        SettingsKeys.offlinePrefetchRegistryJson,
+        OfflinePrefetch.encodeRegistry(next),
+      );
+    } catch (_) {
+      // Registry cleanup is best-effort; eviction also skips
+      // actively downloading episodes.
+    }
+  }
+
   Future<void> startDownload({
     required int bangumiId,
     required String bangumiName,
@@ -475,8 +505,14 @@ abstract class _DownloadController with Store {
     required String episodeName,
     required int road,
     required String episodePageUrl,
+    int priority = 0,
   }) async {
     final recordKey = '${pluginName}_$bangumiId';
+    // Before the already-exists early return below: manually
+    // requesting an already-prefetched episode still adopts it.
+    if (priority >= 0) {
+      await _forgetPrefetchRegistration(recordKey, episodeNumber);
+    }
 
     final record = _repository.getRecord(recordKey) ??
         DownloadRecord(
@@ -525,6 +561,7 @@ abstract class _DownloadController with Store {
       pluginName: pluginName,
       episodeNumber: episodeNumber,
       episodePageUrl: episodePageUrl,
+      priority: priority,
     ));
     _processResolveQueue();
   }
@@ -650,6 +687,7 @@ abstract class _DownloadController with Store {
         httpHeaders: httpHeaders,
         adBlockerEnabled: adBlockerEnabled,
         episode: freshEpisode,
+        priority: request.priority,
       ));
     } finally {
       _releaseResolveLease(key, lease);
@@ -797,6 +835,8 @@ abstract class _DownloadController with Store {
     required int episodeNumber,
   }) async {
     final recordKey = '${pluginName}_$bangumiId';
+    // B367 (#2): manual retry adopts a prefetched episode.
+    await _forgetPrefetchRegistration(recordKey, episodeNumber);
     final record = _repository.getRecord(recordKey);
     if (record == null) return;
     final episode = record.episodes[episodeNumber];
@@ -917,6 +957,8 @@ abstract class _DownloadController with Store {
     required int episodeNumber,
   }) async {
     final recordKey = '${pluginName}_$bangumiId';
+    // B367 (#2): manual priority download adopts the episode.
+    await _forgetPrefetchRegistration(recordKey, episodeNumber);
     final record = _repository.getRecord(recordKey);
     if (record == null) return;
     final episode = record.episodes[episodeNumber];
@@ -1013,12 +1055,17 @@ class _ResolveRequest {
   final int episodeNumber;
   final String episodePageUrl;
 
+  /// Batch 352 (#14/#15): queue priority carried into
+  /// the download request (prefetch = -1).
+  final int priority;
+
   _ResolveRequest({
     required this.recordKey,
     required this.bangumiId,
     required this.pluginName,
     required this.episodeNumber,
     required this.episodePageUrl,
+    this.priority = 0,
   });
 }
 

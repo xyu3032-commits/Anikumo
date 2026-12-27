@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
-import 'package:image/image.dart' as img;
 import 'package:anikumo/pages/player/live_translate_overlay.dart';
 import 'package:anikumo/pages/player/lock_screen_subtitle_bridge.dart';
 import 'package:anikumo/pages/player/subtitle_overlay_bridge.dart';
@@ -18,8 +18,13 @@ import 'package:anikumo/pages/player/touch_lock_overlay.dart';
 import 'package:anikumo/services/player/play_queue.dart';
 import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/player/screenshot_watermark.dart';
+import 'package:anikumo/services/player/focus_mode.dart';
+import 'package:anikumo/services/player/watch_environment.dart';
 import 'package:anikumo/services/player/smart_speed.dart';
+import 'package:anikumo/services/player/adaptive_quality.dart';
+import 'package:anikumo/services/player/video_quality.dart';
 import 'package:anikumo/services/subtitle/subtitle_fonts.dart';
+import 'package:anikumo/services/subtitle/subtitle_document.dart';
 import 'package:anikumo/pages/player/player_screenshot_feedback_overlay.dart';
 import 'package:anikumo/pages/player/player_screenshot_sheet.dart';
 import 'package:anikumo/pages/player/controller/player_screenshot_controller.dart';
@@ -28,6 +33,10 @@ import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/pip_utils.dart';
 import 'package:anikumo/services/platform/home_widget_publisher.dart';
+import 'package:anikumo/services/player/skip_learn.dart';
+import 'package:anikumo/services/player/scene_gif.dart';
+import 'package:anikumo/services/player/scene_moments.dart';
+import 'package:anikumo/services/player/skip_library.dart';
 import 'package:anikumo/services/player/skip_settings.dart';
 import 'package:anikumo/services/sync/webdav.dart';
 import 'package:flutter/gestures.dart';
@@ -52,6 +61,8 @@ import 'package:mobx/mobx.dart' as mobx;
 import 'package:anikumo/pages/my/my_controller.dart';
 import 'package:saver_gallery/saver_gallery.dart';
 import 'package:anikumo/services/player/audio_controller.dart';
+import 'package:anikumo/services/player/rest_reminder.dart';
+import 'package:anikumo/services/player/low_battery.dart';
 import 'package:anikumo/services/player/timed_shutdown_service.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/services/platform/player_menu_service.dart';
@@ -147,6 +158,10 @@ class _PlayerItemState extends State<PlayerItem>
   // countdown (value = seconds remaining, null = hidden).
   String? _opSkipHandledKey;
   String? _edSkipHandledKey;
+  // B368 (#6): skip-point learning observation state.
+  String? _skipLearnKey;
+  Duration? _skipLearnPrevPosition;
+  int _skipLearnPlayedSeconds = 0;
   String? _midPrefetchKey;
   String? _loopHandledKey;
   String? _countdownSuppressedKey;
@@ -960,58 +975,93 @@ class _PlayerItemState extends State<PlayerItem>
   /// picks. Frame capture reuses the screenshot path.
   Future<void> handleRecordGif() async {
     if (_recordingGif || !mounted) return;
-    final player = playerController.playback.mediaPlayer;
-    if (player == null || videoPageController.loading) {
-      AnikumoDialog.showToast(message: S.t('暂未获取到画面，请等视频显示后重试'));
-      return;
-    }
-    if (!playerController.playback.playing) {
-      AnikumoDialog.showToast(message: S.t('请先播放视频再录制 GIF'));
-      return;
-    }
+    // B375 (#6): claim synchronously before any await.
     _recordingGif = true;
-    AnikumoDialog.showToast(message: S.t('正在录制 GIF…'));
     try {
-      final frames = <img.Image>[];
+      final player = playerController.playback.mediaPlayer;
+      if (player == null || videoPageController.loading) {
+        AnikumoDialog.showToast(message: S.t('暂未获取到画面，请等视频显示后重试'));
+        return;
+      }
+      if (!playerController.playback.playing) {
+        AnikumoDialog.showToast(message: S.t('请先播放视频再录制 GIF'));
+        return;
+      }
+      AnikumoDialog.showToast(message: S.t('正在录制 GIF…'));
+      final startPosition = playerController.playback.currentPosition;
+      final startEpisode = videoPageController.playbackEpisode;
+      final pngFrames = <Uint8List>[];
       for (var i = 0; i < 10; i++) {
-        final png = await playerController.screenshotPng();
-        if (png != null) {
-          final decoded = img.decodeImage(png);
-          if (decoded != null) {
-            frames.add(
-              decoded.width > 480
-                  ? img.copyResize(decoded, width: 480)
-                  : decoded,
-            );
+        // B375 (#6): pausing or switching episode
+        // mid-capture cancels instead of filing frozen /
+        // next-episode frames under this moment.
+        if (!mounted ||
+            !playerController.playback.playing ||
+            videoPageController.playbackEpisode != startEpisode) {
+          if (mounted) {
+            AnikumoDialog.showToast(message: S.t('录制中播放状态变化，GIF 已取消'));
           }
+          return;
         }
+        final png = await playerController.screenshotPng();
+        if (png != null) pngFrames.add(png);
         if (i < 9) {
           await Future<void>.delayed(const Duration(milliseconds: 300));
         }
       }
-      if (frames.isEmpty || !mounted) {
+      // B369 (#9): encode through the shared service and
+      // file the result into the scene-moment collection;
+      // the save-as picker stays as an extra export.
+      final bytes = SceneGif.encodePngFrames(pngFrames);
+      if (bytes == null || !mounted) {
         if (mounted) {
-          AnikumoDialog.showToast(message: S.t('GIF 录制失败'));
+          AnikumoDialog.showToast(message: S.t('GIF 录制失败，可改用截图收藏名场面'));
         }
         return;
       }
-      final first = frames.first;
-      first.frameDuration = 300;
-      for (final frame in frames.skip(1)) {
-        frame.frameDuration = 300;
-        first.addFrame(frame);
-      }
-      final bytes = img.encodeGif(first);
-      final path = await FilePicker.platform.saveFile(
-        dialogTitle: S.t('保存 GIF'),
-        fileName: 'anikumo_${DateTime.now().millisecondsSinceEpoch}.gif',
-        type: FileType.custom,
-        allowedExtensions: ['gif'],
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final gifFile = await SceneGif.save('scene-$now', bytes);
+      final episode = videoPageController.playbackEpisode;
+      await SceneMomentStore.add(
+        SceneMoment(
+          id: 'scene-$now',
+          bangumiId: videoPageController.bangumiItem.id,
+          title: videoPageController.title,
+          episode:
+              videoPageController.resolveEpisode(episode)?.displayTitle ??
+              S.f('第 {} 集', [episode.episode]),
+          positionSeconds: startPosition.inSeconds,
+          createdAtMs: now,
+          gifPath: gifFile.path,
+        ),
       );
-      if (path == null) return;
-      await File(path).writeAsBytes(bytes);
       if (mounted) {
-        AnikumoDialog.showToast(message: S.t('GIF 已保存'));
+        AnikumoDialog.showToast(message: S.t('GIF 已收藏到名场面'));
+      }
+      // B375 (#6): save-as is its own outcome — bytes go
+      // to the picker (mobile SAF), cancel stays silent,
+      // and a save failure no longer contradicts the
+      // "collected" toast with a recording failure.
+      try {
+        final path = await FilePicker.platform.saveFile(
+          dialogTitle: S.t('保存 GIF'),
+          fileName: 'anikumo_$now.gif',
+          type: FileType.custom,
+          allowedExtensions: ['gif'],
+          bytes: bytes,
+        );
+        if (path == null) return;
+        if (!Platform.isAndroid && !Platform.isIOS) {
+          await File(path).writeAsBytes(bytes);
+        }
+        if (mounted) {
+          AnikumoDialog.showToast(message: S.t('GIF 已保存'));
+        }
+      } catch (e) {
+        AnikumoLogger().w('GifRecord: save-as failed', error: e);
+        if (mounted) {
+          AnikumoDialog.showToast(message: S.t('GIF 已收藏，但另存失败'));
+        }
       }
     } catch (e) {
       AnikumoLogger().w('GifRecord: failed', error: e);
@@ -1111,7 +1161,8 @@ class _PlayerItemState extends State<PlayerItem>
         );
       }
     } catch (e) {
-      if (mounted) AnikumoDialog.showToast(message: S.f('截图失败：{}', [friendlyError(e)]));
+      if (mounted)
+        AnikumoDialog.showToast(message: S.f('截图失败：{}', [friendlyError(e)]));
     }
   }
 
@@ -1353,6 +1404,45 @@ class _PlayerItemState extends State<PlayerItem>
   double? _smartBaseSpeed;
   String? _smartEpisodeKey;
   int _smartTick = 0;
+  // B350 (#5): parsed external-subtitle cues for the
+  // subtitle-density signal; null = no external subtitle
+  // mounted (embedded tracks stay unparsed, degraded).
+  String? _smartSubtitlePath;
+  List<({double startSeconds, double endSeconds, int chars})>?
+  _smartSubtitleCues;
+  bool _smartSubtitleLoading = false;
+
+  void _ensureSmartSubtitleCues() {
+    final path = playerController.subtitleFilePath;
+    if (path == _smartSubtitlePath || _smartSubtitleLoading) return;
+    _smartSubtitlePath = path;
+    _smartSubtitleCues = null;
+    if (path == null || path.isEmpty) return;
+    _smartSubtitleLoading = true;
+    () async {
+      try {
+        final bytes = await File(path).readAsBytes();
+        final format = path.contains('.') ? path.split('.').last : 'srt';
+        final cues = parseSubtitleDocument(format, decodeSubtitleBytes(bytes));
+        if (_smartSubtitlePath == path && cues.isNotEmpty) {
+          _smartSubtitleCues = [
+            for (final cue in cues)
+              (
+                startSeconds: cue.start.inMilliseconds / 1000,
+                endSeconds: cue.end.inMilliseconds / 1000,
+                chars: stripSubtitleMarkup(
+                  cue.text,
+                ).replaceAll(RegExp(r'\s+'), '').length,
+              ),
+          ];
+        }
+      } catch (_) {
+        // Unreadable subtitle file: density stays null.
+      } finally {
+        _smartSubtitleLoading = false;
+      }
+    }();
+  }
 
   Future<void> setPlaybackSpeed(double speed, {bool remember = true}) async {
     if (remember) {
@@ -1382,9 +1472,12 @@ class _PlayerItemState extends State<PlayerItem>
     }
     if (++_smartTick % 5 != 0) return;
     _smartBaseSpeed ??= playerController.playback.playerSpeed;
+    _ensureSmartSubtitleCues();
+    final positionSeconds =
+        playerController.playback.currentPosition.inMilliseconds / 1000;
     final density = danmakuDensityPerMinute(
       playerController.danmaku.danDanmakus,
-      playerController.playback.currentPosition.inMilliseconds / 1000,
+      positionSeconds,
     );
     final decision = decideSmartSpeed(
       baseSpeed: _smartBaseSpeed!,
@@ -1392,11 +1485,289 @@ class _PlayerItemState extends State<PlayerItem>
         GStorage.getSetting(SettingsKeys.smartSpeedIntensity),
       ),
       danmakuPerMinute: density,
+      subtitleCharsPerMinute: subtitleDensityPerMinute(
+        _smartSubtitleCues,
+        positionSeconds,
+      ),
+      quietRate: () {
+        try {
+          return GStorage.getSetting(SettingsKeys.smartSpeedQuietRate);
+        } catch (_) {
+          return 1.5;
+        }
+      }(),
     );
     final apply = _smartSpeedGate.apply(decision);
     if (apply != null) {
       unawaited(playerController.setPlaybackSpeed(apply, remember: false));
     }
+  }
+
+  // B356 (#29): adaptive quality — downgrade on sustained
+  // buffering, upgrade after a long stable stretch, never
+  // above the user's height cap. Track switches keep the
+  // playhead; a single-rendition line never switches.
+  final AdaptiveQualityController _adaptiveQuality =
+      AdaptiveQualityController();
+  String? _adaptiveEpisodeKey;
+  bool _adaptiveSwitching = false;
+
+  // B372 (#26): long-session rest reminder. Fires at
+  // pause / episode end, never mid-scene (logic defers).
+  bool _restDialogShowing = false;
+
+  void _tickRestReminder() {
+    if (_restDialogShowing) return;
+    // B375: film （影视区） sessions play on this same
+    // page as external playback, so this tick covers
+    // them too — no isExternalPlayback exclusion here.
+    final tick = RestReminder.tickPlayback(
+      playing: playerController.playback.playerPlaying,
+      episodeEnded: playerController.playback.completed,
+    );
+    if (tick.decision != RestDecision.remindNow || !mounted) return;
+    _restDialogShowing = true;
+    final minutes = tick.playingMinutes;
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('休息一下吧')),
+        content: Text(S.f('已经连续观看 {} 分钟了。看看远处、活动一下眼睛，20 秒后再回来。', [minutes])),
+        actions: [
+          TextButton(
+            onPressed: () {
+              RestReminder.logic().snooze();
+              Navigator.pop(dialogContext);
+            },
+            child: Text(S.t('稍后提醒')),
+          ),
+          TextButton(
+            onPressed: () async {
+              await GStorage.putSetting(
+                SettingsKeys.restReminderEnabled,
+                false,
+              );
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+            },
+            child: Text(S.t('关闭提醒')),
+          ),
+          FilledButton(
+            onPressed: () {
+              RestReminder.resetSession();
+              playerController.pause();
+              Navigator.pop(dialogContext);
+            },
+            child: Text(S.t('休息一下')),
+          ),
+        ],
+      ),
+    ).whenComplete(() => _restDialogShowing = false);
+  }
+
+  // B373 (#31): low-battery mode, checked every 30s.
+  bool _lowBatteryActive = false;
+  bool _lowBatteryDanmakuWasOn = false;
+  double? _lowBatteryBrightnessBefore;
+  DateTime? _lowBatteryCheckedAt;
+  // B375: the quality track before low-battery lowered
+  // it, and the lowered track id. Exit restores the
+  // original only while the lowered track is still the
+  // one playing — a manual quality change in between
+  // is the user's and stays.
+  String? _lowBatteryTrackIdBefore;
+  String? _lowBatteryTrackIdLowered;
+
+  /// B375: if the user turns danmaku back on by hand
+  /// during low-battery mode, low-battery no longer
+  /// owns the switch: exiting must not force danmaku
+  /// on again after a later manual off. Observed every
+  /// second from the player timer.
+  void _observeLowBatteryDanmaku() {
+    if (_lowBatteryActive &&
+        _lowBatteryDanmakuWasOn &&
+        playerController.danmaku.danmakuOn) {
+      _lowBatteryDanmakuWasOn = false;
+    }
+  }
+
+  void _tickLowBattery() {
+    final now = DateTime.now();
+    if (_lowBatteryCheckedAt != null &&
+        now.difference(_lowBatteryCheckedAt!) < const Duration(seconds: 30)) {
+      return;
+    }
+    _lowBatteryCheckedAt = now;
+    final config = LowBatteryConfig.load();
+    if (!config.enabled && !_lowBatteryActive) return;
+    unawaited(() async {
+      final snapshot = await LowBattery.read();
+      if (!mounted) return;
+      final transition = lowBatteryTransition(
+        wasLow: _lowBatteryActive,
+        config: config,
+        snapshot: snapshot,
+      );
+      if (transition == LowBatteryTransition.entered) {
+        _lowBatteryActive = true;
+        _lowBatteryDanmakuWasOn = false;
+        _lowBatteryTrackIdBefore = null;
+        _lowBatteryTrackIdLowered = null;
+        if (config.disableDanmaku && playerController.danmaku.danmakuOn) {
+          _lowBatteryDanmakuWasOn = true;
+          playerController.danmaku.canvasController.clear();
+          playerController.danmaku.setDanmakuEnabled(false);
+        }
+        if (config.dimBrightness) {
+          try {
+            _lowBatteryBrightnessBefore =
+                await ScreenBrightnessPlatform.instance.application;
+            await ScreenBrightnessPlatform.instance
+                .setApplicationScreenBrightness(0.3);
+          } catch (_) {}
+        }
+        if (config.lowerQuality) {
+          final player = playerController.playback.mediaPlayer;
+          if (player != null) {
+            final options = qualityOptionsFromTracks(player.state.tracks.video);
+            final currentId = player.state.track.video.id;
+            final lowest = options.length > 1 ? options.last : null;
+            if (lowest != null &&
+                lowest.track != null &&
+                lowest.id != currentId) {
+              try {
+                await player.setVideoTrack(lowest.track!);
+                _lowBatteryTrackIdBefore = currentId;
+                _lowBatteryTrackIdLowered = lowest.id;
+              } catch (_) {}
+            }
+          }
+        }
+        if (mounted) {
+          AnikumoDialog.showToast(
+            message: S.f('电量 {}%，已进入低电量模式', [snapshot!.level]),
+          );
+        }
+      } else if (transition == LowBatteryTransition.exited) {
+        _lowBatteryActive = false;
+        if (_lowBatteryDanmakuWasOn) {
+          _lowBatteryDanmakuWasOn = false;
+          // Only restore when still off: a manual toggle
+          // during low-battery mode wins.
+          if (!playerController.danmaku.danmakuOn) {
+            playerController.danmaku.setDanmakuEnabled(true);
+          }
+        }
+        // B375: restore the original quality track.
+        final trackBefore = _lowBatteryTrackIdBefore;
+        final trackLowered = _lowBatteryTrackIdLowered;
+        _lowBatteryTrackIdBefore = null;
+        _lowBatteryTrackIdLowered = null;
+        if (trackBefore != null && trackLowered != null) {
+          final player = playerController.playback.mediaPlayer;
+          if (player != null && player.state.track.video.id == trackLowered) {
+            final options = qualityOptionsFromTracks(player.state.tracks.video);
+            for (final option in options) {
+              if (option.id == trackBefore && option.track != null) {
+                try {
+                  await player.setVideoTrack(option.track!);
+                } catch (_) {}
+                break;
+              }
+            }
+          }
+        }
+        final before = _lowBatteryBrightnessBefore;
+        _lowBatteryBrightnessBefore = null;
+        if (before != null) {
+          try {
+            await ScreenBrightnessPlatform.instance
+                .setApplicationScreenBrightness(before);
+          } catch (_) {}
+        }
+        if (mounted) {
+          AnikumoDialog.showToast(message: S.t('已退出低电量模式'));
+        }
+      }
+    }());
+  }
+
+  void _tickAdaptiveQuality() {
+    bool enabled;
+    int maxHeight;
+    try {
+      enabled = GStorage.getSetting(SettingsKeys.adaptiveQualityEnabled);
+      maxHeight = GStorage.getSetting(SettingsKeys.adaptiveQualityMaxHeight);
+    } catch (_) {
+      return;
+    }
+    if (!enabled || _adaptiveSwitching) return;
+    final player = playerController.playback.mediaPlayer;
+    if (player == null) return;
+    final episodeKey =
+        '${videoPageController.bangumiItem.id}:${videoPageController.playbackEpisode.episode}';
+    if (_adaptiveEpisodeKey != episodeKey) {
+      _adaptiveEpisodeKey = episodeKey;
+      _adaptiveQuality.reset();
+    }
+    final options = qualityOptionsFromTracks(player.state.tracks.video);
+    if (options.length <= 1) return;
+    final tiers = [
+      for (final option in options)
+        QualityTier(
+          id: option.id,
+          height: option.height,
+          bitrate: option.bitrate,
+        ),
+    ];
+    final allowed = tiersUnderCap(tiers, maxHeight);
+    final currentId = player.state.track.video.id;
+    var index = tiers.indexWhere((tier) => tier.id == currentId);
+    if (index < 0) index = 0;
+    // Above the cap (e.g. the cap was just lowered):
+    // come down to the best allowed tier immediately.
+    final capIndex = initialTierIndex(tiers, maxHeight);
+    final position = playerController.playback.currentPosition;
+    final bufferAhead = playerController.playback.playerBuffer - position;
+    final action = index < capIndex
+        ? AdaptiveAction.stepDown
+        : _adaptiveQuality.observe(
+            AdaptiveSample(
+              playing: playerController.playback.playerPlaying,
+              buffering: playerController.playback.playerBuffering,
+              bufferAhead: bufferAhead.isNegative ? Duration.zero : bufferAhead,
+              now: DateTime.now(),
+            ),
+            tierIndex: index,
+            tierCount: tiers.length,
+          );
+    if (action == AdaptiveAction.hold) return;
+    var target = action == AdaptiveAction.stepDown ? index + 1 : index - 1;
+    if (action == AdaptiveAction.stepDown && index < capIndex) {
+      target = capIndex;
+    }
+    if (target < capIndex) target = capIndex;
+    if (target < 0 || target >= tiers.length || target == index) return;
+    if (!allowed.contains(tiers[target]) && action == AdaptiveAction.stepUp) {
+      return;
+    }
+    final option = options[target];
+    final track = option.track;
+    if (track == null) return;
+    _adaptiveSwitching = true;
+    unawaited(() async {
+      try {
+        await player.setVideoTrack(track);
+        if (mounted) {
+          AnikumoDialog.showToast(
+            message: S.f('画质自适应：已切换到 {}', [option.label]),
+          );
+        }
+      } catch (_) {
+        // A failed switch keeps the current rendition.
+      } finally {
+        _adaptiveSwitching = false;
+      }
+    }());
   }
 
   Future<void> handleSpeedChange(String type) async {
@@ -1575,7 +1946,13 @@ class _PlayerItemState extends State<PlayerItem>
   /// target entirely; dispose/lifecycle now save once more.
   /// Position 0 is never written here: before the resume seek
   /// lands it would clobber the saved progress with a restart.
+  // B376: last progress write, for the 5-second periodic
+  // throttle below. Immediate saves (dispose, lifecycle)
+  // always run and refresh this stamp.
+  DateTime? _lastProgressSaveAt;
+
   void _savePlaybackProgressNow() {
+    _lastProgressSaveAt = DateTime.now();
     if (videoPageController.loading) return;
     playerController.syncPlaybackState();
     final position = playerController.playback.playerPosition;
@@ -1602,6 +1979,10 @@ class _PlayerItemState extends State<PlayerItem>
     return Timer.periodic(const Duration(seconds: 1), (timer) {
       playerController.syncPlaybackState();
       _tickSmartSpeed();
+      _tickAdaptiveQuality();
+      _tickRestReminder();
+      _observeLowBatteryDanmaku();
+      _tickLowBattery();
       unawaited(_updateAndroidPIPActions());
       _syncAudioServiceState();
       _emitDanmakusForCurrentPosition();
@@ -1619,7 +2000,17 @@ class _PlayerItemState extends State<PlayerItem>
         });
       }
       if (playerController.playback.playerPlaying) {
-        _savePlaybackProgressNow();
+        // B376: periodic history writes throttle to one
+        // per 5 seconds (was every 1-second tick); the
+        // dispose/lifecycle immediate saves are unchanged,
+        // so leaving or backgrounding still lands the
+        // exact position.
+        final lastSave = _lastProgressSaveAt;
+        if (lastSave == null ||
+            DateTime.now().difference(lastSave) >=
+                const Duration(seconds: 5)) {
+          _savePlaybackProgressNow();
+        }
       }
       final playingSelection = videoPageController.playbackEpisode;
       final playingRoadData =
@@ -1733,6 +2124,37 @@ class _PlayerItemState extends State<PlayerItem>
     }
   }
 
+  /// B368 (#6): persists a learned skip point for this
+  /// work. B375: only the learned end is written — the
+  /// other end keeps its own mark (or stays unset so the
+  /// global default still applies instead of being
+  /// frozen into this work), and a manual mark on the
+  /// learned end is never overwritten. The toast only
+  /// shows when something was actually saved.
+  Future<void> _saveLearnedSkip(LearnedSkip learned) async {
+    final item = videoPageController.bangumiItem;
+    if (item.id <= 0) return;
+    final saved = await SkipLibrary.upsertLearned(
+      bangumiId: item.id,
+      title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+      opSeconds: switch (learned) {
+        LearnedOpSkip(:final opSeconds) => opSeconds,
+        LearnedEdSkip() => null,
+      },
+      edSeconds: switch (learned) {
+        LearnedOpSkip() => null,
+        LearnedEdSkip(:final edSeconds) => edSeconds,
+      },
+    );
+    if (!saved) return;
+    AnikumoDialog.showToast(
+      message: switch (learned) {
+        LearnedOpSkip(:final opSeconds) => S.f('已记住本番片头跳过点 {} 秒', [opSeconds]),
+        LearnedEdSkip(:final edSeconds) => S.f('已记住本番片尾跳过点 {} 秒', [edSeconds]),
+      },
+    );
+  }
+
   /// Per-second playback enhancements: OP/ED skip, mid-playback
   /// prefetch retry and the next-episode countdown chip.
   void _handlePlaybackEnhancements() {
@@ -1760,6 +2182,34 @@ class _PlayerItemState extends State<PlayerItem>
     final duration = playback.playerDuration;
     if (duration <= Duration.zero) return;
 
+    // B368 (#6): learn skip points from manual seeks.
+    final skipLearnMode = skipLearnModeFromName(
+      GStorage.getSetting(SettingsKeys.skipLearnMode),
+    );
+    if (_skipLearnKey != key) {
+      _skipLearnKey = key;
+      _skipLearnPrevPosition = null;
+      _skipLearnPlayedSeconds = 0;
+    } else {
+      _skipLearnPlayedSeconds++;
+      final prev = _skipLearnPrevPosition;
+      if (prev != null && skipLearnMode != SkipLearnMode.off) {
+        final learned = classifyManualSkip(
+          from: prev,
+          to: position,
+          duration: duration,
+          playedSeconds: _skipLearnPlayedSeconds,
+          currentOpSeconds: SkipSettings.effectiveFor(
+            videoPageController.bangumiItem.id,
+          ).opSeconds,
+        );
+        if (learned != null) {
+          unawaited(_saveLearnedSkip(learned));
+        }
+      }
+    }
+    _skipLearnPrevPosition = position;
+
     // OP skip: once per episode, only near the start.
     if (_opSkipHandledKey != key) {
       _opSkipHandledKey = key;
@@ -1767,8 +2217,19 @@ class _PlayerItemState extends State<PlayerItem>
         videoPageController.bangumiItem.id,
       ).opSeconds;
       if (opSeconds > 0 && position < Duration(seconds: opSeconds)) {
-        unawaited(playerController.seek(Duration(seconds: opSeconds)));
-        AnikumoDialog.showToast(message: S.t('已跳过片头'));
+        if (skipLearnMode == SkipLearnMode.prompt) {
+          AnikumoDialog.showToast(
+            message: S.t('检测到片头跳过点'),
+            showActionButton: true,
+            actionLabel: S.t('跳过片头'),
+            duration: const Duration(seconds: 6),
+            onActionPressed: () =>
+                unawaited(playerController.seek(Duration(seconds: opSeconds))),
+          );
+        } else {
+          unawaited(playerController.seek(Duration(seconds: opSeconds)));
+          AnikumoDialog.showToast(message: S.t('已跳过片头'));
+        }
       }
     }
 
@@ -1808,10 +2269,20 @@ class _PlayerItemState extends State<PlayerItem>
           remaining <= Duration(seconds: edSeconds) &&
           position.inMilliseconds * 2 >= duration.inMilliseconds) {
         _edSkipHandledKey = key;
-        _nextCountdownSeconds.value = null;
-        unawaited(playerController.seek(duration));
-        AnikumoDialog.showToast(message: S.t('已跳过片尾'));
-        return;
+        if (skipLearnMode == SkipLearnMode.prompt) {
+          AnikumoDialog.showToast(
+            message: S.t('检测到片尾跳过点'),
+            showActionButton: true,
+            actionLabel: S.t('跳过片尾'),
+            duration: const Duration(seconds: 6),
+            onActionPressed: () => unawaited(playerController.seek(duration)),
+          );
+        } else {
+          _nextCountdownSeconds.value = null;
+          unawaited(playerController.seek(duration));
+          AnikumoDialog.showToast(message: S.t('已跳过片尾'));
+          return;
+        }
       }
     }
 
@@ -1937,8 +2408,15 @@ class _PlayerItemState extends State<PlayerItem>
     );
     webDavEnable = GStorage.getSetting(SettingsKeys.webDavEnable);
     webDavEnableHistory = GStorage.getSetting(SettingsKeys.webDavEnableHistory);
+    // B349 (#1): focus mode (either zone) keeps danmaku off
+    // even when the by-default preference would enable it.
     playerController.danmaku.setDanmakuEnabled(
-      GStorage.getSetting(SettingsKeys.danmakuEnabledByDefault),
+      danmakuEnabledForSession(
+        focus: FocusMode.load(),
+        defaultEnabled: GStorage.getSetting(
+          SettingsKeys.danmakuEnabledByDefault,
+        ),
+      ),
     );
     _border = GStorage.getSetting(SettingsKeys.danmakuBorder);
     _opacity = GStorage.getSetting(SettingsKeys.danmakuOpacity);
@@ -1974,12 +2452,37 @@ class _PlayerItemState extends State<PlayerItem>
     unawaited(_bindAudioService());
     playerTimer = getPlayerTimer();
     windowManager.addListener(this);
+    // B367 (#1): a watch-environment preset applied mid-playback
+    // rewrites the persisted danmaku density; re-read it live
+    // instead of keeping the init-time values until re-entry.
+    WatchEnvironment.appliedRevision.addListener(_onWatchEnvApplied);
     showVideoController();
+  }
+
+  void _onWatchEnvApplied() {
+    if (!mounted) return;
+    setState(() {
+      _opacity = GStorage.getSetting(SettingsKeys.danmakuOpacity);
+      _danmakuArea = GStorage.getSetting(SettingsKeys.danmakuArea);
+    });
+    // DanmakuScreen reads its option only at init (no
+    // didUpdateWidget), so push the density through the
+    // canvas controller like the danmaku settings sheet.
+    try {
+      final canvas = playerController.danmaku.canvasController;
+      canvas.updateOption(
+        canvas.option.copyWith(area: _danmakuArea, opacity: _opacity),
+      );
+    } catch (_) {
+      // Canvas not created yet; the init-time option read
+      // above already carries the new values.
+    }
   }
 
   @override
   void dispose() {
     _savePlaybackProgressNow();
+    WatchEnvironment.appliedRevision.removeListener(_onWatchEnvApplied);
     // The route-scoped PlayerController owns playback disposal.
     _fullscreenListener();
     _playerSizeListener();

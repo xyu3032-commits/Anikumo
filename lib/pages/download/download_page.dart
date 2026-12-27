@@ -21,6 +21,7 @@ import 'package:anikumo/services/download/download_directory_service.dart';
 import 'package:anikumo/services/download/offline_pack.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 
 class DownloadPage extends StatefulWidget {
@@ -89,7 +90,12 @@ class _DownloadPageState extends State<DownloadPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) =>
+      GuestGuard(title: S.t('下载管理'), builder: _buildGuarded);
+
+  Widget _buildGuarded(BuildContext context) {
     return Scaffold(
       appBar: SysAppBar(
         title: Text(S.t('下载管理')),
@@ -121,7 +127,13 @@ class _DownloadPageState extends State<DownloadPage> {
             if (recordKeys.isEmpty) {
               return GeneralEmptyState(
                 icon: AnikumoIcons.download_rounded,
-                title: S.t('还没有下载记录'),
+                title: S.t('还没有下载记录，在番剧详情页点下载即可离线看'),
+                actions: [
+                  FilledButton(
+                    onPressed: () => context.pushNamed('/tab/discover/'),
+                    child: Text(S.t('去发现番剧')),
+                  ),
+                ],
               );
             }
             final hasPending = recordKeys.any(

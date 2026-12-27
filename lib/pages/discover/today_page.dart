@@ -14,6 +14,8 @@ import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 /// 今日上新 (hub 区一）: today's slice of the weekly broadcast calendar,
 /// with the shows the user is actually following pulled out on top.
@@ -70,7 +72,17 @@ class _TodayPageState extends State<TodayPage> {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
-    final watching = _items.where((item) => _watchingIds.contains(item.id)).toList();
+    // B376 (H1): hidden works off the list; the
+    // following section is personal, so guest mode
+    // gets no watching marks at all.
+    final hidden = PrivacySpace.hiddenChecker();
+    final items = [
+      for (final item in _items)
+        if (!hidden('anime:${item.id}')) item,
+    ];
+    final watching = PrivacyGate.guestMode
+        ? const <BangumiItem>[]
+        : items.where((item) => _watchingIds.contains(item.id)).toList();
     return Scaffold(
       appBar: SysAppBar(title: Text(S.t('今日上新'))),
       body: _loading
@@ -80,7 +92,7 @@ class _TodayPageState extends State<TodayPage> {
                   errMsg: S.t('今日上新暂时拉不到，请稍后重试。'),
                   onRetry: _load,
                 )
-              : _items.isEmpty
+              : items.isEmpty
                   ? GeneralEmptyState(
                       icon: AnikumoIcons.event_busy_outlined,
                       title: S.t('今天没有新番播出'),
@@ -118,7 +130,7 @@ class _TodayPageState extends State<TodayPage> {
                                             ),
                                       ),
                                       Text(
-                                        S.f('今日共 {} 部更新 · 你在追 {} 部', [_items.length, watching.length]),
+                                        S.f('今日共 {} 部更新 · 你在追 {} 部', [items.length, watching.length]),
                                         style: Theme.of(context)
                                             .textTheme
                                             .bodySmall,
@@ -174,7 +186,7 @@ class _TodayPageState extends State<TodayPage> {
                           padding: const EdgeInsets.symmetric(
                             horizontal: StyleString.cardSpace,
                           ),
-                          sliver: _grid(_items),
+                          sliver: _grid(items),
                         ),
                         const SliverToBoxAdapter(
                           child: SizedBox(height: StyleString.sectionSpace),

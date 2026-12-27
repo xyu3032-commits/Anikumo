@@ -10,6 +10,7 @@ import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_trim.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/repaired_cover.dart';
 import 'package:anikumo/utils/title_text.dart';
 
 /// Shared building blocks for the manga zone's own visual language:
@@ -26,6 +27,7 @@ class MangaCover extends StatelessWidget {
     this.headers = const {},
     this.transformOf,
     this.transform,
+    this.repairKey,
   });
 
   final String url;
@@ -40,6 +42,9 @@ class MangaCover extends StatelessWidget {
   /// transform itself. Both null on the ordinary path.
   final String? transformOf;
   final MangaByteTransform? transform;
+
+  /// B356 (#32): repaired-cover identity, when known.
+  final String? repairKey;
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +62,11 @@ class MangaCover extends StatelessWidget {
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: url.isEmpty
+      child: RepairedCover(
+        repairKey: repairKey,
+        width: width,
+        height: height,
+        fallback: url.isEmpty
           ? Container(
               width: width,
               height: height,
@@ -110,6 +119,7 @@ class MangaCover extends StatelessWidget {
                       placeholder: (context, _) => placeholder,
                       errorWidget: (context, _, _) => error,
                     ),
+      ),
     );
   }
 }

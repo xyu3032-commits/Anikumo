@@ -7,7 +7,10 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/pages/social/watch_room_body.dart';
 import 'package:anikumo/services/social/watch_room.dart';
+import 'package:anikumo/services/social/watch_room_relay.dart';
+import 'package:anikumo/services/search/voice_search.dart';
 import 'package:anikumo/services/social/watch_room_transport.dart';
+import 'package:anikumo/services/social/watch_room_voice.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -27,13 +30,21 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
   final _codeController = TextEditingController();
   final _chatController = TextEditingController();
   final _episodeController = TextEditingController();
+  final _relayController = TextEditingController();
   WatchRoomHost? _host;
   WatchRoomClient? _client;
+  WatchRoomRelayClient? _relay;
+  String _relayCode = '';
   String _hostAddress = '';
   bool _busy = false;
   Timer? _poller;
-  bool get _inRoom => _host != null || _client != null;
-  WatchRoomLog? get _log => _host?.log ?? _client?.log;
+
+  // B366 (#69): voice dictation state.
+  bool _voiceListening = false;
+  String _voiceTranscript = '';
+  DateTime? _voiceStartedAt;
+  bool get _inRoom => _host != null || _client != null || _relay != null;
+  WatchRoomLog? get _log => _host?.log ?? _client?.log ?? _relay?.log;
   String get _nickname {
     final name = _nicknameController.text.trim();
     return name.isEmpty ? S.t('我') : name;
@@ -46,11 +57,15 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
       _nicknameController.text = GStorage.getSetting(
         SettingsKeys.watchRoomNickname,
       );
+      _relayController.text = GStorage.getSetting(
+        SettingsKeys.watchRoomRelayUrl,
+      );
     } catch (_) {}
   }
 
   @override
   void dispose() {
+    VoiceSearchService.instance.cancelListening();
     _poller?.cancel();
     _host?.stop();
     for (final c in [
@@ -59,6 +74,7 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
       _codeController,
       _chatController,
       _episodeController,
+      _relayController,
     ]) {
       c.dispose();
     }
@@ -153,6 +169,44 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
     }
   }
 
+  Future<void> _enterRelay({required bool create}) async {
+    final base = parseRelayBase(_relayController.text);
+    final code = create
+        ? mintRoomCode()
+        : normalizeRoomCode(_codeController.text);
+    if (base == null || !isValidRoomCode(code)) {
+      AnikumoDialog.showToast(message: S.t('中转地址或房间码不正确'), context: context);
+      return;
+    }
+    setState(() => _busy = true);
+    await _saveNickname();
+    try {
+      await GStorage.putSetting(
+        SettingsKeys.watchRoomRelayUrl,
+        _relayController.text.trim(),
+      );
+    } catch (_) {}
+    final relay = WatchRoomRelayClient(base: base, code: code);
+    try {
+      await relay.send(_event(WatchRoomEventKind.join));
+      _applyRemote(await relay.poll());
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _relay = relay;
+        _relayCode = code;
+      });
+      _poller = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      AnikumoDialog.showToast(
+        message: S.t('连接中转失败：检查地址与中转服务'),
+        context: context,
+      );
+    }
+  }
+
   void _applyRemote(List<WatchRoomEvent> fresh) {
     for (final event in fresh) {
       if (event.sender != _nickname && event.isControl) {
@@ -165,12 +219,13 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
 
   Future<void> _poll() async {
     final client = _client;
+    final relay = _relay;
     // B348: 2 s timer + a slow host stacked overlapping
     // polls (each re-ingesting the same events).
-    if (client == null || _polling) return;
+    if ((client == null && relay == null) || _polling) return;
     _polling = true;
     try {
-      final fresh = await client.poll();
+      final fresh = client != null ? await client.poll() : await relay!.poll();
       if (fresh.isNotEmpty) {
         _applyRemote(fresh);
         if (mounted) setState(() {});
@@ -190,9 +245,14 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
       return;
     }
     final client = _client;
-    if (client == null) return;
+    final relay = _relay;
+    if (client == null && relay == null) return;
     try {
-      await client.send(event);
+      if (client != null) {
+        await client.send(event);
+      } else {
+        await relay!.send(event);
+      }
       await _poll();
     } catch (_) {
       if (mounted) {
@@ -209,11 +269,18 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
         await _client!.send(_event(WatchRoomEventKind.leave));
       } catch (_) {}
     }
+    if (_relay != null) {
+      try {
+        await _relay!.send(_event(WatchRoomEventKind.leave));
+      } catch (_) {}
+    }
     await _host?.stop();
     if (mounted) {
       setState(() {
         _host = null;
         _client = null;
+        _relay = null;
+        _relayCode = '';
         _hostAddress = '';
       });
     }
@@ -267,6 +334,9 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
                 busy: _busy,
                 onCreate: _createRoom,
                 onJoin: _joinRoom,
+                relayController: _relayController,
+                onCreateRelay: () => _enterRelay(create: true),
+                onJoinRelay: () => _enterRelay(create: false),
               ),
       ),
     );
@@ -282,7 +352,21 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
           _send(_event(kind, deltaSeconds: delta, episode: episode)),
       onSyncProgress: _syncMyProgress,
       onSendChat: _sendChat,
-      hostBanner: _host == null
+      onSendEmoji: _sendEmoji,
+      onVoiceTap: _voiceTap,
+      voiceListening: _voiceListening,
+      hostBanner: _relay != null
+          ? ListTile(
+              title: Text(
+                S.f('中转房间码 {}', [_relayCode]),
+                style: const TextStyle(color: ImmersivePalette.ink),
+              ),
+              subtitle: Text(
+                S.t('把中转地址和房间码发给同看的人'),
+                style: const TextStyle(color: ImmersivePalette.muted),
+              ),
+            )
+          : _host == null
           ? null
           : ListTile(
               title: Text(
@@ -312,6 +396,81 @@ class _WatchRoomPageState extends State<WatchRoomPage> {
                 },
               ),
             ),
+    );
+  }
+
+  void _sendEmoji(String emoji) {
+    if (!isWatchRoomEmoji(emoji)) return;
+    _send(_event(WatchRoomEventKind.emoji, text: emoji));
+  }
+
+  /// B366 (#69): tap to dictate, tap again to send. The
+  /// transcript is produced on this device; no audio
+  /// leaves it (see watch_room_voice.dart).
+  Future<void> _voiceTap() async {
+    final voice = VoiceSearchService.instance;
+    if (_voiceListening) {
+      await voice.stopListening();
+      _finishVoice();
+      return;
+    }
+    if (!await voice.isAvailable()) {
+      if (mounted) {
+        AnikumoDialog.showToast(
+          message: S.t('此设备没有语音识别，已降级为文字与表情聊天'),
+          context: context,
+        );
+      }
+      return;
+    }
+    if (!await voice.hasPermission()) {
+      if (mounted) {
+        AnikumoDialog.showToast(
+          message: S.t('没有麦克风权限，无法发送语音消息'),
+          context: context,
+        );
+      }
+      return;
+    }
+    _voiceTranscript = '';
+    _voiceStartedAt = DateTime.now();
+    if (mounted) setState(() => _voiceListening = true);
+    voice.onListeningDone = () {
+      if (_voiceListening) _finishVoice();
+    };
+    await voice.startListening(
+      onResult: (words, isFinal) {
+        _voiceTranscript = words;
+        if (isFinal && _voiceListening) _finishVoice();
+      },
+    );
+  }
+
+  void _finishVoice() {
+    if (!_voiceListening) return;
+    final started = _voiceStartedAt;
+    final seconds = started == null
+        ? 1
+        : DateTime.now().difference(started).inSeconds;
+    final transcript = cleanVoiceTranscript(_voiceTranscript);
+    if (mounted) setState(() => _voiceListening = false);
+    _voiceTranscript = '';
+    _voiceStartedAt = null;
+    if (!canSendVoiceMessage(transcript, seconds)) {
+      if (mounted) {
+        AnikumoDialog.showToast(message: S.t('没有听清，语音消息未发送'), context: context);
+      }
+      return;
+    }
+    _send(
+      WatchRoomEvent(
+        seq: 0,
+        kind: WatchRoomEventKind.voice,
+        sender: _nickname,
+        text: transcript,
+        voiceSeconds: clampVoiceSeconds(seconds),
+        atMs: DateTime.now().millisecondsSinceEpoch,
+      ),
     );
   }
 

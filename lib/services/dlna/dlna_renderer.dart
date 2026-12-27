@@ -23,6 +23,12 @@ enum DlnaRendererAction {
   getTransportInfo,
   getPositionInfo,
   getMediaInfo,
+  // B351 (#10): RenderingControl volume/mute, really applied
+  // to the receiver player instead of accepted-and-ignored.
+  setVolume,
+  getVolume,
+  setMute,
+  getMute,
   unknown,
 }
 
@@ -32,12 +38,53 @@ class DlnaRendererCommand {
     this.uri = '',
     this.title = '',
     this.seekTarget,
+    this.volume,
+    this.muted,
   });
 
   final DlnaRendererAction action;
   final String uri;
   final String title;
   final Duration? seekTarget;
+
+  /// B351 (#10): desired volume 0–100 for setVolume.
+  final int? volume;
+
+  /// B351 (#10): desired mute state for setMute.
+  final bool? muted;
+}
+
+/// B351 (#10): DLNA volume is an integer 0–100; senders
+/// occasionally send out-of-range or fractional values.
+int clampDlnaVolume(num value) => value.isNaN ? 0 : value.round().clamp(0, 100);
+
+/// B351 (#10): parses one RenderingControl SOAP body
+/// (SetVolume/GetVolume/SetMute/GetMute).
+DlnaRendererCommand parseRenderingControlSoap(String body) {
+  if (body.contains('SetVolume')) {
+    final raw = readSoapArgument(body, 'DesiredVolume') ?? '';
+    final parsed = num.tryParse(raw.trim());
+    return DlnaRendererCommand(
+      DlnaRendererAction.setVolume,
+      volume: parsed == null ? null : clampDlnaVolume(parsed),
+    );
+  }
+  if (body.contains('GetVolume')) {
+    return const DlnaRendererCommand(DlnaRendererAction.getVolume);
+  }
+  if (body.contains('SetMute')) {
+    final raw = (readSoapArgument(body, 'DesiredMute') ?? '')
+        .trim()
+        .toLowerCase();
+    return DlnaRendererCommand(
+      DlnaRendererAction.setMute,
+      muted: raw == '1' || raw == 'true' || raw == 'yes',
+    );
+  }
+  if (body.contains('GetMute')) {
+    return const DlnaRendererCommand(DlnaRendererAction.getMute);
+  }
+  return const DlnaRendererCommand(DlnaRendererAction.unknown);
 }
 
 /// Parses one AVTransport SOAP body. Unknown actions map to
@@ -199,6 +246,52 @@ String buildAvTransportScpd() {
       '<dataType>ui4</dataType></stateVariable>'
       '<stateVariable sendEvents="yes"><name>TransportState</name>'
       '<dataType>string</dataType></stateVariable>'
+      '</serviceStateTable></scpd>';
+}
+
+/// B351 (#10): SOAP success envelope for a RenderingControl
+/// action (its own service namespace, unlike AVTransport).
+String buildRenderingControlResponse(String action, [String inner = '']) {
+  return '<?xml version="1.0" encoding="utf-8"?>'
+      '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+      's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+      '<s:Body><u:${action}Response '
+      'xmlns:u="$kDlnaRenderingControlServiceType">$inner'
+      '</u:${action}Response></s:Body></s:Envelope>';
+}
+
+/// B351 (#10): RenderingControl SCPD listing volume/mute.
+String buildRenderingControlScpd() {
+  String action(String name, List<String> args) {
+    final argXml = args
+        .map(
+          (a) =>
+              '<argument><name>$a</name><direction>in</direction>'
+              '<relatedStateVariable>A_ARG_TYPE_InstanceID</relatedStateVariable>'
+              '</argument>',
+        )
+        .join();
+    return '<action><name>$name</name>'
+        '${args.isEmpty ? '' : '<argumentList>$argXml</argumentList>'}'
+        '</action>';
+  }
+
+  return '<?xml version="1.0"?>'
+      '<scpd xmlns="urn:schemas-upnp-org:service-1-0">'
+      '<specVersion><major>1</major><minor>0</minor></specVersion>'
+      '<actionList>'
+      '${action('SetVolume', ['InstanceID', 'Channel', 'DesiredVolume'])}'
+      '${action('GetVolume', ['InstanceID', 'Channel'])}'
+      '${action('SetMute', ['InstanceID', 'Channel', 'DesiredMute'])}'
+      '${action('GetMute', ['InstanceID', 'Channel'])}'
+      '</actionList>'
+      '<serviceStateTable>'
+      '<stateVariable sendEvents="no"><name>A_ARG_TYPE_InstanceID</name>'
+      '<dataType>ui4</dataType></stateVariable>'
+      '<stateVariable sendEvents="yes"><name>Volume</name>'
+      '<dataType>ui2</dataType></stateVariable>'
+      '<stateVariable sendEvents="yes"><name>Mute</name>'
+      '<dataType>boolean</dataType></stateVariable>'
       '</serviceStateTable></scpd>';
 }
 

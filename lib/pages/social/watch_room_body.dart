@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/social/watch_room.dart';
+import 'package:anikumo/services/social/watch_room_voice.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 335 (#34): in-room view for 双人同看 — sync
@@ -21,6 +22,12 @@ InputDecoration watchRoomField(String label) => InputDecoration(
 
 String watchRoomEventLabel(WatchRoomEvent event) => switch (event.kind) {
   WatchRoomEventKind.chat => event.text,
+  // B366 (#69): voice = on-device transcript + length.
+  WatchRoomEventKind.voice => S.f('🎙 {}″ {}', [
+    event.voiceSeconds ?? 0,
+    event.text,
+  ]),
+  WatchRoomEventKind.emoji => event.text,
   WatchRoomEventKind.play => S.t('▶ 播放'),
   WatchRoomEventKind.pause => S.t('⏸ 暂停'),
   WatchRoomEventKind.seek =>
@@ -43,6 +50,9 @@ class WatchRoomBody extends StatelessWidget {
     required this.onSend,
     required this.onSyncProgress,
     required this.onSendChat,
+    required this.onSendEmoji,
+    required this.onVoiceTap,
+    required this.voiceListening,
   });
 
   final List<WatchRoomEvent> events;
@@ -56,6 +66,11 @@ class WatchRoomBody extends StatelessWidget {
   onSend;
   final VoidCallback onSyncProgress;
   final VoidCallback onSendChat;
+
+  /// B366 (#69): one-tap emoji + voice dictation.
+  final void Function(String emoji) onSendEmoji;
+  final VoidCallback onVoiceTap;
+  final bool voiceListening;
 
   @override
   Widget build(BuildContext context) {
@@ -143,6 +158,28 @@ class WatchRoomBody extends StatelessWidget {
             },
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+          child: Text(
+            S.t('没有实时语音通道：语音消息在本机转成文字发送；无识别器时用文字与表情。'),
+            style: const TextStyle(color: ImmersivePalette.muted, fontSize: 11),
+          ),
+        ),
+        SizedBox(
+          height: 40,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            children: [
+              for (final emoji in kWatchRoomEmojis)
+                IconButton(
+                  tooltip: S.f('发送表情 {}', [emoji]),
+                  onPressed: () => onSendEmoji(emoji),
+                  icon: Text(emoji, style: const TextStyle(fontSize: 20)),
+                ),
+            ],
+          ),
+        ),
         // B347: SafeArea — the fixed 16px bottom padding
         // left the chat row under the gesture bar.
         SafeArea(
@@ -159,7 +196,16 @@ class WatchRoomBody extends StatelessWidget {
                     onSubmitted: (_) => onSendChat(),
                   ),
                 ),
-                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: voiceListening ? S.t('停止并发送语音') : S.t('语音消息'),
+                  onPressed: onVoiceTap,
+                  icon: Icon(
+                    voiceListening ? Icons.stop_circle : Icons.mic,
+                    color: voiceListening
+                        ? ImmersivePalette.accent
+                        : ImmersivePalette.muted,
+                  ),
+                ),
                 FilledButton(
                   onPressed: onSendChat,
                   style: FilledButton.styleFrom(
@@ -188,6 +234,9 @@ class WatchRoomLobby extends StatelessWidget {
     required this.busy,
     required this.onCreate,
     required this.onJoin,
+    required this.relayController,
+    required this.onCreateRelay,
+    required this.onJoinRelay,
   });
 
   final TextEditingController nicknameController;
@@ -196,6 +245,9 @@ class WatchRoomLobby extends StatelessWidget {
   final bool busy;
   final VoidCallback onCreate;
   final VoidCallback onJoin;
+  final TextEditingController relayController;
+  final VoidCallback onCreateRelay;
+  final VoidCallback onJoinRelay;
 
   @override
   Widget build(BuildContext context) {
@@ -238,6 +290,40 @@ class WatchRoomLobby extends StatelessWidget {
         OutlinedButton(
           onPressed: busy ? null : onJoin,
           child: Text(S.t('加入房间')),
+        ),
+        const SizedBox(height: 32),
+        Text(
+          S.t('互联网中转（可选）：填你自己部署的中转地址后可异地同看；应用不内置中转服务器，中转只存房间状态，房间码仍是唯一凭证。'),
+          style: const TextStyle(color: ImmersivePalette.muted, fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: relayController,
+          keyboardType: TextInputType.url,
+          style: const TextStyle(color: ImmersivePalette.ink),
+          decoration: watchRoomField(S.t('中转地址（如 https://relay.example.com）')),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: FilledButton(
+                onPressed: busy ? null : onCreateRelay,
+                style: FilledButton.styleFrom(
+                  backgroundColor: ImmersivePalette.accent,
+                  foregroundColor: ImmersivePalette.onAccent,
+                ),
+                child: Text(S.t('经中转创建')),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: busy ? null : onJoinRelay,
+                child: Text(S.t('经中转加入（用上方房间码）')),
+              ),
+            ),
+          ],
         ),
       ],
     );

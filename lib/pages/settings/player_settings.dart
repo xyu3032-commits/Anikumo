@@ -10,7 +10,10 @@ import 'package:anikumo/pages/player/controller/player_aspect_ratio.dart';
 import 'package:anikumo/pages/player/pip_settings_sheet.dart';
 import 'package:anikumo/pages/settings/low_memory_mode_settings.dart';
 import 'package:anikumo/pages/settings/player_extras_settings.dart';
+import 'package:anikumo/pages/settings/watch_env_settings_section.dart';
+import 'package:anikumo/pages/settings/voice_battery_settings_section.dart';
 import 'package:anikumo/pages/settings/display_enhance_settings_section.dart';
+import 'package:anikumo/pages/player/video_filter_sheet.dart';
 import 'package:anikumo/pages/settings/tv_dlna_settings.dart';
 import 'package:anikumo/pages/settings/skip_library_page.dart';
 import 'package:anikumo/services/subtitle/subtitle_fonts.dart';
@@ -59,9 +62,11 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
   late int defaultOpSkipSeconds;
   late int defaultEdSkipSeconds;
   late bool autoSwitchRoad;
+  late bool playbackStallFailover;
   late bool focusModeEnabled;
   late int focusModeGoalMinutes;
   late String onlineSubtitleApiKey;
+  late String customSubtitleSourceUrl;
   late bool resumePromptEnabled;
   late int eyeCareLevel;
   late double subtitleFontScale;
@@ -130,6 +135,9 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
       SettingsKeys.defaultEdSkipSeconds,
     );
     autoSwitchRoad = GStorage.getSetting<bool>(SettingsKeys.autoSwitchRoad);
+    playbackStallFailover = GStorage.getSetting<bool>(
+      SettingsKeys.playbackStallFailover,
+    );
     focusModeEnabled = GStorage.getSetting<bool>(
       SettingsKeys.focusModeEnabled,
     );
@@ -138,6 +146,9 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
     );
     onlineSubtitleApiKey = GStorage.getSetting<String>(
       SettingsKeys.onlineSubtitleApiKey,
+    );
+    customSubtitleSourceUrl = GStorage.getSetting<String>(
+      SettingsKeys.customSubtitleSourceUrl,
     );
     resumePromptEnabled = GStorage.getSetting<bool>(
       SettingsKeys.resumePromptEnabled,
@@ -188,6 +199,40 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
     final value = controller.text.trim();
     await GStorage.putSetting(SettingsKeys.onlineSubtitleApiKey, value);
     setState(() => onlineSubtitleApiKey = value);
+  }
+
+  /// B353 (#17): the user-filled subtitle source
+  /// address. No source ships with the app.
+  Future<void> _editCustomSubtitleSource() async {
+    final controller = TextEditingController(text: customSubtitleSourceUrl);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(S.t('自填字幕源')),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          decoration: InputDecoration(
+            hintText: S.t('粘贴字幕搜索地址，可用 {query} 与 {episode} 占位'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(S.t('保存')),
+          ),
+        ],
+      ),
+    );
+    if (saved != true || !mounted) return;
+    final value = controller.text.trim();
+    await GStorage.putSetting(SettingsKeys.customSubtitleSourceUrl, value);
+    setState(() => customSubtitleSourceUrl = value);
   }
 
   Future<void> resetPlayerSettings() async {
@@ -604,6 +649,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
               ),
             ],
           ),
+          const VoiceBatterySettingsSection(),
           SettingsSection(
             title: Text(S.t('播放增强')),
             tiles: [
@@ -677,6 +723,28 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                   });
                 },
               ),
+              // B368 (#6): learn skip points from manual seeks.
+              SettingsDropdownTile<String>(
+                leading: AnikumoIcons.auto_awesome_rounded,
+                title: Text(S.t('跳过点学习')),
+                description: Text(
+                  S.t('手动快进跳过片头/片尾时记住该作品的跳过点，下集按此处理；可在时间点库清除'),
+                ),
+                value: readSettingOrDefault(SettingsKeys.skipLearnMode),
+                options: {
+                  'off': S.t('关闭'),
+                  'prompt': S.t('学习并提示跳过'),
+                  'auto': S.t('学习并自动跳过'),
+                },
+                fallbackLabel: S.t('学习并自动跳过'),
+                onChanged: (value) async {
+                  await GStorage.putSetting<String>(
+                    SettingsKeys.skipLearnMode,
+                    value,
+                  );
+                  setState(() {});
+                },
+              ),
               SettingsTile(
                 leading: AnikumoIcons.skip_next_rounded,
                 title: Text(S.t('片头片尾时间点库')),
@@ -700,6 +768,20 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                 title: Text(S.t('播放失败自动换线')),
                 description: Text(S.t('当前线路解析失败时，自动尝试同一来源的其他线路')),
                 initialValue: autoSwitchRoad,
+              ),
+              SettingsTile.switchTile(
+                leading: AnikumoIcons.alt_route_rounded,
+                onToggle: (value) async {
+                  playbackStallFailover = value ?? !playbackStallFailover;
+                  await GStorage.putSetting<bool>(
+                    SettingsKeys.playbackStallFailover,
+                    playbackStallFailover,
+                  );
+                  setState(() {});
+                },
+                title: Text(S.t('播放卡住自动换源')),
+                description: Text(S.t('播放中卡住时自动切换备用线路，从同一进度继续播放')),
+                initialValue: playbackStallFailover,
               ),
               SettingsTile.switchTile(
                 leading: AnikumoIcons.notifications_off_rounded,
@@ -894,6 +976,16 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                 onPressed: (_) => _editOnlineSubtitleApiKey(),
               ),
               SettingsTile(
+                leading: AnikumoIcons.add_link_rounded,
+                title: Text(S.t('自填字幕源')),
+                description: Text(
+                  customSubtitleSourceUrl.isNotEmpty
+                      ? S.t('已设置 — 按作品名与集数从你的地址搜索字幕')
+                      : S.t('未设置 — 应用不内置字幕源，地址由你自己填写'),
+                ),
+                onPressed: (_) => _editCustomSubtitleSource(),
+              ),
+              SettingsTile(
                 leading: AnikumoIcons.info_outline_rounded,
                 title: Text(S.t('这个密钥做什么')),
                 description: Text(
@@ -1013,10 +1105,16 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
           const TvDlnaSettingsSection(),
           // B322 (#6/#7): frame interpolation + HDR tone mapping.
           const DisplayEnhanceSettingsSection(),
+          // B369 (#7): default picture filter preset.
+          const VideoFilterSettingsSection(),
           const WatermarkSettingsSection(),
           const VrGyroHeadsetSettingsSection(),
           // B332 (#27): smart playback speed.
           const SmartSpeedSettingsSection(),
+          // B356 (#29): adaptive playback quality.
+          const AdaptiveQualitySettingsSection(),
+          // B357 (#33-36): watch env / headset / split / search weights.
+          const WatchEnvSettingsSection(),
           SettingsSection(
             tiles: [
               SettingsTile(

@@ -1,10 +1,13 @@
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'package:anikumo/bean/dialog/adaptive_bottom_sheet.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
+import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/anime/ost_playlist.dart';
 import 'package:anikumo/services/anime/theme_songs.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -88,10 +91,10 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
   }
 
   OstTrack _trackOf(ThemeSong song) => OstTrack.fromThemeSong(
-        song,
-        subjectId: widget.bangumiItem.id,
-        workTitle: _workTitle,
-      );
+    song,
+    subjectId: widget.bangumiItem.id,
+    workTitle: _workTitle,
+  );
 
   /// Batch 315 (#33): one theme song with collect toggle.
   /// No bundled audio source exists, so playback is the
@@ -177,10 +180,15 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
               if (mounted) setState(() {});
             },
           ),
-          title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          title: Text(
+            track.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
           subtitle: Text(
             [
               track.workTitle,
+              if (track.episode > 0) S.f('第 {} 集', [track.episode]),
               track.kind,
               if (track.artist.isNotEmpty) track.artist,
               track.playableInApp ? S.t('可应用内播放') : S.t('外部打开'),
@@ -191,6 +199,21 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
           trailing: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              IconButton(
+                tooltip: S.t('跳转对应集'),
+                icon: const Icon(AnikumoIcons.open_in_new_rounded),
+                onPressed: () => _jumpToTrack(track),
+              ),
+              IconButton(
+                tooltip: S.t('对应集数'),
+                icon: const Icon(AnikumoIcons.edit_outlined),
+                onPressed: () async {
+                  final episode = await _pickEpisode(track.episode);
+                  if (episode == null) return;
+                  await OstPlaylistStore.setEpisode(track, episode);
+                  if (mounted) setState(() {});
+                },
+              ),
               IconButton(
                 tooltip: S.t('贴音频直链'),
                 icon: const Icon(AnikumoIcons.add_link_rounded),
@@ -243,6 +266,80 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
       if (mounted) setState(() {});
     }
     controller.dispose();
+  }
+
+  /// Batch 358 (#40): collect the recognition result
+  /// into the OST playlist, matched to a registered
+  /// theme song when possible, with an episode tag.
+  Future<void> _collectRecognized() async {
+    final recognized = _recognized;
+    if (recognized == null) return;
+    final matched = matchRecognizedTheme(recognized, _songs ?? const []);
+    final episode = await _pickEpisode(0);
+    if (episode == null || !mounted) return;
+    final track = OstTrack.fromRecognition(
+      recognized,
+      subjectId: widget.bangumiItem.id,
+      workTitle: _workTitle,
+      matched: matched,
+      episode: episode,
+    );
+    final added = await OstPlaylistStore.add(track);
+    if (!mounted) return;
+    setState(() {});
+    AnikumoDialog.showToast(
+      message: added ? S.t('已收藏到 OST 歌单') : S.t('这首歌已在歌单里'),
+    );
+  }
+
+  Future<int?> _pickEpisode(int current) async {
+    final ctrl = TextEditingController(text: current > 0 ? '$current' : '');
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('对应集数')),
+        content: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          decoration: InputDecoration(
+            hintText: S.t('第几集的片头/片尾，可留空'),
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(
+              dialogContext,
+            ).pop(int.tryParse(ctrl.text.trim()) ?? 0),
+            child: Text(S.t('确定')),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    return picked;
+  }
+
+  /// Batch 358 (#40): jump from a playlist track back
+  /// to its work (detail page; episode shown as hint —
+  /// the info route takes no episode argument).
+  Future<void> _jumpToTrack(OstTrack track) async {
+    final item = track.subjectId == widget.bangumiItem.id
+        ? widget.bangumiItem
+        : await BangumiApi.getBangumiInfoByID(track.subjectId);
+    if (!mounted) return;
+    if (item == null) {
+      AnikumoDialog.showToast(message: S.t('暂时取不到这部内容，请稍后重试'));
+      return;
+    }
+    if (track.episode > 0) {
+      AnikumoDialog.showToast(message: S.f('这首歌对应第 {} 集', [track.episode]));
+    }
+    await context.pushNamed('/info/', arguments: item);
   }
 
   @override
@@ -327,6 +424,13 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
                       if (_recognized!.album.isNotEmpty) _recognized!.album,
                     ].join(' · '),
                     style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  // Batch 358 (#40): collect recognition.
+                  FilledButton.tonalIcon(
+                    onPressed: _collectRecognized,
+                    icon: const Icon(AnikumoIcons.favorite_border_rounded),
+                    label: Text(S.t('收藏到 OST 歌单')),
                   ),
                 ],
                 if (_recognizeNote.isNotEmpty) ...[

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
+import '../privacy/app_lock.dart';
+import '../privacy/privacy_space.dart';
 import '../storage/storage.dart';
 import 'film_features.dart';
 import 'film_prefs.dart';
@@ -42,10 +44,15 @@ abstract final class FilmAutoUpdate {
 
   /// Update messages waiting to be shown on the favorites
   /// tab (empty when the pack is off or nothing moved).
+  /// B376 (M2): the update banner never shows in guest
+  /// mode. Hidden works are filtered at generation time
+  /// below (pending lines carry no media id to filter
+  /// by here, and favorite titles load async).
   static List<String> pendingUpdates() =>
-      FilmFeatures.isInstalled(FilmFeatures.autoUpdateId)
-      ? _state().pending
-      : const [];
+      FilmFeatures.isInstalled(FilmFeatures.autoUpdateId) &&
+              !PrivacyGate.guestMode
+          ? _state().pending
+          : const [];
 
   static Future<void> clearPending() async {
     final state = _state();
@@ -72,10 +79,14 @@ abstract final class FilmAutoUpdate {
     final stamps = FilmPrefs.favoriteStamps();
     final updated = <String>[];
     var stampsChanged = false;
+    final hidden = PrivacySpace.hiddenChecker();
     for (final favorite in favorites) {
       final snapshot = favorite.mediaSnapshot;
       if (snapshot.isEmpty) continue;
       final mediaId = favorite.mediaId;
+      // B376 (M2): hidden works generate no banner line
+      // (stamp kept, so it surfaces after unlock).
+      if (hidden('film:$mediaId')) continue;
       try {
         final detail = await engine.getDetail(mediaId);
         final remarks = detail?.item.raw['remarks']?.toString() ?? '';

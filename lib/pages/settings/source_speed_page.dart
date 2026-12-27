@@ -30,6 +30,12 @@ class SourceSpeedPage extends StatefulWidget {
 
 class _SourceSpeedPageState extends State<SourceSpeedPage> {
   bool _running = false;
+
+  /// B376: cooperative cancel — checked between the
+  /// rule-source phase and the film-source phase, and
+  /// before results are saved. In-flight probes finish
+  /// in the background; their results are discarded.
+  bool _cancelRequested = false;
   int _done = 0;
   int _total = 0;
   List<SourceSpeedEntry> _entries = const [];
@@ -99,55 +105,66 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
     final film = service.sources.where((s) => s.enabled).toList();
     setState(() {
       _running = true;
+      _cancelRequested = false;
       _done = 0;
       _total = plugins.length + film.length;
     });
-    final byKey = {for (final e in _collect()) e.cacheKey: e};
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final ruleResults = await RuleSourceHealthService.probeAll(plugins);
-    for (final r in ruleResults) {
-      final key = '${SourceSpeedKind.rule.name}:${r.pluginName}';
-      byKey[key] = mergeProbeOutcome(
-        byKey[key],
-        kind: SourceSpeedKind.rule,
-        id: r.pluginName,
-        name: r.pluginName,
-        ok: !r.isFailed,
-        ms: r.isFailed ? null : r.latencyMs,
-        atMs: nowMs,
+    try {
+      final byKey = {for (final e in _collect()) e.cacheKey: e};
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      final ruleResults = await RuleSourceHealthService.probeAll(plugins);
+      if (_cancelRequested) return;
+      for (final r in ruleResults) {
+        final key = '${SourceSpeedKind.rule.name}:${r.pluginName}';
+        byKey[key] = mergeProbeOutcome(
+          byKey[key],
+          kind: SourceSpeedKind.rule,
+          id: r.pluginName,
+          name: r.pluginName,
+          ok: !r.isFailed,
+          ms: r.isFailed ? null : r.latencyMs,
+          atMs: nowMs,
+        );
+      }
+      if (mounted) setState(() => _done = plugins.length);
+      await probeAllFilmSourceSpeeds(
+        film,
+        onProgress: (done, _) {
+          if (mounted) setState(() => _done = plugins.length + done);
+        },
       );
-    }
-    if (mounted) setState(() => _done = plugins.length);
-    await probeAllFilmSourceSpeeds(
-      film,
-      onProgress: (done, _) {
-        if (mounted) setState(() => _done = plugins.length + done);
-      },
-    );
-    for (final source in film) {
-      final record = FilmSourceSpeeds.recordOf(source.id);
-      final ok = record != null && record.ms >= 0;
-      final key = '${SourceSpeedKind.film.name}:${source.id}';
-      byKey[key] = mergeProbeOutcome(
-        byKey[key],
-        kind: SourceSpeedKind.film,
-        id: source.id,
-        name: source.name,
-        ok: ok,
-        ms: ok ? record.ms : null,
-        atMs: nowMs,
+      if (_cancelRequested) return;
+      for (final source in film) {
+        final record = FilmSourceSpeeds.recordOf(source.id);
+        final ok = record != null && record.ms >= 0;
+        final key = '${SourceSpeedKind.film.name}:${source.id}';
+        byKey[key] = mergeProbeOutcome(
+          byKey[key],
+          kind: SourceSpeedKind.film,
+          id: source.id,
+          name: source.name,
+          ok: ok,
+          ms: ok ? record.ms : null,
+          atMs: nowMs,
+        );
+      }
+      final ranked = rankSourceSpeeds(byKey.values.toList());
+      await GStorage.putSetting(
+        SettingsKeys.sourceSpeedRankJson,
+        encodeSourceSpeedCache(ranked),
       );
+      if (!mounted) return;
+      setState(() => _entries = ranked);
+    } finally {
+      // B376: running/cancel always reset — an error in
+      // a probe used to leave the page stuck on 测速中.
+      if (mounted) {
+        setState(() {
+          _running = false;
+          _cancelRequested = false;
+        });
+      }
     }
-    final ranked = rankSourceSpeeds(byKey.values.toList());
-    await GStorage.putSetting(
-      SettingsKeys.sourceSpeedRankJson,
-      encodeSourceSpeedCache(ranked),
-    );
-    if (!mounted) return;
-    setState(() {
-      _running = false;
-      _entries = ranked;
-    });
   }
 
   @override
@@ -202,6 +219,23 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
                               : S.t('一键测速'),
                         ),
                       ),
+                      if (_running) ...[
+                        const SizedBox(height: 10),
+                        LinearProgressIndicator(
+                          value: _total == 0 ? null : _done / _total,
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: _cancelRequested
+                                ? null
+                                : () => setState(() => _cancelRequested = true),
+                            child: Text(
+                              _cancelRequested ? S.t('正在取消…') : S.t('取消测速'),
+                            ),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                       for (var i = 0; i < _entries.length; i++)
                         _row(context, i + 1, _entries[i]),

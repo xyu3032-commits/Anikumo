@@ -212,7 +212,16 @@ class _SourceSheetState extends State<SourceSheet> with AnikumoDialogOwner {
     final trimmed = keyword.trim();
     if (!mounted || trimmed.isEmpty) return;
     setState(() => _sourceKeywords[pluginName] = trimmed);
-    _searchService.querySource(trimmed, pluginName);
+    // B370 (#15): no-result/failure auto-falls back to
+    // other sources; toast names the actual source.
+    _searchService.querySourceWithFallback(trimmed, pluginName).then((
+      actual,
+    ) {
+      if (!mounted || actual == null || actual == pluginName) return;
+      AnikumoDialog.showToast(
+        message: S.f('{}无结果，已自动换源，实际来源：{}', [pluginName, actual]),
+      );
+    });
   }
 
   void _retry(String name) => _querySource(_keywordFor(name), name);

@@ -12,7 +12,13 @@ import 'package:anikumo/pages/manga/manga_title_import_sheet.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
+import 'package:anikumo/bean/widget/offline_mode_banner.dart';
+import 'package:anikumo/services/download/offline_mode.dart';
+import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
+import 'package:anikumo/services/manga/manga_update_alerts.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -33,6 +39,7 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
   Map<String, int> _updates = const {};
   bool _checking = false;
   bool _checkedOnce = false;
+  Set<String> _downloadedKeys = const {};
 
   @override
   void initState() {
@@ -42,6 +49,19 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
     // favorite added on a detail page never appeared here
     // until the app restarted.
     MangaLibraryStore.revision.addListener(_onLibraryChanged);
+    PrivacySpace.revision.addListener(_onLibraryChanged);
+    PrivacyGate.guestRevision.addListener(_onLibraryChanged);
+    MangaDownloadStore.loadIndex()
+        .then((entries) {
+          if (mounted) {
+            setState(
+              () => _downloadedKeys = {
+                for (final e in entries) '${e.source}:${e.mangaId}',
+              },
+            );
+          }
+        })
+        .catchError((_) {});
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_checkedOnce) {
         _checkedOnce = true;
@@ -53,6 +73,8 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
   @override
   void dispose() {
     MangaLibraryStore.revision.removeListener(_onLibraryChanged);
+    PrivacySpace.revision.removeListener(_onLibraryChanged);
+    PrivacyGate.guestRevision.removeListener(_onLibraryChanged);
     super.dispose();
   }
 
@@ -106,10 +128,17 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
     }
     await MangaExtrasStore.saveKnownChapterCounts(merged);
     if (!mounted) return;
+    final updates = mangaUpdatesFor(known, current);
     setState(() {
-      _updates = mangaUpdatesFor(known, current);
+      _updates = updates;
       _checking = false;
     });
+    // B361 (#51): threshold-aware update alerts.
+    final titles = {for (final f in favorites) f.key: f.title};
+    await MangaUpdateAlerts.onUpdates(
+      updates,
+      titleOf: (key) => titles[key] ?? key,
+    );
   }
 
   Future<void> _deleteSelected() async {
@@ -147,7 +176,20 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final favorites = MangaLibraryStore.loadFavorites();
+    // B375: guest mode hides manga favorites.
+    if (PrivacyGate.guestMode) {
+      return SafeArea(child: Center(child: Text(S.t('访客模式下收藏已隐藏'))));
+    }
+    final favorites = [
+      for (final f in MangaLibraryStore.loadFavorites())
+        // B372 (#27): privacy-space works hidden until unlock.
+        if (!PrivacySpace.isHiddenKey('manga:${f.key}') &&
+            OfflineMode.visible(
+              offline: OfflineMode.enabled,
+              downloaded: _downloadedKeys.contains(f.key),
+            ))
+          f,
+    ];
     final pinned = MangaExtrasStore.loadPinned();
     final sorted = sortFavorites(
       favorites,
@@ -163,6 +205,7 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          OfflineModeBanner(onChanged: () => setState(() {})),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 14, 8, 6),
             child: selecting
@@ -170,15 +213,14 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                     children: [
                       Text(
                         S.f('已选 {} 本', [_selection!.length]),
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w800),
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const Spacer(),
                       TextButton(
                         onPressed: () => setState(() {
-                          _selection = {
-                            for (final f in sorted) f.key,
-                          };
+                          _selection = {for (final f in sorted) f.key};
                         }),
                         child: Text(S.t('全选')),
                       ),
@@ -212,14 +254,16 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                       const SizedBox(width: 10),
                       Text(
                         S.t('收藏'),
-                        style: theme.textTheme.titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w800),
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                       const SizedBox(width: 10),
                       Text(
                         S.f('{} 本', [favorites.length]),
-                        style: theme.textTheme.bodyMedium
-                            ?.copyWith(color: theme.colorScheme.outline),
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.outline,
+                        ),
                       ),
                       if (_updates.isNotEmpty) ...[
                         const SizedBox(width: 8),
@@ -227,8 +271,7 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                           label: Text(S.f('{} 部有更新', [_updates.length])),
                           visualDensity: VisualDensity.compact,
                           side: BorderSide.none,
-                          backgroundColor:
-                              theme.colorScheme.primaryContainer,
+                          backgroundColor: theme.colorScheme.primaryContainer,
                         ),
                       ],
                       const Spacer(),
@@ -238,9 +281,7 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                           child: SizedBox(
                             width: 18,
                             height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                            ),
+                            child: CircularProgressIndicator(strokeWidth: 2),
                           ),
                         )
                       else
@@ -287,6 +328,12 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                 ? GeneralEmptyState(
                     icon: AnikumoIcons.collections_bookmark_outlined,
                     title: S.t('还没有收藏，在详情页点 ♥ 就会出现在这里'),
+                    actions: [
+                      FilledButton(
+                        onPressed: () => context.pushNamed('/manga/'),
+                        child: Text(S.t('去漫画专区')),
+                      ),
+                    ],
                   )
                 : GridView.builder(
                     scrollCacheExtent: const ScrollCacheExtent.pixels(500),
@@ -321,100 +368,104 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                       final newChapters = _updates[favorite.key];
                       return RepaintBoundary(
                         child: ScaleIn(
-                        delay: Duration(milliseconds: (index % 8) * 30),
-                        child: GestureDetector(
-                        onLongPress: () => setState(() {
-                          _selection = {...?_selection, favorite.key};
-                        }),
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: MangaRailCard(
-                                item: item,
-                                width: double.infinity,
-                                onTap: () {
-                                  if (_selection != null) {
-                                    setState(() {
-                                      if (selected) {
-                                        _selection!.remove(favorite.key);
-                                      } else {
-                                        _selection!.add(favorite.key);
+                          delay: Duration(milliseconds: (index % 8) * 30),
+                          child: GestureDetector(
+                            onLongPress: () => setState(() {
+                              _selection = {...?_selection, favorite.key};
+                            }),
+                            child: Stack(
+                              children: [
+                                Positioned.fill(
+                                  child: MangaRailCard(
+                                    item: item,
+                                    width: double.infinity,
+                                    onTap: () {
+                                      if (_selection != null) {
+                                        setState(() {
+                                          if (selected) {
+                                            _selection!.remove(favorite.key);
+                                          } else {
+                                            _selection!.add(favorite.key);
+                                          }
+                                        });
+                                        return;
                                       }
-                                    });
-                                    return;
-                                  }
-                                  if (TapDebouncer.accept(
-                                      'manga:${item.source}:${item.id}')) {
-                                    context
-                                        .pushNamed(
-                                          '/manga/detail',
-                                          arguments: item,
-                                        )
-                                        .then((_) => mounted
-                                            ? setState(() {})
-                                            : null);
-                                  }
-                                },
-                              ),
-                            ),
-                            if (pinned.contains(favorite.key))
-                              const Positioned(
-                                top: 6,
-                                left: 6,
-                                child: ScaleIn(
-                                  child: Icon(
-                                  AnikumoIcons.push_pin_rounded,
-                                  size: 16,
-                                  color: Colors.white,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black54,
-                                        blurRadius: 4,
-                                      ),
-                                    ],
+                                      if (TapDebouncer.accept(
+                                        'manga:${item.source}:${item.id}',
+                                      )) {
+                                        context
+                                            .pushNamed(
+                                              '/manga/detail',
+                                              arguments: item,
+                                            )
+                                            .then(
+                                              (_) => mounted
+                                                  ? setState(() {})
+                                                  : null,
+                                            );
+                                      }
+                                    },
                                   ),
                                 ),
-                              ),
-                            if (newChapters != null)
-                              Positioned(
-                                top: 4,
-                                right: 4,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.primary,
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Text(
-                                    S.f('+{} 话', [newChapters]),
-                                    style: theme.textTheme.labelSmall
-                                        ?.copyWith(
-                                      color: theme.colorScheme.onPrimary,
-                                      fontWeight: FontWeight.w700,
+                                if (pinned.contains(favorite.key))
+                                  const Positioned(
+                                    top: 6,
+                                    left: 6,
+                                    child: ScaleIn(
+                                      child: Icon(
+                                        AnikumoIcons.push_pin_rounded,
+                                        size: 16,
+                                        color: Colors.white,
+                                        shadows: [
+                                          Shadow(
+                                            color: Colors.black54,
+                                            blurRadius: 4,
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
-                            if (selecting)
-                              Positioned(
-                                bottom: 34,
-                                right: 4,
-                                child: Icon(
-                                  selected
-                                      ? AnikumoIcons.check_circle_rounded
-                                      : AnikumoIcons.radio_button_unchecked,
-                                  color: selected
-                                      ? theme.colorScheme.primary
-                                      : Colors.white70,
-                                  size: 24,
-                                ),
-                              ),
-                          ],
-                        ),
-                        ),
+                                if (newChapters != null)
+                                  Positioned(
+                                    top: 4,
+                                    right: 4,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: theme.colorScheme.primary,
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        S.f('+{} 话', [newChapters]),
+                                        style: theme.textTheme.labelSmall
+                                            ?.copyWith(
+                                              color:
+                                                  theme.colorScheme.onPrimary,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                    ),
+                                  ),
+                                if (selecting)
+                                  Positioned(
+                                    bottom: 34,
+                                    right: 4,
+                                    child: Icon(
+                                      selected
+                                          ? AnikumoIcons.check_circle_rounded
+                                          : AnikumoIcons.radio_button_unchecked,
+                                      color: selected
+                                          ? theme.colorScheme.primary
+                                          : Colors.white70,
+                                      size: 24,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
                         ),
                       );
                     },

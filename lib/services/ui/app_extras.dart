@@ -7,6 +7,8 @@ import 'package:flutter/foundation.dart';
 import 'package:anikumo/modules/history/history_module.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart'
+    show pinLockoutForLevel, pinMaxFailures;
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batch 15 "big features" service layer: scheduled dark mode,
@@ -164,11 +166,68 @@ class PinLock {
       GStorage.getSetting(SettingsKeys.pinLockHash).isNotEmpty;
 
   static bool verify(String pin) {
+    if (lockRemainingSeconds() > 0) return false;
     final stored = GStorage.getSetting(SettingsKeys.pinLockHash);
     return stored.isNotEmpty && stored == hashPin(pin);
   }
 
+  // B375: attempt limiter. [verify] is probed at every
+  // plausible PIN length by the pad, so failures are
+  // registered explicitly by callers only on a definitive
+  // wrong entry (full-length mismatch / submitted change).
+  // State persists in its own setting so a restart does
+  // not reset the wait.
+  static ({int fails, int level, int untilMs}) _attempts() {
+    try {
+      final raw = GStorage.getSetting(SettingsKeys.pinAttemptStateJson);
+      if (raw.isEmpty) return (fails: 0, level: 0, untilMs: 0);
+      final j = jsonDecode(raw) as Map<String, dynamic>;
+      return (
+        fails: (j['fails'] as num?)?.toInt() ?? 0,
+        level: (j['level'] as num?)?.toInt() ?? 0,
+        untilMs: (j['untilMs'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return (fails: 0, level: 0, untilMs: 0);
+    }
+  }
+
+  static void _saveAttempts(int fails, int level, int untilMs) {
+    GStorage.putSetting(
+      SettingsKeys.pinAttemptStateJson,
+      jsonEncode({'fails': fails, 'level': level, 'untilMs': untilMs}),
+    );
+  }
+
+  static int lockRemainingSeconds({DateTime? now}) {
+    final until = _attempts().untilMs;
+    if (until <= 0) return 0;
+    final left =
+        until - (now ?? DateTime.now()).millisecondsSinceEpoch;
+    return left <= 0 ? 0 : (left / 1000).ceil();
+  }
+
+  static void registerFailure() {
+    final a = _attempts();
+    if (lockRemainingSeconds() > 0) return;
+    final fails = a.fails + 1;
+    if (fails >= pinMaxFailures) {
+      _saveAttempts(
+        0,
+        a.level + 1,
+        DateTime.now()
+            .add(pinLockoutForLevel(a.level))
+            .millisecondsSinceEpoch,
+      );
+    } else {
+      _saveAttempts(fails, a.level, 0);
+    }
+  }
+
+  static void registerSuccess() => _saveAttempts(0, 0, 0);
+
   static Future<void> setPin(String pin) {
+    registerSuccess();
     unlockedThisSession = true;
     return GStorage.putSetting(SettingsKeys.pinLockHash, hashPin(pin));
   }

@@ -48,6 +48,10 @@ abstract final class LocalRatings {
   /// when the user has not rated it on this device.
   static int rateOf(int bangumiId) => _all()[bangumiId] ?? 0;
 
+  /// B365 (#66): every local rating, for the rating
+  /// prediction model.
+  static Map<int, int> all() => _all();
+
   /// Records [rate] for [bangumiId]; a rate outside
   /// 1..10 clears the entry instead (the review editor's
   /// "clear rating" submits 0).

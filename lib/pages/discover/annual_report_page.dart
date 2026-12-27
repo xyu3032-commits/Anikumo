@@ -5,6 +5,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/discover/report_share_card.dart';
 import 'package:anikumo/repositories/history_repository.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/services/novel/novel_stats.dart';
 import 'package:anikumo/services/stats/annual_report.dart';
@@ -29,7 +30,14 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
   String _hours(int minutes) => (minutes / 60).toStringAsFixed(1);
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('数据年报'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
     final histories = inject<IHistoryRepository>().getAllHistories();
     final manga = MangaStatsStore.load();

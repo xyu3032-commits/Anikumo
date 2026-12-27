@@ -10,6 +10,8 @@ import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/novel/novel_sources.dart';
@@ -41,7 +43,21 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
   @override
   void initState() {
     super.initState();
+    // B376: privacy/guest flips re-filter every chart.
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
     _load();
+  }
+
+  void _onPrivacyChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -80,6 +96,25 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
 
   @override
   Widget build(BuildContext context) {
+    // B376: hidden works stay off every zone chart
+    // while the privacy space is locked.
+    final hidden = PrivacySpace.hiddenChecker();
+    final anime = [
+      for (final item in _anime)
+        if (!hidden('anime:${item.id}')) item,
+    ];
+    final manga = [
+      for (final item in _manga)
+        if (!hidden('manga:${item.storageKey}')) item,
+    ];
+    final novels = [
+      for (final item in _novels)
+        if (!hidden('novel:${item.storageKey}')) item,
+    ];
+    final films = [
+      for (final item in _films)
+        if (!hidden('film:${item.id}')) item,
+    ];
     return Scaffold(
       appBar: SysAppBar(title: Text(S.t('四区热门榜'))),
       body: _loading
@@ -92,18 +127,18 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
                   icon: AnikumoIcons.smart_display_rounded,
                   title: '动漫区',
                   failed: _failed.contains('anime'),
-                  empty: _anime.isEmpty,
+                  empty: anime.isEmpty,
                   children: [
-                    for (var i = 0; i < _anime.length; i++)
+                    for (var i = 0; i < anime.length; i++)
                       _rankTile(
                         context,
                         rank: i + 1,
-                        title: _anime[i].nameCn.isNotEmpty
-                            ? _anime[i].nameCn
-                            : _anime[i].name,
-                        coverUrl: _anime[i].images['common'] ?? '',
+                        title: anime[i].nameCn.isNotEmpty
+                            ? anime[i].nameCn
+                            : anime[i].name,
+                        coverUrl: anime[i].images['common'] ?? '',
                         onTap: () =>
-                            context.pushNamed('/info/', arguments: _anime[i]),
+                            context.pushNamed('/info/', arguments: anime[i]),
                       ),
                   ],
                 ),
@@ -112,17 +147,17 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
                   icon: AnikumoIcons.auto_stories_rounded,
                   title: '漫画区',
                   failed: _failed.contains('manga'),
-                  empty: _manga.isEmpty,
+                  empty: manga.isEmpty,
                   children: [
-                    for (var i = 0; i < _manga.length; i++)
+                    for (var i = 0; i < manga.length; i++)
                       _rankTile(
                         context,
                         rank: i + 1,
-                        title: _manga[i].title,
-                        coverUrl: _manga[i].coverUrl,
+                        title: manga[i].title,
+                        coverUrl: manga[i].coverUrl,
                         onTap: () => context.pushNamed(
                           '/manga/detail',
-                          arguments: _manga[i],
+                          arguments: manga[i],
                         ),
                       ),
                   ],
@@ -132,17 +167,17 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
                   icon: AnikumoIcons.menu_book_rounded,
                   title: '小说区',
                   failed: _failed.contains('novel'),
-                  empty: _novels.isEmpty,
+                  empty: novels.isEmpty,
                   children: [
-                    for (var i = 0; i < _novels.length; i++)
+                    for (var i = 0; i < novels.length; i++)
                       _rankTile(
                         context,
                         rank: i + 1,
-                        title: _novels[i].title,
-                        coverUrl: _novels[i].coverUrl,
+                        title: novels[i].title,
+                        coverUrl: novels[i].coverUrl,
                         onTap: () => context.pushNamed(
                           '/novel/detail',
-                          arguments: _novels[i],
+                          arguments: novels[i],
                         ),
                       ),
                   ],
@@ -152,15 +187,15 @@ class _CrossRanksPageState extends State<CrossRanksPage> {
                   icon: AnikumoIcons.movie_rounded,
                   title: '影视区',
                   failed: _failed.contains('film'),
-                  empty: _films.isEmpty,
+                  empty: films.isEmpty,
                   children: [
-                    for (var i = 0; i < _films.length; i++)
+                    for (var i = 0; i < films.length; i++)
                       _rankTile(
                         context,
                         rank: i + 1,
-                        title: _films[i].title,
-                        coverUrl: _films[i].artwork.poster ?? '',
-                        onTap: () => openFilmDetail(context, _films[i]),
+                        title: films[i].title,
+                        coverUrl: films[i].artwork.poster ?? '',
+                        onTap: () => openFilmDetail(context, films[i]),
                       ),
                   ],
                 ),

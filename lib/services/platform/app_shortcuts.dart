@@ -11,11 +11,13 @@ import 'package:anikumo/services/logging/logger.dart';
 /// actions). Three static destinations, navigated
 /// through the same root-navigator path the deep
 /// links use. Mobile only — the plugin no-ops on
-/// desktop platforms.
+/// desktop platforms (in-app entries remain the fallback:
+/// discover page AI row, home continue rail, search tab).
+/// B359 (#43): destinations are continue/search/AI assistant.
 abstract final class AppShortcuts {
+  static const _continue = 'shortcut_continue';
   static const _search = 'shortcut_search';
-  static const _favorites = 'shortcut_favorites';
-  static const _ranks = 'shortcut_ranks';
+  static const _ai = 'shortcut_ai';
 
   static final QuickActions _actions = const QuickActions();
   static bool _initialized = false;
@@ -24,9 +26,9 @@ abstract final class AppShortcuts {
 
   /// Where each shortcut type lands.
   static String routeFor(String type) => switch (type) {
+        _continue => '/tab/discover/cross-continue/',
         _search => '/search/',
-        _favorites => '/tab/discover/cross-favorites/',
-        _ranks => '/tab/discover/cross-ranks/',
+        _ai => '/tab/discover/ai-assistant/',
         _ => '/',
       };
 
@@ -44,19 +46,19 @@ abstract final class AppShortcuts {
       unawaited(
         _actions.setShortcutItems([
           ShortcutItem(
+            type: _continue,
+            localizedTitle: S.t('继续观看'),
+            icon: 'ic_shortcut_continue',
+          ),
+          ShortcutItem(
             type: _search,
             localizedTitle: S.t('搜索'),
             icon: 'ic_shortcut_search',
           ),
           ShortcutItem(
-            type: _favorites,
-            localizedTitle: S.t('全部收藏'),
-            icon: 'ic_shortcut_favorites',
-          ),
-          ShortcutItem(
-            type: _ranks,
-            localizedTitle: S.t('四区热门榜'),
-            icon: 'ic_shortcut_ranks',
+            type: _ai,
+            localizedTitle: S.t('AI 助手'),
+            icon: 'ic_shortcut_ai',
           ),
         ]).catchError((Object e) {
           AnikumoLogger().w('Shortcuts: set items failed', error: e);

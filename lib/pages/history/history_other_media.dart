@@ -8,6 +8,7 @@ import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/utils/date_time.dart';
 import 'package:anikumo/utils/tap_debouncer.dart';
@@ -53,8 +54,12 @@ class CrossHistoryEntry {
 }
 
 List<CrossHistoryEntry> mangaHistoryEntries(List<MangaProgress> progress) {
+  // B375: locked hidden works stay out of every history
+  // projection built here (page, timeline, heatmap).
+  final hidden = PrivacySpace.hiddenChecker();
   return [
     for (final p in progress)
+      if (!hidden('manga:${p.key}'))
       CrossHistoryEntry(
         mode: CrossSearchMode.manga,
         title: p.mangaTitle,
@@ -67,8 +72,10 @@ List<CrossHistoryEntry> mangaHistoryEntries(List<MangaProgress> progress) {
 }
 
 List<CrossHistoryEntry> novelHistoryEntries(List<NovelProgress> progress) {
+  final hidden = PrivacySpace.hiddenChecker();
   return [
     for (final p in progress)
+      if (!hidden('novel:${p.item.storageKey}'))
       CrossHistoryEntry(
         mode: CrossSearchMode.novel,
         title: p.item.title,
@@ -81,8 +88,10 @@ List<CrossHistoryEntry> novelHistoryEntries(List<NovelProgress> progress) {
 }
 
 List<CrossHistoryEntry> animeHistoryEntries(List<History> histories) {
+  final hidden = PrivacySpace.hiddenChecker();
   return [
     for (final h in histories)
+      if (!hidden('anime:${h.bangumiItem.id}'))
       CrossHistoryEntry(
         mode: CrossSearchMode.anime,
         title: bangumiDisplayTitle(h.bangumiItem),

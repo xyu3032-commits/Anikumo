@@ -9,6 +9,7 @@ import 'package:anikumo/pages/profile/user_center.dart';
 import 'package:anikumo/services/profile/github_sync.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// Batch 257: 个人信息 — the user center's home. A local
 /// display name (editable), the GitHub connection that
@@ -145,7 +146,14 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('个人信息'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
     final ghName = GithubSync.username;
     final avatar = GithubSync.avatarUrl;

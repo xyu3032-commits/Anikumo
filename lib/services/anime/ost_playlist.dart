@@ -25,6 +25,7 @@ class OstTrack {
     required this.title,
     this.artist = '',
     this.url = '',
+    this.episode = 0,
   });
 
   final int subjectId;
@@ -38,6 +39,11 @@ class OstTrack {
   /// Direct audio URL; '' = external-open only.
   final String url;
 
+  /// Batch 358 (#40): episode this song belongs to
+  /// (0 = unknown); the playlist jump lane opens the
+  /// work at this episode.
+  final int episode;
+
   bool get playableInApp => url.trim().isNotEmpty;
 
   /// Stable identity for dedupe: same work + same song.
@@ -46,23 +52,25 @@ class OstTrack {
   String get searchQuery =>
       [workTitle, title, artist].where((s) => s.trim().isNotEmpty).join(' ');
 
-  OstTrack copyWith({String? url}) => OstTrack(
-        subjectId: subjectId,
-        workTitle: workTitle,
-        kind: kind,
-        title: title,
-        artist: artist,
-        url: url ?? this.url,
-      );
+  OstTrack copyWith({String? url, int? episode}) => OstTrack(
+    subjectId: subjectId,
+    workTitle: workTitle,
+    kind: kind,
+    title: title,
+    artist: artist,
+    url: url ?? this.url,
+    episode: episode ?? this.episode,
+  );
 
   Map<String, Object?> toJson() => {
-        'subjectId': subjectId,
-        'workTitle': workTitle,
-        'kind': kind,
-        'title': title,
-        'artist': artist,
-        'url': url,
-      };
+    'subjectId': subjectId,
+    'workTitle': workTitle,
+    'kind': kind,
+    'title': title,
+    'artist': artist,
+    'url': url,
+    'episode': episode,
+  };
 
   static OstTrack? fromJson(Object? json) {
     if (json is! Map) return null;
@@ -77,6 +85,9 @@ class OstTrack {
       title: title,
       artist: json['artist']?.toString() ?? '',
       url: json['url']?.toString() ?? '',
+      episode: json['episode'] is num
+          ? (json['episode'] as num).toInt().clamp(0, 9999)
+          : 0,
     );
   }
 
@@ -84,14 +95,36 @@ class OstTrack {
     ThemeSong song, {
     required int subjectId,
     required String workTitle,
-  }) =>
-      OstTrack(
-        subjectId: subjectId,
-        workTitle: workTitle,
-        kind: song.kind,
-        title: song.title,
-        artist: song.artist,
-      );
+    int episode = 0,
+  }) => OstTrack(
+    subjectId: subjectId,
+    workTitle: workTitle,
+    kind: song.kind,
+    title: song.title,
+    artist: song.artist,
+    episode: episode,
+  );
+
+  /// Batch 358 (#40): a recognition result collected
+  /// into the playlist. [matched] is the theme song it
+  /// matched (kind/title/artist from the infobox), or
+  /// null for a free-standing recognized track.
+  static OstTrack fromRecognition(
+    MusicRecognition recognized, {
+    required int subjectId,
+    required String workTitle,
+    ThemeSong? matched,
+    int episode = 0,
+  }) => OstTrack(
+    subjectId: subjectId,
+    workTitle: workTitle,
+    kind: matched?.kind ?? '',
+    title: matched?.title ?? recognized.title,
+    artist: matched?.artist.isNotEmpty == true
+        ? matched!.artist
+        : recognized.artist,
+    episode: episode,
+  );
 }
 
 /// Pure playlist codec: JSON list, deduped by track key
@@ -105,9 +138,7 @@ abstract final class OstPlaylistCodec {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! List) return const [];
-      return dedupe([
-        for (final entry in decoded) ?OstTrack.fromJson(entry),
-      ]);
+      return dedupe([for (final entry in decoded) ?OstTrack.fromJson(entry)]);
     } catch (_) {
       return const [];
     }
@@ -123,16 +154,16 @@ abstract final class OstPlaylistCodec {
 }
 
 abstract final class OstPlaylistStore {
-  static List<OstTrack> load() =>
-      OstPlaylistCodec.decode(readSettingOrDefault(SettingsKeys.ostPlaylistJson));
+  static List<OstTrack> load() => OstPlaylistCodec.decode(
+    readSettingOrDefault(SettingsKeys.ostPlaylistJson),
+  );
 
   static Future<void> _save(List<OstTrack> tracks) => GStorage.putSetting(
-        SettingsKeys.ostPlaylistJson,
-        OstPlaylistCodec.encode(tracks),
-      );
+    SettingsKeys.ostPlaylistJson,
+    OstPlaylistCodec.encode(tracks),
+  );
 
-  static bool contains(OstTrack track) =>
-      load().any((t) => t.key == track.key);
+  static bool contains(OstTrack track) => load().any((t) => t.key == track.key);
 
   /// Adds [track]; returns false when already collected.
   static Future<bool> add(OstTrack track) async {
@@ -142,15 +173,25 @@ abstract final class OstPlaylistStore {
     return true;
   }
 
-  static Future<void> remove(OstTrack track) =>
-      _save([for (final t in load()) if (t.key != track.key) t]);
+  static Future<void> remove(OstTrack track) => _save([
+    for (final t in load())
+      if (t.key != track.key) t,
+  ]);
 
   /// Attaches / clears a direct audio URL on a collected
   /// track (the in-app playback lane).
+  static Future<void> setEpisode(OstTrack track, int episode) => _save([
+    for (final t in load())
+      if (t.key == track.key)
+        t.copyWith(episode: episode.clamp(0, 9999))
+      else
+        t,
+  ]);
+
   static Future<void> setUrl(OstTrack track, String url) => _save([
-        for (final t in load())
-          if (t.key == track.key) t.copyWith(url: url.trim()) else t,
-      ]);
+    for (final t in load())
+      if (t.key == track.key) t.copyWith(url: url.trim()) else t,
+  ]);
 }
 
 /// In-app audio for tracks with a direct URL, on the

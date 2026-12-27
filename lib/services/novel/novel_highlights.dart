@@ -15,6 +15,7 @@ class NovelHighlight {
     required this.quote,
     this.bookTitle = '',
     this.selectedText,
+    this.note = '',
   });
   final String id;
   final String chapterUrl;
@@ -25,7 +26,23 @@ class NovelHighlight {
   final String quote;
   final String bookTitle;
   final String? selectedText;
+
+  /// B353 (#19): the reader's own note on this excerpt.
+  final String note;
   String get excerpt => selectedText ?? quote;
+
+  NovelHighlight copyWith({String? note}) => NovelHighlight(
+    id: id,
+    chapterUrl: chapterUrl,
+    chapterTitle: chapterTitle,
+    blockIndex: blockIndex,
+    start: start,
+    end: end,
+    quote: quote,
+    bookTitle: bookTitle,
+    selectedText: selectedText,
+    note: note ?? this.note,
+  );
 
   /// Exact anchor + quote check: never mark a different occurrence if a
   /// source edits the paragraph. Chapter URL survives TOC index changes.
@@ -47,6 +64,7 @@ class NovelHighlight {
     'quote': quote,
     'bookTitle': bookTitle,
     'selectedText': ?selectedText,
+    if (note.isNotEmpty) 'note': note,
   };
 
   static NovelHighlight? fromJson(dynamic value) {
@@ -72,6 +90,7 @@ class NovelHighlight {
       selectedText: value['selectedText'] is String
           ? value['selectedText']
           : null,
+      note: value['note'] is String ? value['note'] : '',
     );
     return h.start < 0 ||
             h.end <= h.start ||
@@ -91,8 +110,7 @@ abstract final class NovelHighlights {
         for (final entry in data.entries) {
           if (entry.key is! String || entry.value is! List) continue;
           result[entry.key] = [
-            for (final value in entry.value)
-              ?NovelHighlight.fromJson(value),
+            for (final value in entry.value) ?NovelHighlight.fromJson(value),
           ];
         }
       }
@@ -181,8 +199,37 @@ abstract final class NovelHighlights {
   static Future<void> remove(String key, String id) =>
       _change(key, (entries) => entries.removeWhere((h) => h.id == id));
 
-  static String exportText(String title, List<NovelHighlight> entries) => [
-    title,
-    for (final h in entries) '${h.chapterTitle}\n${h.excerpt}',
-  ].join('\n\n');
+  /// B353 (#19): set/clear the note on one excerpt.
+  static Future<void> setNote(String key, String id, String note) =>
+      _change(key, (entries) {
+        for (var i = 0; i < entries.length; i++) {
+          if (entries[i].id == id) {
+            entries[i] = entries[i].copyWith(note: note.trim());
+          }
+        }
+      });
+
+  static String exportText(String title, List<NovelHighlight> entries) =>
+      exportBookText(title, entries);
+
+  /// B353 (#19): notes compiled into a booklet — grouped
+  /// by chapter in reading order, excerpt then the
+  /// reader's note. Pure.
+  static String exportBookText(String title, List<NovelHighlight> entries) {
+    final byChapter = <String, List<NovelHighlight>>{};
+    for (final h in entries) {
+      byChapter.putIfAbsent(h.chapterTitle, () => []).add(h);
+    }
+    final lines = <String>[title, ''];
+    for (final chapter in byChapter.entries) {
+      lines.add('## ${chapter.key}');
+      lines.add('');
+      for (final h in chapter.value) {
+        lines.add('> ${h.excerpt}');
+        if (h.note.isNotEmpty) lines.add('笔记：${h.note}');
+        lines.add('');
+      }
+    }
+    return lines.join('\n').trimRight();
+  }
 }

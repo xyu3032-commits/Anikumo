@@ -14,7 +14,23 @@ import 'dart:math';
 /// There is no account: the room code is the credential,
 /// so it must not be shared beyond the guest.
 
-enum WatchRoomEventKind { chat, play, pause, seek, episode, join, leave }
+enum WatchRoomEventKind {
+  chat,
+  play,
+  pause,
+  seek,
+  episode,
+  join,
+  leave,
+
+  /// B366 (#69): voice message transcribed on the sender's
+  /// device (no realtime audio channel exists — see
+  /// watch_room_voice.dart); text carries the transcript.
+  voice,
+
+  /// B366 (#69): one-tap emoji reaction; text is the emoji.
+  emoji,
+}
 
 class WatchRoomEvent {
   const WatchRoomEvent({
@@ -25,6 +41,7 @@ class WatchRoomEvent {
     this.positionSeconds,
     this.deltaSeconds,
     this.episode,
+    this.voiceSeconds,
     this.atMs = 0,
   });
 
@@ -43,6 +60,9 @@ class WatchRoomEvent {
 
   /// Target episode (1-based), when kind == episode.
   final int? episode;
+
+  /// Spoken length for voice messages, when kind == voice.
+  final int? voiceSeconds;
   final int atMs;
 
   bool get isControl =>
@@ -59,6 +79,7 @@ class WatchRoomEvent {
     positionSeconds: positionSeconds,
     deltaSeconds: deltaSeconds,
     episode: episode,
+    voiceSeconds: voiceSeconds,
     atMs: atMs,
   );
 
@@ -70,6 +91,7 @@ class WatchRoomEvent {
     if (positionSeconds != null) 'position': positionSeconds,
     if (deltaSeconds != null) 'delta': deltaSeconds,
     if (episode != null) 'episode': episode,
+    if (voiceSeconds != null) 'voiceSeconds': voiceSeconds,
     'at': atMs,
   };
 
@@ -88,6 +110,13 @@ class WatchRoomEvent {
     var text = '${raw['text'] ?? ''}';
     if (text.length > 500) text = text.substring(0, 500);
     final episode = asInt(raw['episode']);
+    // B366 (#69): voice/emoji events are meaningless
+    // without their payload; drop empty ones.
+    if ((kind == WatchRoomEventKind.voice ||
+            kind == WatchRoomEventKind.emoji) &&
+        text.trim().isEmpty) {
+      return null;
+    }
     return WatchRoomEvent(
       seq: asInt(raw['seq']) ?? 0,
       kind: kind,
@@ -96,6 +125,7 @@ class WatchRoomEvent {
       positionSeconds: asInt(raw['position'])?.clamp(0, 86400),
       deltaSeconds: asInt(raw['delta'])?.clamp(-3600, 3600),
       episode: (episode != null && episode > 0) ? episode : null,
+      voiceSeconds: asInt(raw['voiceSeconds'])?.clamp(1, 60),
       atMs: asInt(raw['at']) ?? 0,
     );
   }

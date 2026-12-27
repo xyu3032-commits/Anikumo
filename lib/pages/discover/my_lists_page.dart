@@ -8,11 +8,14 @@ import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/pages/discover/bangumi_picker.dart';
+import 'package:anikumo/pages/discover/top_list_share_card.dart';
 import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/share/share_builders.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 /// 我的榜单 (hub 区二）: user-created lists over their own collections
 /// and history — e.g. 「本季度神作」「补番计划」 — stored locally as
@@ -83,6 +86,13 @@ class _MyListsPageState extends State<MyListsPage> {
 
   @override
   Widget build(BuildContext context) {
+    // B375: guest mode hides personal lists / TOP.
+    if (PrivacyGate.guestMode) {
+      return Scaffold(
+        appBar: SysAppBar(title: Text(S.t('我的榜单'))),
+        body: Center(child: Text(S.t('访客模式下榜单已隐藏'))),
+      );
+    }
     return Scaffold(
       appBar: SysAppBar(
         title: Text(S.t('我的榜单')),
@@ -177,6 +187,7 @@ class _ListDetailPageState extends State<_ListDetailPage> {
   UserList? _list;
   Map<int, BangumiItem> _resolved = {};
   bool _editing = false;
+  bool _ranking = false;
 
   @override
   void initState() {
@@ -216,13 +227,21 @@ class _ListDetailPageState extends State<_ListDetailPage> {
     await _persist();
   }
 
-  Future<void> _shareAsText() async {
-    final list = _list;
-    if (list == null) return;
-    final items = list.bangumiIds
+  /// B375: locked hidden works leave the list view and
+  /// both share paths.
+  List<BangumiItem> _visibleItems(UserList list) {
+    final hidden = PrivacySpace.hiddenChecker();
+    return list.bangumiIds
+        .where((id) => !hidden('anime:$id'))
         .map((id) => _resolved[id])
         .whereType<BangumiItem>()
         .toList();
+  }
+
+  Future<void> _shareAsText() async {
+    final list = _list;
+    if (list == null) return;
+    final items = _visibleItems(list);
     if (items.isEmpty) {
       AnikumoDialog.showToast(context: context, message: S.t('榜单还是空的'));
       return;
@@ -235,7 +254,14 @@ class _ListDetailPageState extends State<_ListDetailPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): detail page guarded too — guest mode
+  // flipped on while it is open must hide it.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('我的榜单'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final list = _list;
     if (list == null) {
       return Scaffold(
@@ -246,14 +272,32 @@ class _ListDetailPageState extends State<_ListDetailPage> {
         ),
       );
     }
-    final items = list.bangumiIds
-        .map((id) => _resolved[id])
-        .whereType<BangumiItem>()
-        .toList();
+    final items = _visibleItems(list);
     return Scaffold(
       appBar: SysAppBar(
         title: Text(list.name),
         actions: [
+          IconButton(
+            tooltip: S.t('生成分享图'),
+            onPressed: () {
+              final items = _visibleItems(list);
+              if (items.isEmpty) {
+                AnikumoDialog.showToast(
+                    context: context, message: S.t('榜单还是空的'));
+                return;
+              }
+              showTopListShareCard(context,
+                  listName: list.name, items: items);
+            },
+            icon: const Icon(AnikumoIcons.image_outlined),
+          ),
+          IconButton(
+            tooltip: _ranking ? S.t('完成排名') : S.t('拖拽排名'),
+            onPressed: () => setState(() => _ranking = !_ranking),
+            icon: Icon(_ranking
+                ? AnikumoIcons.done
+                : Icons.swap_vert),
+          ),
           IconButton(
             tooltip: S.t('分享为文本'),
             onPressed: _shareAsText,
@@ -283,7 +327,45 @@ class _ListDetailPageState extends State<_ListDetailPage> {
                 ),
               ],
             )
-          : GridView.builder(
+          : _ranking
+              ? ReorderableListView.builder(
+                  padding: const EdgeInsets.all(12),
+                  itemCount: items.length,
+                  onReorder: (oldIndex, newIndex) async {
+                    setState(() {
+                      final reordered = reorderVisibleIds(
+                        _list!.bangumiIds,
+                        [for (final i in items) i.id],
+                        oldIndex,
+                        newIndex,
+                      );
+                      _list!.bangumiIds
+                        ..clear()
+                        ..addAll(reordered);
+                    });
+                    await _persist();
+                  },
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return ListTile(
+                      key: ValueKey('rank-${item.id}'),
+                      leading: Text(
+                        '${index + 1}',
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      title: Text(
+                        item.nameCn.isEmpty ? item.name : item.nameCn,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.drag_handle),
+                    );
+                  },
+                )
+              : GridView.builder(
               padding: const EdgeInsets.all(StyleString.cardSpace),
               gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount:

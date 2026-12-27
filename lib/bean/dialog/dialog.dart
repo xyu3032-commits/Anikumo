@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
 import 'package:anikumo/navigation.dart';
+import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/notifications/playback_dnd.dart';
 import 'package:anikumo/services/player/focus_mode.dart';
 import 'package:anikumo/utils/constants.dart';
 
@@ -55,7 +57,8 @@ class AnikumoDialog {
       throw StateError('A dialog handle can only be used once.');
     }
     try {
-      final ctx = context ??
+      final ctx =
+          context ??
           rootNavigatorKey.currentContext ??
           observer.navigator?.context;
       if (ctx == null || !ctx.mounted || dialog._dismissed) return null;
@@ -64,7 +67,8 @@ class AnikumoDialog {
         context: ctx,
         builder: builder,
         themes: InheritedTheme.capture(from: ctx, to: navigator.context),
-        barrierColor: DialogTheme.of(ctx).barrierColor ??
+        barrierColor:
+            DialogTheme.of(ctx).barrierColor ??
             Theme.of(ctx).dialogTheme.barrierColor ??
             Colors.black54,
         barrierDismissible: clickMaskDismiss,
@@ -98,10 +102,26 @@ class AnikumoDialog {
     // B331 (#26): focus mode suppresses notification toasts;
     // essential feedback (goal reminder, focus on/off) forces.
     if (!force && FocusMode.activeNotifier.value) return;
+    // B374 (#36): playback DND queues toasts while playing;
+    // they flush as one summary on pause/exit.
+    PlaybackDnd.onFlush ??= (messages) {
+      if (messages.isEmpty) return;
+      showToast(
+        message: messages.length == 1
+            ? messages.single
+            : S.f('播放期间有 {} 条提示，最新：{}', [messages.length, messages.last]),
+        force: true,
+        duration: const Duration(seconds: 4),
+      );
+    };
+    if (PlaybackDnd.offer(message, force: force, hasAction: showActionButton)) {
+      return;
+    }
     final messenger = _resolveScaffoldMessenger(context);
     if (messenger != null && messenger.mounted) {
-      final toastContext =
-          context != null && context.mounted ? context : messenger.context;
+      final toastContext = context != null && context.mounted
+          ? context
+          : messenger.context;
       try {
         _toastRevision++;
         messenger
@@ -110,7 +130,8 @@ class AnikumoDialog {
             SnackBar(
               content: Text(message),
               behavior: SnackBarBehavior.floating,
-              width: MediaQuery.sizeOf(toastContext).width >
+              width:
+                  MediaQuery.sizeOf(toastContext).width >
                       LayoutBreakpoint.medium['width']!
                   ? 600
                   : null,
@@ -134,14 +155,16 @@ class AnikumoDialog {
       }
     } else {
       debugPrint(
-          'Anikumo Dialog Error: No ScaffoldMessenger available to show Toast');
+        'Anikumo Dialog Error: No ScaffoldMessenger available to show Toast',
+      );
     }
   }
 
   static void dismiss<T>({BuildContext? context, T? popWith}) {
     if (context != null && !context.mounted) return;
-    final route =
-        context == null ? observer._lastDialogRoute : ModalRoute.of(context);
+    final route = context == null
+        ? observer._lastDialogRoute
+        : ModalRoute.of(context);
     if (route != null && route.settings.name == routeSettings.name) {
       _dismissRoute(route, popWith);
     }

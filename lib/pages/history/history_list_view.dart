@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/modules/history/history_module.dart';
@@ -61,8 +62,11 @@ class _HistoryListViewState extends State<HistoryListView> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final groups =
-        groupHistoryEntries(widget.entries, query: _query, source: _source);
+    final groups = groupHistoryEntries(
+      widget.entries,
+      query: _query,
+      source: _source,
+    );
     // Separate sliver delegates eagerly lay out the first card of every date.
     final rows = <_HistoryListRow>[
       for (final group in groups) ...[
@@ -74,8 +78,10 @@ class _HistoryListViewState extends State<HistoryListView> {
     final rowIndices = <Key, int>{
       for (var index = 0; index < rows.length; index++) rows[index].key: index,
     };
-    final count =
-        groups.fold<int>(0, (total, group) => total + group.entries.length);
+    final count = groups.fold<int>(
+      0,
+      (total, group) => total + group.entries.length,
+    );
     final filtered =
         _query.trim().isNotEmpty || _source != HistorySourceFilter.all;
     final now = DateTime.now();
@@ -97,103 +103,123 @@ class _HistoryListViewState extends State<HistoryListView> {
       },
       child: Focus(
         autofocus: true,
-        child: LayoutBuilder(builder: (context, constraints) {
-          final contentWidth = constraints.maxWidth.clamp(0.0, 960.0);
-          // Preserve full-width scrolling while centering the content.
-          final inset = (constraints.maxWidth - contentWidth) / 2 +
-              (constraints.maxWidth < 600 ? 16.0 : 24.0);
-          return Scrollbar(
-            controller: _scrollController,
-            child: CustomScrollView(
-              key: const PageStorageKey('history-list'),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final contentWidth = constraints.maxWidth.clamp(0.0, 960.0);
+            // Preserve full-width scrolling while centering the content.
+            final inset =
+                (constraints.maxWidth - contentWidth) / 2 +
+                (constraints.maxWidth < 600 ? 16.0 : 24.0);
+            return Scrollbar(
               controller: _scrollController,
-              scrollBehavior:
-                  ScrollConfiguration.of(context).copyWith(scrollbars: false),
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              slivers: [
-                if (widget.entries.isNotEmpty || filtered)
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(inset, 16, inset, 0),
-                    sliver: SliverToBoxAdapter(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          TextField(
-                            controller: _searchController,
-                            focusNode: _searchFocus,
-                            textInputAction: TextInputAction.search,
-                            decoration: InputDecoration(
-                              hintText: S.t('搜索番剧、别名或来源'),
-                              prefixIcon: const Icon(AnikumoIcons.search_rounded),
-                              suffixIcon: _query.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: S.t('清除搜索'),
-                                      onPressed: _clearSearch,
-                                      icon: const Icon(AnikumoIcons.close_rounded),
-                                    ),
-                              filled: true,
-                              fillColor: colors.surfaceContainerHigh,
-                              constraints: const BoxConstraints(minHeight: 56),
-                              contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 16),
-                              border: searchBorder,
-                              enabledBorder: searchBorder,
-                              focusedBorder: searchBorder.copyWith(
-                                borderSide:
-                                    BorderSide(color: colors.primary, width: 2),
+              child: CustomScrollView(
+                key: const PageStorageKey('history-list'),
+                controller: _scrollController,
+                scrollBehavior: ScrollConfiguration.of(
+                  context,
+                ).copyWith(scrollbars: false),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                slivers: [
+                  if (widget.entries.isNotEmpty || filtered)
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(inset, 16, inset, 0),
+                      sliver: SliverToBoxAdapter(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            TextField(
+                              controller: _searchController,
+                              focusNode: _searchFocus,
+                              textInputAction: TextInputAction.search,
+                              decoration: InputDecoration(
+                                hintText: S.t('搜索番剧、别名或来源'),
+                                prefixIcon: const Icon(
+                                  AnikumoIcons.search_rounded,
+                                ),
+                                suffixIcon: _query.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        tooltip: S.t('清除搜索'),
+                                        onPressed: _clearSearch,
+                                        icon: const Icon(
+                                          AnikumoIcons.close_rounded,
+                                        ),
+                                      ),
+                                filled: true,
+                                fillColor: colors.surfaceContainerHigh,
+                                constraints: const BoxConstraints(
+                                  minHeight: 56,
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                  vertical: 16,
+                                ),
+                                border: searchBorder,
+                                enabledBorder: searchBorder,
+                                focusedBorder: searchBorder.copyWith(
+                                  borderSide: BorderSide(
+                                    color: colors.primary,
+                                    width: 2,
+                                  ),
+                                ),
+                              ),
+                              onChanged: (value) =>
+                                  _updateFilters(() => _query = value),
+                              onSubmitted: (_) => _searchFocus.unfocus(),
+                            ),
+                            const SizedBox(height: 16),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final source in HistorySourceFilter.values)
+                                  _filter(source),
+                              ],
+                            ),
+                            const SizedBox(height: 20),
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(
+                                widget.editing
+                                    ? S.f('共 {} 条记录 · 点按删除按钮移除', [count])
+                                    : filtered
+                                    ? S.f('找到 {} 条记录 · 最近观看优先', [count])
+                                    : S.f('共 {} 条记录 · 最近观看优先', [count]),
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                ),
                               ),
                             ),
-                            onChanged: (value) =>
-                                _updateFilters(() => _query = value),
-                            onSubmitted: (_) => _searchFocus.unfocus(),
-                          ),
-                          const SizedBox(height: 16),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              for (final source in HistorySourceFilter.values)
-                                _filter(source),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-                          Semantics(
-                            liveRegion: true,
-                            child: Text(
-                              widget.editing
-                                  ? S.f('共 {} 条记录 · 点按删除按钮移除', [count])
-                                  : filtered
-                                      ? S.f('找到 {} 条记录 · 最近观看优先', [count])
-                                      : S.f('共 {} 条记录 · 最近观看优先', [count]),
-                              style: theme.textTheme.bodyMedium
-                                  ?.copyWith(color: colors.onSurfaceVariant),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                if (groups.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: _emptyState(filtered),
-                  )
-                else
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(inset, 0, inset,
-                        24 + MediaQuery.paddingOf(context).bottom),
-                    sliver: SliverList.builder(
-                      itemCount: rows.length,
-                      findChildIndexCallback: (key) => rowIndices[key],
-                      itemBuilder: (context, index) =>
-                          _buildRow(context, rows[index], now),
+                  if (groups.isEmpty)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: _emptyState(filtered),
+                    )
+                  else
+                    SliverPadding(
+                      padding: EdgeInsets.fromLTRB(
+                        inset,
+                        0,
+                        inset,
+                        24 + MediaQuery.paddingOf(context).bottom,
+                      ),
+                      sliver: SliverList.builder(
+                        itemCount: rows.length,
+                        findChildIndexCallback: (key) => rowIndices[key],
+                        itemBuilder: (context, index) =>
+                            _buildRow(context, rows[index], now),
+                      ),
                     ),
-                  ),
-              ],
-            ),
-          );
-        }),
+                ],
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -211,13 +237,19 @@ class _HistoryListViewState extends State<HistoryListView> {
           child: Row(
             children: [
               Expanded(
-                child: Text(group.label(now),
-                    style: theme.textTheme.titleLarge
-                        ?.copyWith(fontWeight: FontWeight.w700)),
+                child: Text(
+                  group.label(now),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-              Text(S.f('{} 条', [group.entries.length]),
-                  style: theme.textTheme.labelLarge
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              Text(
+                S.f('{} 条', [group.entries.length]),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
             ],
           ),
         ),
@@ -248,8 +280,9 @@ class _HistoryListViewState extends State<HistoryListView> {
             : const Duration(milliseconds: 250),
         curve: Curves.easeInOutCubicEmphasized,
         decoration: BoxDecoration(
-          color:
-              selected ? colors.secondaryContainer : colors.surfaceContainerLow,
+          color: selected
+              ? colors.secondaryContainer
+              : colors.surfaceContainerLow,
           borderRadius: shape,
         ),
         child: Material(
@@ -261,24 +294,32 @@ class _HistoryListViewState extends State<HistoryListView> {
             child: ConstrainedBox(
               constraints: const BoxConstraints(minHeight: 48),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 12,
+                ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (selected) ...[
-                      Icon(AnikumoIcons.check_rounded,
-                          size: 18, color: colors.onSecondaryContainer),
+                      Icon(
+                        AnikumoIcons.check_rounded,
+                        size: 18,
+                        color: colors.onSecondaryContainer,
+                      ),
                       const SizedBox(width: 8),
                     ],
-                    Text(S.t(source.label),
-                        style: theme.textTheme.labelLarge?.copyWith(
-                          fontWeight:
-                              selected ? FontWeight.w700 : FontWeight.w500,
-                          color: selected
-                              ? colors.onSecondaryContainer
-                              : colors.onSurfaceVariant,
-                        )),
+                    Text(
+                      S.t(source.label),
+                      style: theme.textTheme.labelLarge?.copyWith(
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
+                        color: selected
+                            ? colors.onSecondaryContainer
+                            : colors.onSurfaceVariant,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -291,13 +332,18 @@ class _HistoryListViewState extends State<HistoryListView> {
 
   Widget _emptyState(bool filtered) {
     return GeneralEmptyState(
-      icon: filtered ? AnikumoIcons.search_off_rounded : AnikumoIcons.history_rounded,
+      icon: filtered
+          ? AnikumoIcons.search_off_rounded
+          : AnikumoIcons.history_rounded,
       title: filtered ? S.t('没有找到相关记录') : S.t('还没有观看记录'),
       actions: [
         if (filtered)
-          StateActionButton.tonal(
-            onPressed: _resetFilters,
-            text: S.t('查看全部记录'),
+          StateActionButton.tonal(onPressed: _resetFilters, text: S.t('查看全部记录'))
+        else
+          // B376: first-run guidance with a destination.
+          StateActionButton(
+            onPressed: () => context.pushNamed('/tab/discover/'),
+            text: S.t('去发现番剧'),
           ),
       ],
     );

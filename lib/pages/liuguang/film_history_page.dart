@@ -5,6 +5,8 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import '../../utils/error_message.dart';
 
 /// Batch 224: the film zone's watch history — the user
@@ -74,7 +76,16 @@ class FilmHistoryListState extends State<FilmHistoryList> {
   @override
   void initState() {
     super.initState();
+    PrivacySpace.revision.addListener(_load);
+    PrivacyGate.guestRevision.addListener(_load);
     _load();
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_load);
+    PrivacyGate.guestRevision.removeListener(_load);
+    super.dispose();
   }
 
   Future<void> reload() => _load();
@@ -88,9 +99,15 @@ class FilmHistoryListState extends State<FilmHistoryList> {
       final engine = await VideoEngineService.instance.engine();
       final rows = await engine.history.list(limit: 300);
       if (!mounted) return;
+      // B375: hidden film works stay out of history while
+      // locked; guest mode hides history entirely.
+      final hidden = PrivacySpace.hiddenChecker();
+      final visible = PrivacyGate.guestMode
+          ? const <PlaybackHistory>[]
+          : rows.where((r) => !hidden('film:${r.mediaId}')).toList();
       setState(() {
-        _allRows = rows;
-        _titles = groupFilmHistory(rows);
+        _allRows = visible;
+        _titles = groupFilmHistory(visible);
         _loading = false;
       });
     } catch (e) {
@@ -293,7 +310,7 @@ class _FilmHistoryPageState extends State<FilmHistoryPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(S.t('清空影视历史记录？')),
-        content: Text(S.t('将删除影视区全部观看记录，此操作无法撤销。')),
+        content: Text(S.t('将删除影视区全部观看记录，包括隐私空间隐藏的条目，此操作无法撤销。')),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),

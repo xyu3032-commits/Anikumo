@@ -7,6 +7,8 @@ import 'package:flutter/services.dart';
 import '../../bean/dialog/dialog.dart';
 import '../../services/i18n/app_strings.dart';
 import '../../services/novel/novel_vocabulary.dart';
+import '../../services/novel/vocab_srs.dart';
+import 'vocab_review_page.dart';
 
 /// B323 (#9): vocabulary book — search, delete, export as text.
 class NovelVocabularyPage extends StatefulWidget {
@@ -40,6 +42,40 @@ class _NovelVocabularyPageState extends State<NovelVocabularyPage> {
       appBar: AppBar(
         title: Text(S.t('生词本')),
         actions: [
+          // B368 (#3): SRS review + Anki TSV export.
+          IconButton(
+            tooltip: S.f('生词复习（待复习 {} 个）', [
+              srsDueEntries(
+                all,
+                VocabSrs.all(),
+                DateTime.now().millisecondsSinceEpoch,
+              ).length,
+            ]),
+            icon: const Icon(Icons.school_outlined),
+            onPressed: all.isEmpty || _busy
+                ? null
+                : () async {
+                    await Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const VocabReviewPage(),
+                      ),
+                    );
+                    if (mounted) setState(() {});
+                  },
+          ),
+          IconButton(
+            tooltip: S.t('导出 Anki 词表'),
+            icon: const Icon(Icons.table_view_outlined),
+            onPressed: entries.isEmpty || _busy
+                ? null
+                : () => _run(() async {
+                    await FilePicker.platform.saveFile(
+                      dialogTitle: S.t('导出 Anki 词表'),
+                      fileName: 'vocabulary_anki.tsv',
+                      bytes: utf8.encode(vocabAnkiTsv(entries)),
+                    );
+                  }),
+          ),
           IconButton(
             tooltip: S.t('复制全部生词'),
             icon: const Icon(Icons.copy),

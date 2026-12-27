@@ -25,9 +25,14 @@ import 'package:anikumo/services/backup/auto_backup.dart';
 import 'package:anikumo/services/backup/cloud_backup.dart';
 import 'package:anikumo/services/sync/auto_sync.dart';
 import 'package:anikumo/services/platform/home_widget_publisher.dart';
+import 'package:anikumo/services/notifications/daily_digest.dart';
 import 'package:anikumo/services/notifications/update_notification_service.dart';
+import 'package:anikumo/services/collect/abandoned_winback.dart';
 import 'package:anikumo/services/social/person_follows.dart';
 import 'package:anikumo/services/anime/finale_reminder.dart';
+import 'package:anikumo/services/social/birthday_reminders.dart';
+import 'package:anikumo/services/anime/season_review.dart';
+import 'package:anikumo/services/stats/weekly_digest.dart';
 import 'package:anikumo/services/collect/auto_archive.dart';
 import 'package:anikumo/services/player/resume_prompt.dart';
 import 'package:anikumo/services/storage/library_housekeeping.dart';
@@ -93,137 +98,130 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
 
     await _checkRunningOnX11();
     await _showShortcutDialog();
-    await _pluginInit();
 
     if (!mounted) {
       return;
     }
-    // Installs that predate the flag already have rules; don't re-onboard them.
-    if (!GStorage.getSetting(SettingsKeys.onboardingCompleted) &&
-        pluginsController.pluginList.isEmpty) {
-      context.navigate('/onboarding');
-      return;
+    // B376: plugin loading no longer blocks the first
+    // navigation for returning users — the shell comes up
+    // first and the rule list fills in behind it (the
+    // list is observable, so open pages update). Only a
+    // not-yet-onboarded install still waits, because the
+    // onboarding decision needs to know whether any rules
+    // already exist.
+    if (!GStorage.getSetting(SettingsKeys.onboardingCompleted)) {
+      await _pluginInit();
+      if (!mounted) {
+        return;
+      }
+      // Installs that predate the flag already have rules; don't re-onboard them.
+      if (pluginsController.pluginList.isEmpty) {
+        context.navigate('/onboarding');
+        return;
+      }
+    } else {
+      unawaited(_pluginInit());
     }
 
     final updateController = myController;
-    unawaited(runStartupUpdateCheck(
-      isEnabled: () => GStorage.getSetting(SettingsKeys.autoUpdate),
-      checkForUpdate: () => updateController.checkUpdate(type: 'auto'),
-    ));
+    unawaited(
+      runStartupUpdateCheck(
+        isEnabled: () => GStorage.getSetting(SettingsKeys.autoUpdate),
+        checkForUpdate: () => updateController.checkUpdate(type: 'auto'),
+      ),
+    );
     // Batch 267: community announcement (published from the
     // Discord community into the repo's announcement.json).
     unawaited(runStartupAnnouncementCheck());
-    // Batch 269: update notifications for watching anime /
-    // favorite novels. Delayed so it never competes with the
-    // first paint or the checks above; internally throttled
-    // and toggle-gated.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 10),
-        () => UpdateNotificationService.runChecksIfEnabled(),
-      ),
-    );
-    // Batch 303 (#8): followed-person new-work check,
-    // same deferred pattern; throttled inside.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 12),
-        () => PersonFollowStore.checkNewWorks(),
-      ),
-    );
-    // Batch 312 (#17): finale reminders, same pattern.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 14),
-        () => FinaleReminder.check(),
-      ),
-    );
-    // Batch 274 (#41): scheduled local backup, same
-    // deferred pattern; the service itself checks the
-    // toggle and the interval.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 15),
-        () => AutoBackupService.runIfDue(),
-      ),
-    );
-    // Batch 282 (#24): timed auto sync — checked a
-    // little after the backup so the two never race
-    // the first frame; the service re-checks every
-    // 30 minutes while the app keeps running.
+    // Batch 282 (#24): timed auto sync periodic re-checks;
+    // the first run is in the deferred table below.
     AutoSyncService.startPeriodicChecks();
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 18),
-        () => AutoSyncService.runIfDue(),
-      ),
-    );
-    // Batch 276 (#61): refresh the home-screen
-    // continue-watching widget (Android only inside).
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 20),
-        HomeWidgetPublisher.publishContinue,
-      ),
-    );
-    // Batch 289 (#14): a cold start has no live player
-    // session — reset the player-control widget to its
-    // idle face so it cannot show a previous run's
-    // title. A live session re-publishes on its next
-    // state sync.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 21),
-        HomeWidgetPublisher.publishPlayerCleared,
-      ),
-    );
-    // Batch 283 (#23): finished-show auto archive —
-    // same deferred rhythm as the checks above, with
-    // its own throttle inside the service.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 22),
-        AutoArchiveService.runIfDue,
-      ),
-    );
-    // Batch 283 (#27/#28): cache cap + history
-    // retention housekeeping, last in the chain.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 24),
-        LibraryHousekeeping.runStartupChecks,
-      ),
-    );
-    // Batch 284 (#32): refresh the home-screen
-    // calendar widget on the same deferred rhythm.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 26),
-        HomeWidgetPublisher.publishCalendar,
-      ),
-    );
-    // Batch 285 (#12): resume prompt — fires a few
-    // seconds after the shell navigation below, once
-    // the main UI is up; the service gates on the
-    // toggle, the 12 h idle rule and a per-session
-    // latch.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 8),
-        ResumePromptService.maybeShow,
-      ),
-    );
-    // Batch 287 (#3): scheduled encrypted cloud backup,
-    // last in the deferred chain; the service re-checks
-    // its own toggle, WebDAV configuration, password
-    // and interval before touching the network.
-    unawaited(
-      Future<void>.delayed(
-        const Duration(seconds: 28),
-        () => CloudBackupService.runIfDue(),
-      ),
-    );
+    // B376: every deferred startup hook (delays unchanged
+    // from the old per-hook Future.delayed chain) now runs
+    // through one merged scheduler instead of ~17 timers.
+    // Each service still self-gates on its toggle and its
+    // own throttle stamp, as before.
+    _scheduleDeferredHooks([
+      // Batch 285 (#12): resume prompt, once the shell is up.
+      (8, ResumePromptService.maybeShow),
+      // Batch 269: update notifications for watching works.
+      (10, () => UpdateNotificationService.runChecksIfEnabled()),
+      // Batch 303 (#8): followed-person new-work check.
+      (12, () => PersonFollowStore.checkNewWorks()),
+      // Batch 312 (#17): finale reminders.
+      (14, () => FinaleReminder.check()),
+      // Batch 274 (#41): scheduled local backup.
+      (15, () => AutoBackupService.runIfDue()),
+      // B355 (#25/#27): weekly digest + birthday checks.
+      (16, () => WeeklyDigestService.checkAndNotify()),
+      (17, () => BirthdayReminderStore.checkAndNotify()),
+      // B364 (#63): season-review prompt.
+      (18, () => SeasonReviewStore.checkAndPrompt()),
+      // Batch 282 (#24): first timed auto-sync run.
+      (18, () => AutoSyncService.runIfDue()),
+      // B365 (#67): weekly abandoned-work win-back.
+      (19, () => AbandonedWinback.checkAndNotify()),
+      // Batch 276 (#61): home-screen continue widget.
+      (20, HomeWidgetPublisher.publishContinue),
+      // Batch 289 (#14): reset player-control widget.
+      (21, HomeWidgetPublisher.publishPlayerCleared),
+      // Batch 283 (#23): finished-show auto archive.
+      (22, AutoArchiveService.runIfDue),
+      // Batch 283 (#27/#28): cache/retention housekeeping.
+      (24, LibraryHousekeeping.runStartupChecks),
+      // Batch 284 (#32): home-screen calendar widget.
+      (26, HomeWidgetPublisher.publishCalendar),
+      // Batch 287 (#3): scheduled encrypted cloud backup.
+      (28, () => CloudBackupService.runIfDue()),
+      // B374 (#35): daily update digest.
+      (30, () => DailyDigest.checkAndNotify()),
+    ]);
     context.navigate(GStorage.getSetting(SettingsKeys.defaultStartupPage));
+  }
+
+  /// B376: merged deferred-hook scheduler. One timer chain
+  /// fires each hook at its delay (seconds from scheduling,
+  /// ties in list order); a failing hook is logged and
+  /// never blocks the rest of the table.
+  void _scheduleDeferredHooks(
+    List<(int, FutureOr<void> Function())> hooks,
+  ) {
+    final ordered = [
+      for (var i = 0; i < hooks.length; i++) (hooks[i].$1, i, hooks[i].$2),
+    ]..sort((a, b) {
+        final byDelay = a.$1.compareTo(b.$1);
+        return byDelay != 0 ? byDelay : a.$2.compareTo(b.$2);
+      });
+    final start = DateTime.now();
+    var index = 0;
+    void arm() {
+      if (index >= ordered.length) return;
+      final due = start.add(Duration(seconds: ordered[index].$1));
+      final wait = due.difference(DateTime.now());
+      Timer(wait.isNegative ? Duration.zero : wait, () {
+        while (index < ordered.length &&
+            !start
+                .add(Duration(seconds: ordered[index].$1))
+                .isAfter(DateTime.now())) {
+          final hook = ordered[index++].$3;
+          try {
+            final result = hook();
+            if (result is Future<void>) {
+              unawaited(
+                result.catchError((Object e) {
+                  AnikumoLogger().w('InitPage: deferred hook failed: $e');
+                }),
+              );
+            }
+          } catch (e) {
+            AnikumoLogger().w('InitPage: deferred hook failed: $e');
+          }
+        }
+        arm();
+      });
+    }
+
+    arm();
   }
 
   /// Batch 268: download state restore, deferred until
@@ -233,8 +231,7 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
     try {
       await downloadController.init();
     } catch (e) {
-      AnikumoLogger()
-          .e('InitPage: downloadController.init() failed', error: e);
+      AnikumoLogger().e('InitPage: downloadController.init() failed', error: e);
     }
   }
 
@@ -250,8 +247,10 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
           if (path.contains('/download')) return;
           navigationContext.pushNamed('/settings/download/');
         } catch (e) {
-          AnikumoLogger()
-              .w('InitPage: failed to navigate to download page', error: e);
+          AnikumoLogger().w(
+            'InitPage: failed to navigate to download page',
+            error: e,
+          );
         }
       });
     };
@@ -263,15 +262,18 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
           return AlertDialog(
             title: Text(S.t('需要通知权限')),
             content: Text(
-              S.t('开启通知权限后，可以在后台下载时显示进度，并防止系统终止下载任务。\n\n如果拒绝，下载功能仍可使用，但在后台时可能被系统中断。'),
+              S.t(
+                '开启通知权限后，可以在后台下载时显示进度，并防止系统终止下载任务。\n\n如果拒绝，下载功能仍可使用，但在后台时可能被系统中断。',
+              ),
             ),
             actions: [
               TextButton(
                 onPressed: () => AnikumoDialog.dismiss(popWith: false),
                 child: Text(
                   S.t('稍后再说'),
-                  style:
-                      TextStyle(color: Theme.of(context).colorScheme.outline),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.outline,
+                  ),
                 ),
               ),
               TextButton(
@@ -297,8 +299,9 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
 
   Future<void> _webDavInit() async {
     bool webDavEnable = await GStorage.getSetting(SettingsKeys.webDavEnable);
-    bool webDavEnableHistory =
-        await GStorage.getSetting(SettingsKeys.webDavEnableHistory);
+    bool webDavEnableHistory = await GStorage.getSetting(
+      SettingsKeys.webDavEnableHistory,
+    );
     if (webDavEnable) {
       var webDav = WebDav();
       AnikumoLogger().i('WebDav: Starting WebDav initialization');
@@ -340,8 +343,9 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
           error: e,
         );
         AnikumoDialog.showToast(
-          message:
-              S.f('Bangumi 暂未连接，同步设置已保留：{}', [BangumiSyncService.describeError(e)]),
+          message: S.f('Bangumi 暂未连接，同步设置已保留：{}', [
+            BangumiSyncService.describeError(e),
+          ]),
         );
       }
     }
@@ -361,14 +365,18 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
             child: AlertDialog(
               title: Text(S.t('X11环境检测')),
               content: Text(
-                  S.t('检测到您当前运行在X11环境下，Anikumo在X11环境下可能出现性能问题或界面异常，建议切换到Wayland以获得更好的体验。您是否希望在X11下继续使用Anikumo？')),
+                S.t(
+                  '检测到您当前运行在X11环境下，Anikumo在X11环境下可能出现性能问题或界面异常，建议切换到Wayland以获得更好的体验。您是否希望在X11下继续使用Anikumo？',
+                ),
+              ),
               actions: [
                 TextButton(
                   onPressed: AppExit.quit,
                   child: Text(
                     S.t('退出'),
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.outline),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
                   ),
                 ),
                 TextButton(
@@ -399,8 +407,10 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
         actions: [
           TextButton(
             onPressed: () => AnikumoDialog.dismiss(popWith: false),
-            child: Text(S.t('暂不创建'),
-                style: TextStyle(color: Theme.of(context).colorScheme.outline)),
+            child: Text(
+              S.t('暂不创建'),
+              style: TextStyle(color: Theme.of(context).colorScheme.outline),
+            ),
           ),
           TextButton(
             onPressed: () => AnikumoDialog.dismiss(popWith: true),
@@ -413,7 +423,9 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
     await GStorage.putSetting(SettingsKeys.shortcutDialogShown, true);
     if (create ?? false) {
       final success = await WindowsShortcut.createDesktopShortcut();
-      AnikumoDialog.showToast(message: success ? S.t('桌面快捷方式已创建') : S.t('桌面快捷方式创建失败'));
+      AnikumoDialog.showToast(
+        message: success ? S.t('桌面快捷方式已创建') : S.t('桌面快捷方式创建失败'),
+      );
     }
   }
 

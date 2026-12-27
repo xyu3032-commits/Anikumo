@@ -14,6 +14,7 @@ import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/search_stage.dart';
 import 'package:anikumo/pages/history/history_list_view.dart';
 import 'package:anikumo/pages/history/history_other_media.dart';
+import 'package:anikumo/pages/history/history_timeline_list.dart';
 import 'package:anikumo/pages/liuguang/film_history_page.dart';
 import 'package:anikumo/pages/history/history_record_tile.dart';
 import 'package:anikumo/navigation.dart';
@@ -28,6 +29,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key, required this.controller});
@@ -43,7 +45,7 @@ class HistoryPage extends StatefulWidget {
 /// user asked for （历史记录加上电视剧） is a history-only
 /// surface, so the page keeps a local enum instead of
 /// growing a dead mode in the search switch.
-enum _HistoryView { all, anime, manga, novel, film }
+enum _HistoryView { all, anime, manga, novel, film, timeline }
 
 class _HistoryPageState extends State<HistoryPage> with RouteAware {
   // Batch 80: 全部 / 动漫 / 漫画 / 小说 medium switch.
@@ -245,6 +247,8 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
     // stores' revision ticks now rebuild the page.
     MangaLibraryStore.revision.addListener(_onStoresChanged);
     NovelLibraryStore.revision.addListener(_onStoresChanged);
+    PrivacySpace.revision.addListener(_onStoresChanged);
+    PrivacyGate.guestRevision.addListener(_onStoresChanged);
   }
 
   @override
@@ -252,6 +256,8 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
     rootRouteObserver.unsubscribe(this);
     MangaLibraryStore.revision.removeListener(_onStoresChanged);
     NovelLibraryStore.revision.removeListener(_onStoresChanged);
+    PrivacySpace.revision.removeListener(_onStoresChanged);
+    PrivacyGate.guestRevision.removeListener(_onStoresChanged);
     super.dispose();
   }
 
@@ -303,7 +309,7 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
         icon: const Icon(AnikumoIcons.delete_sweep_outlined),
         title: Text(S.t('清空历史记录？')),
         content: Text(
-          S.f('将删除全部 {} 条观看记录，包括在线和缓存记录。此操作无法撤销。', [
+          S.f('将删除全部 {} 条观看记录，包括在线和缓存记录，以及隐私空间隐藏的条目。此操作无法撤销。', [
             widget.controller.histories.length,
           ]),
         ),
@@ -341,7 +347,12 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
   Widget build(BuildContext context) {
     return Observer(
       builder: (context) {
-        final entries = widget.controller.histories.toList();
+        // B375: hidden anime out of history views; the
+        // revision listener below rebuilds on lock/unlock.
+        final hidden = PrivacySpace.hiddenChecker();
+        final entries = widget.controller.histories
+            .where((h) => !hidden('anime:${h.bangumiItem.id}'))
+            .toList();
         // Batch 275 (#47): guest mode hides all history
         // views (the page covers every zone's progress).
         if (PrivacyGate.guestMode) {
@@ -463,6 +474,12 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
                             label: S.t('影视'),
                             icon: AnikumoIcons.live_tv_rounded,
                           ),
+                          // Batch 358 (#37): day timeline.
+                          PillSwitchOption(
+                            value: _HistoryView.timeline,
+                            label: S.t('时间轴'),
+                            icon: AnikumoIcons.history_rounded,
+                          ),
                         ],
                       ),
                     ),
@@ -495,6 +512,9 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
                         animeHistories: entries,
                       ),
                       _HistoryView.film => const FilmHistoryList(),
+                      _HistoryView.timeline => HistoryTimelineList(
+                        animeHistories: entries,
+                      ),
                     },
                   ),
                 ],

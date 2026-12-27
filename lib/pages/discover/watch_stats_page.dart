@@ -14,6 +14,7 @@ import 'package:anikumo/services/stats/watch_stats.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// 观看统计 (hub 区二）: totals and charts computed from
 /// local playback history (see [computeWatchStats]).
@@ -28,7 +29,14 @@ class WatchStatsPage extends StatelessWidget {
   const WatchStatsPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('观看统计'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final histories = inject<IHistoryRepository>().getAllHistories();
     final stats = computeWatchStats(histories);
     final mangaStats = MangaStatsStore.load();

@@ -14,11 +14,14 @@ import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/services/novel/novel_stats.dart';
 import 'package:anikumo/services/share/badge_share.dart';
 import 'package:anikumo/pages/discover/badge_share_card.dart';
+import 'package:anikumo/services/liuguang/video_engine.dart';
+import 'package:anikumo/services/player/focus_stats.dart';
 import 'package:anikumo/services/stats/achievements.dart';
 import 'package:anikumo/services/stats/weekly_report.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// 观看成就： milestones over the local watch history — episodes,
 /// hours, distinct titles and active days. Unlocked first, then the
@@ -31,38 +34,74 @@ class AchievementsPage extends StatefulWidget {
 }
 
 class _AchievementsPageState extends State<AchievementsPage> {
-  late final List<Achievement> achievements;
+  List<Achievement> achievements = const [];
   late final List<History> _histories;
+  int _collectCount = 0;
+  int _downloadCount = 0;
+  bool _filmActive = false;
 
   @override
   void initState() {
     super.initState();
-    var collectCount = 0;
-    var downloadCount = 0;
     try {
-      collectCount = GStorage.collectibles.length;
+      _collectCount = GStorage.collectibles.length;
     } catch (_) {}
     try {
-      downloadCount = inject<IDownloadRepository>().getAllRecords().length;
+      _downloadCount = inject<IDownloadRepository>().getAllRecords().length;
     } catch (_) {}
     _histories = inject<IHistoryRepository>().getAllHistories();
-    achievements = evaluateBadges(
-      _histories,
-      inputs: BadgeInputs(
-        collectCount: collectCount,
-        downloadCount: downloadCount,
-        danmakuSentCount: LocalDanmakuStore.totalCount,
-      ),
-    );
+    achievements = _evaluate();
+    // B360 (#46): film-zone activity loads async, then the
+    // four-zone badges re-evaluate.
+    unawaited(_loadFilmActivity());
     // Batch 313 (#23): newly unlocked badges post to
     // the notification inbox once.
     unawaited(_notifyNewUnlocks());
   }
 
+  List<Achievement> _evaluate() {
+    final mangaSeconds = MangaStatsStore.load().secondsByDay.values.fold(
+      0,
+      (a, b) => a + b,
+    );
+    final novelSeconds = NovelStatsStore.load().secondsByDay.values.fold(
+      0,
+      (a, b) => a + b,
+    );
+    final zones =
+        (_histories.isNotEmpty ? 1 : 0) +
+        (mangaSeconds > 0 ? 1 : 0) +
+        (novelSeconds > 0 ? 1 : 0) +
+        (_filmActive ? 1 : 0);
+    return evaluateBadges(
+      _histories,
+      inputs: BadgeInputs(
+        collectCount: _collectCount,
+        downloadCount: _downloadCount,
+        danmakuSentCount: LocalDanmakuStore.totalCount,
+        genreCount: genreCountOf(_histories),
+        zonesActive: zones,
+        readingMinutes: (mangaSeconds + novelSeconds) ~/ 60,
+        focusMinutes: focusTotalMinutes(FocusStatsStore.load()),
+      ),
+    );
+  }
+
+  Future<void> _loadFilmActivity() async {
+    try {
+      final engine = await VideoEngineService.instance.engine();
+      final rows = await engine.history.list(limit: 1);
+      if (!mounted || rows.isEmpty) return;
+      setState(() {
+        _filmActive = true;
+        achievements = _evaluate();
+      });
+    } catch (_) {}
+  }
+
   Future<void> _notifyNewUnlocks() async {
     try {
-      final raw =
-          GStorage.getSetting(SettingsKeys.achievementNotifiedJson);
+      final raw = GStorage.getSetting(SettingsKeys.achievementNotifiedJson);
       final notified = <String>{
         if (raw.isNotEmpty)
           for (final e in (jsonDecode(raw) as List)) e.toString(),
@@ -85,7 +124,14 @@ class _AchievementsPageState extends State<AchievementsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('成就徽章'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
     final unlockedCount = achievements.where((a) => a.unlocked).length;
     return Scaffold(
@@ -123,12 +169,17 @@ class _AchievementsPageState extends State<AchievementsPage> {
             strong: true,
             child: Row(
               children: [
-                Icon(AnikumoIcons.emoji_events_rounded,
-                    color: theme.colorScheme.primary),
+                Icon(
+                  AnikumoIcons.emoji_events_rounded,
+                  color: theme.colorScheme.primary,
+                ),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    S.f('已解锁 {} / {} 个成就', [unlockedCount, achievements.length]),
+                    S.f('已解锁 {} / {} 个成就', [
+                      unlockedCount,
+                      achievements.length,
+                    ]),
                     style: theme.textTheme.bodyMedium,
                   ),
                 ),

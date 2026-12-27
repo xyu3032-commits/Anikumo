@@ -178,7 +178,7 @@ class _VideoWallpaperPageState extends State<VideoWallpaperPage> {
           const SizedBox(height: 8),
           Text(
             S.t(
-              '视频壁纸只作用于应用内发现页背景，不能设置为系统桌面动态壁纸。'
+              '视频壁纸只作用于应用内精选首页与发现页背景，不能设置为系统桌面动态壁纸。'
               '播放为静音循环；切到后台、开启省电模式或系统减少动态效果时自动暂停解码。'
               '高分辨率或高帧率视频会增加耗电与发热，低端设备建议选短小片段或关闭。',
             ),

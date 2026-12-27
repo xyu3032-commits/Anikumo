@@ -13,11 +13,13 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/pages/manga/manga_detail_page.dart';
 import 'package:anikumo/services/manga/manga_features.dart';
+import 'package:anikumo/services/manga/manga_image_enhance.dart';
 import 'package:anikumo/services/manga/manga_auto_scroll.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/pages/manga/manga_translation_overlay.dart';
+import 'package:anikumo/pages/reader/eye_care_widgets.dart';
 import 'package:anikumo/services/manga/manga_colorize.dart';
 import 'package:anikumo/services/manga/manga_page_translation.dart';
 import 'package:anikumo/services/manga/reader_spread.dart';
@@ -105,6 +107,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   // Batch 234: reader-filter pack state + auto-scroll
   // pack state.
   ColorFilter? _readerFilter;
+  // B353 (#18): enhancement filter, composed outside
+  // the reader filter.
+  ColorFilter? _enhanceFilter;
   // Batch 279 (#8): auto-trim page borders.
   bool _autoTrim = false;
   bool _autoScrolling = false;
@@ -113,6 +118,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   bool _autoScrollPaused = false;
   double _autoScrollResidual = 0;
   Timer? _autoScrollTimer;
+  // B351 (#9): auto-scroll hit the chapter end and the next
+  // chapter is loading — resume scrolling once it lands.
+  bool _resumeAutoScrollAfterLoad = false;
 
   // Reading settings, (re)read when the settings page closes.
   String _mode = MangaReaderModes.galleryLtr;
@@ -318,6 +326,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
             GStorage.getSetting(SettingsKeys.mangaReaderFilter),
           )
         : null;
+    _enhanceFilter = MangaImageEnhance.filterFor(
+      GStorage.getSetting(SettingsKeys.mangaEnhanceMode),
+      GStorage.getSetting(SettingsKeys.mangaEnhanceStrength),
+    );
     if (!MangaFeatures.isInstalled(MangaFeatures.autoScrollId) &&
         _autoScrolling) {
       _stopAutoScroll();
@@ -352,21 +364,20 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       chapter.id,
     );
     final cached = ChapterPrefetchCache.peek(cacheKey);
-    final local =
-        cached ??
-        await MangaDownloadStore.localPages(
-          _manga.source,
-          _manga.id,
-          chapter.id,
-        );
-    if (ticket != _loadTicket) return;
-    // Batch 27: a throwing page fetch previously bypassed
-    // the _failed state entirely — the reader spun forever
-    // instead of showing its retry UI.
-    List<MangaPage> pages;
+    // B367 (#6): every non-success exit clears the
+    // resume-auto-scroll flag; left set, it would restart
+    // scrolling on some later, unrelated chapter load.
+    List<MangaPage>? local;
     try {
-      pages = local ?? await MangaApi.fetchChapterPages(_manga, chapter);
+      local =
+          cached ??
+          await MangaDownloadStore.localPages(
+            _manga.source,
+            _manga.id,
+            chapter.id,
+          );
     } catch (_) {
+      _resumeAutoScrollAfterLoad = false;
       if (!mounted || ticket != _loadTicket) return;
       setState(() {
         _loading = false;
@@ -374,7 +385,34 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       });
       return;
     }
-    if (!mounted || ticket != _loadTicket) return;
+    if (ticket != _loadTicket) {
+      _resumeAutoScrollAfterLoad = false;
+      return;
+    }
+    // Batch 27: a throwing page fetch previously bypassed
+    // the _failed state entirely — the reader spun forever
+    // instead of showing its retry UI.
+    List<MangaPage> pages;
+    try {
+      pages = local ?? await MangaApi.fetchChapterPages(_manga, chapter);
+    } catch (_) {
+      _resumeAutoScrollAfterLoad = false;
+      if (!mounted || ticket != _loadTicket) return;
+      setState(() {
+        _loading = false;
+        _failed = true;
+      });
+      return;
+    }
+    if (!mounted || ticket != _loadTicket) {
+      _resumeAutoScrollAfterLoad = false;
+      return;
+    }
+    if (pages.isEmpty) {
+      // Empty chapter = failed load; the post-frame resume
+      // below never runs for it.
+      _resumeAutoScrollAfterLoad = false;
+    }
     setState(() {
       _pages = pages;
       _autoRetriedUrls.clear();
@@ -392,6 +430,12 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       _precacheAround(_page);
       _probeStripAspectsAround(_page);
       _warmStripDownloads(_page);
+      // B351 (#9): the chapter auto-scroll rolled into —
+      // pick the scroll back up where it left off.
+      if (_resumeAutoScrollAfterLoad) {
+        _resumeAutoScrollAfterLoad = false;
+        if (_isContinuous) _startAutoScroll();
+      }
     });
     _recordProgress();
   }
@@ -1155,15 +1199,22 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
 
   /// Batch 234 （阅读滤镜 pack): wraps a page image in
   /// the active filter, or returns it untouched.
-  Widget _filtered(Widget child) => _readerFilter == null
-      ? child
-      : ColorFiltered(colorFilter: _readerFilter!, child: child);
+  Widget _filtered(Widget child) {
+    var result = _readerFilter == null
+        ? child
+        : ColorFiltered(colorFilter: _readerFilter!, child: child);
+    if (_enhanceFilter != null) {
+      result = ColorFiltered(colorFilter: _enhanceFilter!, child: result);
+    }
+    return result;
+  }
 
   /// Batch 234 （自动滚动 pack): start/stop the continuous
   /// mode auto-scroll. The timer nudges the strip's scroll
   /// position at the configured speed and stops at the
   /// end of the chapter.
   void _toggleAutoScroll() {
+    _resumeAutoScrollAfterLoad = false;
     if (_autoScrolling || _autoScrollPaused) {
       _stopAutoScroll();
       return;
@@ -1185,6 +1236,17 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       }
       final position = _scrollController.position;
       if (position.pixels >= position.maxScrollExtent - 1) {
+        // B351 (#9): with continue-next-chapter on, reaching
+        // the end loads the next chapter and scrolling
+        // resumes after it lands; off keeps the old stop.
+        _resumeAutoScrollAfterLoad =
+            MangaAutoScroll.shouldContinueNextChapter(
+              enabled: GStorage.getSetting(
+                SettingsKeys.mangaAutoScrollContinueNextChapter,
+              ),
+              wasAutoScrolling: _autoScrolling,
+              hasNextChapter: _chapterIndex < _chapters.length - 1,
+            );
         _stopAutoScroll();
         // B323 (#8): reaching the chapter end by auto-scroll
         // loads the next chapter (armed once, Batch 186 guard).
@@ -1309,6 +1371,23 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                           Text(S.t('慢'), style: theme.textTheme.bodySmall),
                           Text(S.t('快'), style: theme.textTheme.bodySmall),
                         ],
+                      ),
+                      // B351 (#9): roll into the next chapter
+                      // instead of stopping at the chapter end.
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(S.t('章末自动续滚下一章')),
+                        subtitle: Text(S.t('滚到本章末尾时自动进入下一章并继续滚动')),
+                        value: GStorage.getSetting(
+                          SettingsKeys.mangaAutoScrollContinueNextChapter,
+                        ),
+                        onChanged: (value) {
+                          GStorage.putSetting(
+                            SettingsKeys.mangaAutoScrollContinueNextChapter,
+                            value,
+                          );
+                          setSheetState(() {});
+                        },
                       ),
                     ],
                   ),
@@ -1697,6 +1776,8 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                   ),
                 ),
               ),
+            // B359 (#41): eye-care warm/dim overlay.
+            const EyeCareOverlay(),
             // Batch 299 (#16): translation overlay for the
             // current page (paged modes; continuous mode
             // uses the dialog instead). In spread mode it

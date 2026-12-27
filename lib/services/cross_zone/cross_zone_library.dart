@@ -9,6 +9,8 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/title_text.dart';
 
@@ -104,18 +106,58 @@ String filmContinueSubtitle(String? episodeId) {
   return S.f('第 {} 集', [tail + 1]);
 }
 
+/// B351 (#12): timeline bucket for a continue entry —
+/// 0 today, 1 yesterday, 2 earlier. Pure; [now] injected
+/// so the boundary is unit-testable.
+int continueTimelineBucket(int updatedAtMs, DateTime now) {
+  final at = DateTime.fromMillisecondsSinceEpoch(updatedAtMs);
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(at.year, at.month, at.day);
+  final diff = today.difference(day).inDays;
+  if (diff <= 0) return 0;
+  if (diff == 1) return 1;
+  return 2;
+}
+
+/// B351 (#12): zone filter for the timeline page; '' or
+/// 'all' keeps every zone. Order is preserved.
+List<ContinueEntry> filterContinueByZone(
+  List<ContinueEntry> entries,
+  String zone,
+) {
+  if (zone.isEmpty || zone == 'all') return entries;
+  return [
+    for (final entry in entries)
+      if (entry.zone == zone) entry,
+  ];
+}
+
 abstract final class CrossZoneLibrary {
   /// The mixed continue list (#45). Film entries need
   /// the engine, hence async; failures in one zone
-  /// never sink the others.
-  static Future<List<ContinueEntry>> continueEntries() async {
+  /// never sink the others. B351 (#12): caps are
+  /// parameters so the timeline page can ask for more
+  /// than the home rail shows.
+  static Future<List<ContinueEntry>> continueEntries({
+    int perZoneCap = 6,
+    int totalCap = 12,
+  }) async {
+    // B376: guest mode gets no continue list at all,
+    // whichever caller asks (home rail, film shelf,
+    // deep links, home widget).
+    if (PrivacyGate.guestMode) return const [];
     final entries = <ContinueEntry>[];
+    // B375: locked privacy-space works never enter the
+    // continue list, whichever zone they belong to.
+    final hidden = PrivacySpace.hiddenChecker();
 
     // Anime: watch history.
     try {
       final histories = [...GStorage.histories.values]
         ..sort((a, b) => b.lastWatchTime.compareTo(a.lastWatchTime));
-      for (final history in histories.take(8)) {
+      for (final history in histories
+          .where((h) => !hidden('anime:${h.bangumiItem.id}'))
+          .take(perZoneCap + 2)) {
         final item = history.bangumiItem;
         entries.add(
           ContinueEntry(
@@ -138,7 +180,9 @@ abstract final class CrossZoneLibrary {
     try {
       final progress = [...MangaLibraryStore.loadProgressList()]
         ..sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
-      for (final entry in progress.take(8)) {
+      for (final entry in progress
+          .where((e) => !hidden('manga:${e.key}'))
+          .take(perZoneCap + 2)) {
         final item = MangaItem(
           id: entry.mangaId,
           title: cleanTitleText(entry.mangaTitle),
@@ -171,7 +215,9 @@ abstract final class CrossZoneLibrary {
     try {
       final progress = [...NovelLibraryStore.loadProgressList()]
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      for (final entry in progress.take(8)) {
+      for (final entry in progress
+          .where((e) => !hidden('novel:${e.item.storageKey}'))
+          .take(perZoneCap + 2)) {
         final NovelItem item = entry.item;
         entries.add(
           ContinueEntry(
@@ -190,13 +236,20 @@ abstract final class CrossZoneLibrary {
     // Film: engine continue-watching.
     try {
       final engine = await VideoEngineService.instance.engine();
-      final rows = await engine.history.continueWatching(limit: 8);
+      // B376: fetch wide, filter hidden first, then
+      // limit — limiting before filtering let hidden
+      // rows eat the cap and underfill the rail.
+      final rows = (await engine.history.continueWatching(limit: 200))
+          .where((row) => !hidden('film:${row.mediaId}'))
+          .take(perZoneCap + 2)
+          .toList();
       final favorites = await engine.favorites.list();
       final snapshots = <String, Map<String, dynamic>>{
         for (final f in favorites)
           if (f.mediaSnapshot.isNotEmpty) f.mediaId: f.mediaSnapshot,
       };
       for (final row in rows) {
+        if (hidden('film:${row.mediaId}')) continue;
         final snapshot = snapshots[row.mediaId];
         entries.add(
           ContinueEntry(
@@ -220,20 +273,30 @@ abstract final class CrossZoneLibrary {
       }
     } catch (_) {}
 
-    return mergeContinueEntries(entries);
+    return mergeContinueEntries(entries, perZoneCap: perZoneCap, totalCap: totalCap);
   }
 
   /// Per-zone favorite counts for the overview header.
   static Future<Map<String, int>> favoriteCounts() async {
+    // B375: counts must not leak how many hidden works exist.
+    final hidden = PrivacySpace.hiddenChecker();
     var filmCount = 0;
     try {
       final engine = await VideoEngineService.instance.engine();
-      filmCount = (await engine.favorites.list()).length;
+      filmCount = (await engine.favorites.list())
+          .where((f) => !hidden('film:${f.mediaId}'))
+          .length;
     } catch (_) {}
     return {
-      'anime': GStorage.collectibles.length,
-      'manga': MangaLibraryStore.loadFavorites().length,
-      'novel': NovelLibraryStore.loadFavorites().length,
+      'anime': GStorage.collectibles.values
+          .where((c) => !hidden('anime:${c.bangumiItem.id}'))
+          .length,
+      'manga': MangaLibraryStore.loadFavorites()
+          .where((m) => !hidden('manga:${m.key}'))
+          .length,
+      'novel': NovelLibraryStore.loadFavorites()
+          .where((n) => !hidden('novel:${n.storageKey}'))
+          .length,
       'film': filmCount,
     };
   }

@@ -5,10 +5,12 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/pages/manga/manga_feature_repo_page.dart';
 import 'package:anikumo/pages/settings/language_setting_tile.dart';
+import 'package:anikumo/pages/reader/eye_care_widgets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/pages/manga/manga_downloads_page.dart';
 import 'package:anikumo/pages/manga/manga_sources_page.dart';
 import 'package:anikumo/services/manga/manga_features.dart';
+import 'package:anikumo/services/manga/manga_image_enhance.dart';
 import 'package:anikumo/services/reader_chrome_prefs.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
@@ -78,6 +80,51 @@ class MangaSettingsIndex extends StatelessWidget {
             child: ListView(
               children: [
                 const LanguageSettingTile(),
+                // B361 (#51): manga update alerts + pile-up threshold.
+                StatefulBuilder(
+                  builder: (context, setLocal) => Column(
+                    children: [
+                      SwitchListTile(
+                        title: Text(S.t('漫画追更提醒')),
+                        subtitle: Text(S.t('收藏漫画更新时通知')),
+                        value: readSettingOrDefault(
+                          SettingsKeys.mangaUpdateAlertEnabled,
+                        ),
+                        onChanged: (v) async {
+                          await GStorage.putSetting(
+                            SettingsKeys.mangaUpdateAlertEnabled,
+                            v,
+                          );
+                          setLocal(() {});
+                        },
+                      ),
+                      ListTile(
+                        title: Text(S.t('攒话提醒')),
+                        subtitle: Text(S.t('攒满几话再提醒，1 为有更新就提醒')),
+                        trailing: DropdownButton<int>(
+                          value: readSettingOrDefault(
+                            SettingsKeys.mangaUpdateAlertThreshold,
+                          ),
+                          items: [
+                            for (final n in [1, 2, 3, 5, 10])
+                              DropdownMenuItem(
+                                value: n,
+                                child: Text(S.f('{} 话', [n])),
+                              ),
+                          ],
+                          onChanged: (v) async {
+                            if (v == null) return;
+                            await GStorage.putSetting(
+                              SettingsKeys.mangaUpdateAlertThreshold,
+                              v,
+                            );
+                            setLocal(() {});
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
                 for (final (icon, title, builder) in entries)
                   ListTile(
                     leading: Icon(icon),
@@ -338,6 +385,8 @@ class _ReadingSettingsPageState extends State<_ReadingSettingsPage> {
     return _SettingsScaffold(
       title: '阅读',
       children: [
+        // B359 (#41): eye-care mode (shared with novel reader).
+        const EyeCareSettingsSection(),
         _SwitchRow(
           title: '漫画双页模式',
           subtitle: '宽屏或横屏并排显示两页，条漫不受影响',
@@ -358,6 +407,52 @@ class _ReadingSettingsPageState extends State<_ReadingSettingsPage> {
             GStorage.putSetting(SettingsKeys.mangaReaderMode, value);
             setState(() {});
           },
+        ),
+        // B364 (#61): per-work direction memory management.
+        _SwitchRow(
+          title: '按作品记忆阅读方向',
+          subtitle: '每部单独记横/竖/条漫与翻页方向，打开时自动套用',
+          value: MangaReaderModeMemory.enabled,
+          onChanged: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.mangaReaderModeMemoryEnabled,
+              value,
+            );
+            if (mounted) setState(() {});
+          },
+        ),
+        ListTile(
+          title: Text(S.t('已记忆方向的作品')),
+          subtitle: Text(
+            S.f('共 {} 部', [MangaReaderModeMemory.entries().length]),
+          ),
+          trailing: TextButton(
+            onPressed: MangaReaderModeMemory.entries().isEmpty
+                ? null
+                : () async {
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => AlertDialog(
+                        title: Text(S.t('清除全部方向记忆？')),
+                        content: Text(S.t('之后所有作品都用上面的全局阅读模式。')),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, false),
+                            child: Text(S.t('取消')),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.pop(context, true),
+                            child: Text(S.t('清除')),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (confirmed != true) return;
+                    await MangaReaderModeMemory.clearAll();
+                    if (mounted) setState(() {});
+                  },
+            child: Text(S.t('清除全部')),
+          ),
         ),
         _SwitchRow(
           title: '点击翻页',
@@ -430,6 +525,50 @@ class _ReadingSettingsPageState extends State<_ReadingSettingsPage> {
               setState(() {});
             },
           ),
+        // B353 (#18): image enhancement filter. Honest
+        // copy: a filter, not super-resolution.
+        _SelectRow<String>(
+          title: '图片增强',
+          valueLabel: MangaImageEnhance.modes
+              .firstWhere(
+                (m) =>
+                    m.$1 ==
+                    MangaImageEnhance.normalizeMode(
+                      GStorage.getSetting(SettingsKeys.mangaEnhanceMode),
+                    ),
+                orElse: () => MangaImageEnhance.modes.first,
+              )
+              .$2,
+          options: MangaImageEnhance.modes,
+          onSelected: (value) {
+            GStorage.putSetting(SettingsKeys.mangaEnhanceMode, value);
+            setState(() {});
+          },
+        ),
+        if (MangaImageEnhance.normalizeMode(
+          GStorage.getSetting(SettingsKeys.mangaEnhanceMode),
+        ).isNotEmpty) ...[
+          ListTile(
+            title: Text(S.t('增强强度')),
+            subtitle: Text(
+              S.t('增强滤镜（对比/饱和/黑位），不是真超分，不生成新细节；每页多一层 GPU 滤镜，低端机可能掉帧'),
+            ),
+          ),
+          Slider(
+            value: MangaImageEnhance.normalizeStrength(
+              GStorage.getSetting(SettingsKeys.mangaEnhanceStrength),
+            ),
+            min: 0,
+            max: 1,
+            divisions: 20,
+            label:
+                '${(MangaImageEnhance.normalizeStrength(GStorage.getSetting(SettingsKeys.mangaEnhanceStrength)) * 100).round()}%',
+            onChanged: (value) {
+              GStorage.putSetting(SettingsKeys.mangaEnhanceStrength, value);
+              setState(() {});
+            },
+          ),
+        ],
         // Batch 234 （自动滚动 pack): scroll speed; the
         // play/pause control itself is in the reader.
         if (MangaFeatures.isInstalled(MangaFeatures.autoScrollId)) ...[

@@ -19,6 +19,7 @@ import 'package:anikumo/services/novel/novel_sources.dart';
 import 'package:anikumo/services/storage/history_storage_coordinator.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/glass_style.dart';
+import 'package:anikumo/utils/path_guard.dart';
 
 /// A parsed local backup, ready to be previewed and applied.
 class LocalBackupData {
@@ -183,36 +184,124 @@ class LocalBackup {
     return null;
   }
 
-  /// Extracts a bundle's downloaded-chapter files into
-  /// the manga downloads root; returns how many files
-  /// landed. Entries outside manga_downloads/ and any
-  /// path escaping the root are refused.
-  static Future<int> extractBundleFiles(List<int> zipBytes) async {
+  /// B367: relative bundle path of one archive entry,
+  /// or null when the entry is not a chapter file or
+  /// tries to escape the downloads root. Pure, so the
+  /// traversal rules are unit-testable.
+  static String? bundleRelativePath(String entryName) {
+    final name = entryName.replaceAll(r'\', '/');
+    if (!name.startsWith('manga_downloads/')) return null;
+    final relative = name.substring('manga_downloads/'.length);
+    if (relative.isEmpty || relative.startsWith('/')) return null;
+    final segments = relative.split('/');
+    if (segments.any(
+      (segment) =>
+          segment.isEmpty || segment == '.' || segment == '..',
+    )) {
+      return null;
+    }
+    // The index is merged by apply() from the JSON
+    // payload; never overwrite the local one wholesale
+    // (that would orphan downloads the backup lacks).
+    if (relative == 'index.json') return null;
+    return relative;
+  }
+
+  /// B367: extracts a bundle's chapter files into a
+  /// staging directory OUTSIDE the downloads root and
+  /// returns it. Nothing under the root changes until
+  /// [commitStagedBundleFiles]; abandoning the restore
+  /// is [discardStagedBundleFiles]. Returns null when
+  /// the bundle carries no chapter files.
+  static Future<Directory?> stageBundleFiles(List<int> zipBytes) async {
+    final archive = ZipDecoder().decodeBytes(zipBytes);
+    Directory? staging;
+    try {
+      for (final file in archive.files) {
+        if (!file.isFile) continue;
+        final relative = bundleRelativePath(file.name);
+        if (relative == null) continue;
+        staging ??= await Directory.systemTemp
+            .createTemp('anikumo-backup-stage-');
+        final target = File('${staging.path}/$relative');
+        if (!isPathWithinRoot(staging.path, target.path)) continue;
+        await target.parent.create(recursive: true);
+        await target.writeAsBytes(file.content as List<int>, flush: true);
+      }
+    } catch (_) {
+      await discardStagedBundleFiles(staging);
+      rethrow;
+    }
+    return staging;
+  }
+
+  /// B367: moves staged chapter files into the manga
+  /// downloads root (merge-overwrite per file, matching
+  /// apply()'s merge semantics), each via a temp sibling
+  /// + rename. Every target is re-validated inside the
+  /// root, symlinks resolved. Returns files landed.
+  /// The staging directory is consumed either way.
+  static Future<int> commitStagedBundleFiles(Directory staging) async {
     final root = await MangaDownloadStore.root();
     var written = 0;
     try {
-      final archive = ZipDecoder().decodeBytes(zipBytes);
-      for (final file in archive.files) {
-        if (!file.isFile) continue;
-        final name = file.name.replaceAll('\\', '/');
-        if (!name.startsWith('manga_downloads/')) continue;
-        final relative = name.substring('manga_downloads/'.length);
-        if (relative.isEmpty ||
-            relative.split('/').contains('..') ||
-            relative.startsWith('/')) {
+      await for (final entity in staging.list(recursive: true)) {
+        if (entity is! File) continue;
+        final relative = entity.path
+            .substring(staging.path.length + 1)
+            .replaceAll(r'\', '/');
+        if (bundleRelativePath('manga_downloads/$relative') == null) {
           continue;
         }
-        // The index is merged by apply() from the JSON
-        // payload; never overwrite the local one wholesale
-        // (that would orphan downloads the backup lacks).
-        if (relative == 'index.json') continue;
         final target = File('${root.path}/$relative');
+        if (!await isPathWithinRootResolved(root.path, target.path)) {
+          continue;
+        }
         await target.parent.create(recursive: true);
-        await target.writeAsBytes(file.content as List<int>);
+        final tmp = File(
+          '${target.path}.tmp-$pid-'
+          '${DateTime.now().microsecondsSinceEpoch}',
+        );
+        await entity.copy(tmp.path);
+        await renameFileOver(tmp, target);
         written++;
       }
-    } catch (_) {}
+    } finally {
+      await discardStagedBundleFiles(staging);
+    }
     return written;
+  }
+
+  /// Deletes a staging directory from [stageBundleFiles].
+  /// Refuses anything not named like one, so a stray
+  /// path can never turn this into a general delete.
+  static Future<void> discardStagedBundleFiles(
+    Directory? staging,
+  ) async {
+    if (staging == null) return;
+    final name = staging.path.replaceAll(r'\', '/').split('/').last;
+    if (!name.startsWith('anikumo-backup-stage-')) return;
+    try {
+      if (await staging.exists()) {
+        await staging.delete(recursive: true);
+      }
+    } catch (_) {}
+  }
+
+  /// Extracts a bundle's downloaded-chapter files into
+  /// the manga downloads root; returns how many files
+  /// landed. Entries outside manga_downloads/ and any
+  /// path escaping the root are refused. Kept for
+  /// callers that restore without a confirmation step;
+  /// the backup page stages + confirms instead (B367).
+  static Future<int> extractBundleFiles(List<int> zipBytes) async {
+    try {
+      final staging = await stageBundleFiles(zipBytes);
+      if (staging == null) return 0;
+      return await commitStagedBundleFiles(staging);
+    } catch (_) {
+      return 0;
+    }
   }
 
   static Map<String, dynamic> downloadRecordToJson(DownloadRecord record) {

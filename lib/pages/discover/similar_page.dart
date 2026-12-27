@@ -24,16 +24,28 @@ class _SimilarPageState extends State<SimilarPage> {
   List<BangumiItem> _results = const [];
   bool _loading = false;
 
+  /// B376: load failure is its own state with a retry,
+  /// not silently the same as "no similar shows".
+  bool _failed = false;
+
   Future<void> _pickSource() async {
     final picked = await showBangumiPicker(context);
     if (picked == null || !mounted) return;
+    await _loadFor(picked);
+  }
+
+  Future<void> _loadFor(BangumiItem picked) async {
     setState(() {
       _source = picked;
       _loading = true;
+      _failed = false;
     });
     try {
       final pool = <int, BangumiItem>{};
-      final trends = await BangumiApi.getBangumiTrendsList(limit: 50, offset: 0);
+      final trends = await BangumiApi.getBangumiTrendsList(
+        limit: 50,
+        offset: 0,
+      );
       for (final item in trends) {
         pool[item.id] = item;
       }
@@ -51,6 +63,7 @@ class _SimilarPageState extends State<SimilarPage> {
       setState(() {
         _results = const [];
         _loading = false;
+        _failed = true;
       });
     }
   }
@@ -80,8 +93,9 @@ class _SimilarPageState extends State<SimilarPage> {
           const SizedBox(height: 8),
           Text(
             S.t('按 Bangumi 标签的重合度排序：共享标签越多越靠前。'),
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.outline),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
           ),
           const SizedBox(height: 16),
           if (_loading)
@@ -89,6 +103,30 @@ class _SimilarPageState extends State<SimilarPage> {
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: CircularProgressIndicator(),
+              ),
+            )
+          else if (_failed)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(32),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      S.t('相似推荐加载失败，请检查网络后重试。'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _source == null
+                          ? null
+                          : () => _loadFor(_source!),
+                      icon: const Icon(AnikumoIcons.refresh_rounded),
+                      label: Text(S.t('重试')),
+                    ),
+                  ],
+                ),
               ),
             )
           else if (_source != null && _results.isEmpty)

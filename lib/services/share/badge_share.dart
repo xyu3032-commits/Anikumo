@@ -75,3 +75,34 @@ BadgeShareData assembleBadgeShare(
     weekNovelMinutes: weekly.novelSeconds ~/ 60,
   );
 }
+
+/// B360 (#46): share-card templates. Colors are ARGB ints
+/// so this stays pure; the card widget maps them.
+enum BadgeShareTemplate { classic, midnight, sakura, mono }
+
+extension BadgeShareTemplateX on BadgeShareTemplate {
+  String get storageValue => name;
+
+  /// Chinese label key for S.t.
+  String get labelKey => switch (this) {
+    BadgeShareTemplate.classic => '经典紫金',
+    BadgeShareTemplate.midnight => '午夜蓝',
+    BadgeShareTemplate.sakura => '樱花粉',
+    BadgeShareTemplate.mono => '黑白简约',
+  };
+
+  /// (gradientStart, gradientEnd, accent) ARGB.
+  (int, int, int) get colors => switch (this) {
+    BadgeShareTemplate.classic => (0xFF141A2E, 0xFF3E2A84, 0xFFD8B45A),
+    BadgeShareTemplate.midnight => (0xFF050B1A, 0xFF123B6D, 0xFF6EC3FF),
+    BadgeShareTemplate.sakura => (0xFF2A1020, 0xFF8E3A5B, 0xFFFFB7C9),
+    BadgeShareTemplate.mono => (0xFF111111, 0xFF333333, 0xFFFFFFFF),
+  };
+}
+
+BadgeShareTemplate badgeShareTemplateFromStorage(String? raw) {
+  for (final t in BadgeShareTemplate.values) {
+    if (t.name == raw) return t;
+  }
+  return BadgeShareTemplate.classic;
+}

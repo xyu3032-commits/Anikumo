@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:anikumo/services/diagnostics/crash_log_export.dart';
 import 'package:anikumo/services/plugin/plugin_cookie_manager.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/utils/async_single_flight.dart';
@@ -231,8 +232,12 @@ class CaptchaVerificationService {
       }
       final cookieString = await controller.getCookieString(_pageUrl);
       final userAgent = await controller.getUserAgent();
+      // B375 (#5): never log the cookie value itself —
+      // logs get exported for bug reports. Count, length
+      // and a fingerprint are enough to debug capture.
       AnikumoLogger().i(
-          '[CaptchaVerificationService] ${logPrefix}Captured cookies: $cookieString');
+          '[CaptchaVerificationService] ${logPrefix}Captured cookies: '
+          '${describeSecretForLog(cookieString)}');
       if (cookieString.isNotEmpty) {
         await PluginCookieManager.instance.saveFromWebView(
             pluginName, _pageUrl, cookieString,

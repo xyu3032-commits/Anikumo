@@ -140,6 +140,41 @@ class BangumiItem {
 
     final String airDateStr = resolveAirDateString(json);
 
+    // B375: the Bangumi API carries no top-level 'info'
+    // text — the infobox is a key/value list. Flatten it
+    // into info lines so consumers that parse info text
+    // (e.g. the official-site button in 正版观看） have
+    // something to parse instead of a dead entry point.
+    String resolveInfoText(Map<String, dynamic> jsonData) {
+      final raw = (jsonData['info'] ?? '').toString().trim();
+      if (raw.isNotEmpty) return raw;
+      final infobox = jsonData['infobox'];
+      if (infobox is! List) return '';
+      final lines = <String>[];
+      for (final item in infobox) {
+        if (item is! Map) continue;
+        final key = (item['key'] ?? '').toString().trim();
+        if (key.isEmpty) continue;
+        final value = item['values'] ?? item['value'];
+        final String text;
+        if (value is List) {
+          text = value
+              .map(
+                (e) => e is Map
+                    ? (e['v'] ?? '').toString().trim()
+                    : e.toString().trim(),
+              )
+              .where((e) => e.isNotEmpty)
+              .join('、');
+        } else {
+          text = (value ?? '').toString().trim();
+        }
+        if (text.isNotEmpty) lines.add('$key: $text');
+      }
+      final joined = lines.join('\n');
+      return joined.length > 4000 ? joined.substring(0, 4000) : joined;
+    }
+
     final rawTags = json['tags'] as List? ?? [];
     final tagList = rawTags.map((tag) => BangumiTag.fromJson(tag)).toList();
     final rawMetaTags = json['metaTags'];
@@ -188,7 +223,7 @@ class BangumiItem {
       ),
       votes: json['rating']['total'] ?? 0,
       votesCount: parseBangumiVoteCount(json),
-      info: json['info'] ?? '',
+      info: resolveInfoText(json),
       metaTags: rawMetaTags is List
           ? rawMetaTags
                 .whereType<String>()

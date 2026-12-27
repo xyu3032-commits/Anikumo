@@ -18,10 +18,14 @@ String localPosterCacheKey(String title) =>
     _halfWidth(title).trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
 class LocalVideoName {
-  const LocalVideoName(this.title, {this.season, this.episode});
+  const LocalVideoName(this.title, {this.season, this.episode, this.year});
   final String title;
   final int? season;
   final int? episode;
+
+  /// B360 (#48): release year parsed from the file name,
+  /// used to disambiguate same-title catalogue matches.
+  final int? year;
 }
 
 const _numbers = r'[0-9零〇一二两兩三四五六七八九十百]+';
@@ -34,11 +38,30 @@ final _dashEpisode = RegExp(
   r'\s+-\s*(\d{1,3})(?:v\d+)?$',
   caseSensitive: false,
 );
+// Pure-digit brackets ("[03]") are episode markers, not
+// release tags: keep them for _bracketEpisode below.
 final _releaseSuffix = RegExp(
-  r'\s*(?:\[[^\[\]]+\]|\((?:\d{3,4}[pi]|[xh]26[45]|HEVC|AV1|AAC|WEB[- ]?DL|BluRay)[^()]*\))$',
+  r'\s*(?:\[(?!\d{1,4}\])[^\[\]]+\]|\((?:\d{3,4}[pi]|[xh]26[45]|HEVC|AV1|AAC|WEB[- ]?DL|BluRay)[^()]*\))$',
   caseSensitive: false,
 );
 final _releaseGroup = RegExp(r'^(?:\[[^\[\]]+\]|【[^【】]+】)\s*');
+// B360 (#48): more episode spellings found in real libraries.
+final _epEpisode = RegExp(
+  r'[\s._-]+EP?(\d{1,4})(?:v\d+)?$',
+  caseSensitive: false,
+);
+final _bracketEpisode = RegExp(r'\s*[\[【](\d{1,4})[\]】]\s*$');
+final _waEpisode = RegExp('(?:\\s*第($_numbers)[季期])?\\s*第($_numbers)[話话]\$');
+final _bareWaEpisode = RegExp('\\s($_numbers)[話话]\$');
+final _yearSuffix = RegExp(r'[\s._(\[]((?:19|20)\d{2})[)\]]?\s*$');
+final _dotQuality = RegExp(
+  r'[._\s-]+(?:1080p|720p|480p|2160p|4K|HEVC|x26[45]|AVC|AAC|FLAC|WEB[- ]?DL|BluRay|BDRip|HDR|10bit)$',
+  caseSensitive: false,
+);
+final _qualityTag = RegExp(
+  r'\s*(?:\[[^\[\]]*(?:1080|720|480|2160|4K|HEVC|x26[45]|AVC|AAC|FLAC|WEB|BluRay|BDRip|字幕|简|繁|日)[^\[\]]*\]|【[^【】]*(?:1080|720|480|2160|4K|HEVC|x26[45]|字幕|简|繁|日)[^【】]*】)\s*$',
+  caseSensitive: false,
+);
 
 int? _parseNumber(String? text) {
   if (text == null) return null;
@@ -88,23 +111,77 @@ LocalVideoName parseLocalVideoName(String filename) {
     core = core.substring(0, suffix.start).trimRight();
     suffix = _releaseSuffix.firstMatch(core);
   }
+  // B360 (#48): quality/subtitle bracket tags anywhere at
+  // the tail, repeatedly ("[1080p][简繁字幕]").
+  var quality = _qualityTag.firstMatch(core);
+  while (quality != null && quality.start > 0) {
+    core = core.substring(0, quality.start).trimRight();
+    quality = _qualityTag.firstMatch(core);
+  }
+  var dotQuality = _dotQuality.firstMatch(core);
+  while (dotQuality != null && dotQuality.start > 0) {
+    core = core.substring(0, dotQuality.start).trimRight();
+    dotQuality = _dotQuality.firstMatch(core);
+  }
+  int? year;
+  var yearInTitle = '';
+  final yearMatch = _yearSuffix.firstMatch(core);
+  if (yearMatch != null && yearMatch.start > 0) {
+    year = int.tryParse(yearMatch.group(1)!);
+    // "Film (2024)" keeps its year in the title (catalogue
+    // search handles it); dot-style names strip it.
+    if (!RegExp(r'[._]').hasMatch(core.substring(0, yearMatch.start))) {
+      yearInTitle = core.substring(yearMatch.start).trim();
+    }
+    core = core.substring(0, yearMatch.start).trimRight();
+    // A year may sit before quality tags already stripped
+    // or after an episode marker handled below; strip
+    // quality tags once more after removing it.
+    quality = _qualityTag.firstMatch(core);
+    while (quality != null && quality.start > 0) {
+      core = core.substring(0, quality.start).trimRight();
+      quality = _qualityTag.firstMatch(core);
+    }
+  }
   final se = _seasonEpisode.firstMatch(core);
   final cn = _chineseEpisode.firstMatch(core);
+  final wa = _waEpisode.firstMatch(core);
   final dash = _dashEpisode.firstMatch(core);
-  final match = se ?? cn ?? dash;
+  final ep = _epEpisode.firstMatch(core);
+  final bracket = _bracketEpisode.firstMatch(core);
+  final bareWa = _bareWaEpisode.firstMatch(core);
+  final match = se ?? cn ?? wa ?? dash ?? ep ?? bracket ?? bareWa;
   if (match != null && match.start > 0) {
     var title = core.substring(0, match.start).trim();
-    if (se != null) title = title.replaceAll(RegExp(r'[._]+'), ' ').trim();
+    title = title.replaceAll(RegExp(r'[._]+'), ' ').trim();
+    // Trailing season word without episode ("Title 第二季")
+    // stays in the title for catalogue search; only the
+    // episode marker above is consumed.
     if (title.isNotEmpty) {
       return LocalVideoName(
         title,
-        season: _parseNumber(se?.group(1) ?? cn?.group(1)),
-        episode: _parseNumber(se?.group(2) ?? cn?.group(2) ?? dash?.group(1)),
+        season: _parseNumber(se?.group(1) ?? cn?.group(1) ?? wa?.group(1)),
+        episode: _parseNumber(
+          se?.group(2) ??
+              cn?.group(2) ??
+              wa?.group(2) ??
+              dash?.group(1) ??
+              ep?.group(1) ??
+              bracket?.group(1) ??
+              bareWa?.group(1),
+        ),
+        year: year,
       );
     }
   }
-  // Keep an unparsed film's title intact, including edition/year suffixes.
-  return LocalVideoName(stem.isEmpty ? filename : stem);
+  var filmTitle = core.replaceAll(RegExp(r'[._]+'), ' ').trim();
+  if (filmTitle.isNotEmpty && yearInTitle.isNotEmpty) {
+    filmTitle = '$filmTitle $yearInTitle';
+  }
+  return LocalVideoName(
+    filmTitle.isEmpty ? (stem.isEmpty ? filename : stem) : filmTitle,
+    year: year,
+  );
 }
 
 class LocalPosterEpisode {
@@ -189,29 +266,90 @@ class LocalPosterMatch {
   );
 }
 
-/// Prefer a unique exact catalogue match over a guessed fuzzy result.
+/// B360 (#48): title similarity 0-1 (normalized edit
+/// distance over cache keys). Pure.
+double localTitleSimilarity(String a, String b) {
+  final x = localPosterCacheKey(a).replaceAll(' ', '');
+  final y = localPosterCacheKey(b).replaceAll(' ', '');
+  if (x.isEmpty || y.isEmpty) return 0;
+  if (x == y) return 1;
+  if (x.contains(y) || y.contains(x)) {
+    final shorter = x.length < y.length ? x.length : y.length;
+    final longer = x.length > y.length ? x.length : y.length;
+    return 0.8 + 0.2 * (shorter / longer);
+  }
+  final rows = List.generate(
+    x.length + 1,
+    (i) => List<int>.generate(y.length + 1, (j) => i == 0 ? j : 0),
+  );
+  for (var i = 1; i <= x.length; i++) {
+    rows[i][0] = i;
+    for (var j = 1; j <= y.length; j++) {
+      final cost = x[i - 1] == y[j - 1] ? 0 : 1;
+      rows[i][j] = [
+        rows[i - 1][j] + 1,
+        rows[i][j - 1] + 1,
+        rows[i - 1][j - 1] + cost,
+      ].reduce((a, b) => a < b ? a : b);
+    }
+  }
+  final dist = rows[x.length][y.length];
+  final longer = x.length > y.length ? x.length : y.length;
+  return 1 - dist / longer;
+}
+
+/// Prefer a unique exact catalogue match; B360 (#48) adds
+/// year disambiguation among exact matches and a fuzzy
+/// fallback only when one candidate is clearly best
+/// (similarity >= 0.85 and ahead of the runner-up), so a
+/// guess never silently picks between near-equal titles.
+/// Ambiguous cases return null and the UI offers manual
+/// matching.
 LocalPosterMatch? chooseLocalPoster(
   String title,
   List<LocalPosterMatch> candidates, {
   required bool episodic,
+  int? year,
 }) {
   final key = localPosterCacheKey(title);
+  bool eligible(LocalPosterMatch m) =>
+      !(episodic && m.source == LocalPosterSource.tmdb && !m.series);
   for (final source in LocalPosterSource.values) {
     final exact = candidates
         .where(
           (m) =>
               m.source == source &&
-              !(episodic && source == LocalPosterSource.tmdb && !m.series) &&
+              eligible(m) &&
               [
                 m.title,
                 ...m.aliases,
               ].any((name) => localPosterCacheKey(name) == key),
         )
         .toList();
-    if (exact.length > 1) return null;
     if (exact.length == 1) return exact.single;
+    if (exact.length > 1) {
+      if (year != null) {
+        final byYear = exact.where((m) => m.year == year).toList();
+        if (byYear.length == 1) return byYear.single;
+      }
+      return null;
+    }
   }
-  return null;
+  final scored = <(LocalPosterMatch, double)>[
+    for (final m in candidates)
+      if (eligible(m))
+        (
+          m,
+          [m.title, ...m.aliases]
+              .map((name) => localTitleSimilarity(title, name))
+              .reduce((a, b) => a > b ? a : b),
+        ),
+  ]..sort((a, b) => b.$2.compareTo(a.$2));
+  if (scored.isEmpty || scored.first.$2 < 0.85) return null;
+  if (scored.length > 1 && scored.first.$2 - scored[1].$2 < 0.08) {
+    return null;
+  }
+  return scored.first.$1;
 }
 
 Future<List<LocalPosterMatch>> searchLocalPosters(String query) async {
@@ -325,6 +463,12 @@ class LocalPosterScraper {
               group.title,
               candidates,
               episodic: group.episodes.any((e) => e.name.episode != null),
+              year: () {
+                for (final e in group.episodes) {
+                  if (e.name.year != null) return e.name.year;
+                }
+                return null;
+              }(),
             );
             if (match != null) await cache.set(group.key, match);
             return match;

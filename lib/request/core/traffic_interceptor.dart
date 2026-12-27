@@ -18,7 +18,13 @@ class TrafficInterceptor extends Interceptor {
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     final bytes = estimateResponseBytes(response);
-    if (bytes > 0) TrafficStats.record(kind, bytes);
+    if (bytes > 0) {
+      TrafficStats.record(
+        kind,
+        bytes,
+        source: response.requestOptions.uri.host,
+      );
+    }
     handler.next(response);
   }
 

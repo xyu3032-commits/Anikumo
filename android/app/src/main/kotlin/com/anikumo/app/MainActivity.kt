@@ -15,6 +15,7 @@ import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import android.os.BatteryManager
 import android.os.Bundle
 import android.os.StatFs
 import android.net.Uri
@@ -147,12 +148,45 @@ class MainActivity: AudioServiceFragmentActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // B375 (#7): if a previous icon switch died with
+        // every alias disabled, the launcher entry is
+        // gone — re-enable the default on startup.
+        healIconState()
         NasCredentialVault.register(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
         downloadDirectoryHandler = DownloadDirectoryHandler(this)
         downloadDirectoryChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger, DownloadDirectoryHandler.CHANNEL
         )
         downloadDirectoryChannel?.setMethodCallHandler(downloadDirectoryHandler)
+        // B373 (#31): battery level for low-battery mode.
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "com.anikumo.app/battery"
+        ).setMethodCallHandler { call, result ->
+            if (call.method == "getBattery") {
+                val intent = registerReceiver(
+                    null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+                )
+                val level = intent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+                val scale = intent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+                val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+                if (level < 0 || scale <= 0) {
+                    result.success(null)
+                } else {
+                    result.success(
+                        mapOf(
+                            "level" to (level * 100 / scale),
+                            "charging" to (
+                                status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                                    status == BatteryManager.BATTERY_STATUS_FULL
+                                )
+                        )
+                    )
+                }
+            } else {
+                result.notImplemented()
+            }
+        }
         val ttsChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger, TtsHandler.CHANNEL
         )
@@ -651,43 +685,93 @@ class MainActivity: AudioServiceFragmentActivity() {
                 "sand" -> "com.anikumo.app.MainActivitySand"
                 "teal" -> "com.anikumo.app.MainActivityTeal"
                 "crimson" -> "com.anikumo.app.MainActivityCrimson"
+                "ink" -> "com.anikumo.app.MainActivityInk"
+                "sakura" -> "com.anikumo.app.MainActivitySakura"
                 else -> "com.anikumo.app.MainActivityDefault"
             }
         )
 
-    private fun currentIconVariant(): String {
-        for (variant in listOf("sand", "teal", "crimson", "default")) {
-            val state = packageManager.getComponentEnabledSetting(
-                iconAliasComponent(variant)
-            )
-            val enabled = state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
-                (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
-                    variant == "default")
-            if (enabled) return variant
+    private val iconVariants =
+        listOf("default", "sand", "teal", "crimson", "ink", "sakura")
+
+    private fun isIconVariantEnabled(variant: String): Boolean {
+        val state = packageManager.getComponentEnabledSetting(
+            iconAliasComponent(variant)
+        )
+        // DEFAULT means "as declared in the manifest":
+        // only the default alias is declared enabled.
+        return state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED ||
+            (state == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT &&
+                variant == "default")
+    }
+
+    private fun enabledIconVariants(): List<String> =
+        iconVariants.filter { isIconVariantEnabled(it) }
+
+    private fun setIconVariantEnabled(variant: String, enabled: Boolean) {
+        packageManager.setComponentEnabledSetting(
+            iconAliasComponent(variant),
+            if (enabled) {
+                PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+            } else {
+                PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            },
+            PackageManager.DONT_KILL_APP
+        )
+    }
+
+    // B375 (#7): all aliases off (a switch interrupted
+    // mid-flight) means no launcher icon at all; turn
+    // the default back on. Multiple on is left for the
+    // next explicit switch to resolve.
+    private fun healIconState() {
+        try {
+            if (enabledIconVariants().isEmpty()) {
+                setIconVariantEnabled("default", true)
+            }
+        } catch (e: Exception) {
+            // Best effort: getCurrentIcon retries the heal.
         }
-        return "default"
+    }
+
+    private fun currentIconVariant(): String {
+        healIconState()
+        // Report what is actually enabled, not a guess:
+        // after the heal at least one alias is on.
+        return enabledIconVariants().firstOrNull() ?: "default"
     }
 
     private fun setIconVariant(variant: String): Boolean {
-        val target = if (variant in listOf("sand", "teal", "crimson")) {
-            variant
-        } else {
-            "default"
-        }
+        val target = if (variant in iconVariants) variant else "default"
+        val previous = enabledIconVariants()
         return try {
-            for (candidate in listOf("default", "sand", "teal", "crimson")) {
-                packageManager.setComponentEnabledSetting(
-                    iconAliasComponent(candidate),
-                    if (candidate == target) {
-                        PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-                    } else {
-                        PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                    },
-                    PackageManager.DONT_KILL_APP
-                )
+            // B375 (#7): enable the target FIRST, then
+            // disable the rest — there is never a moment
+            // with no launcher icon.
+            setIconVariantEnabled(target, true)
+            for (candidate in iconVariants) {
+                if (candidate != target) {
+                    setIconVariantEnabled(candidate, false)
+                }
             }
-            true
+            enabledIconVariants() == listOf(target)
         } catch (e: Exception) {
+            // Roll back to the previous enabled set:
+            // re-enable it before disabling anything, so
+            // the rollback cannot strand the launcher.
+            try {
+                val restore = previous.ifEmpty { listOf("default") }
+                for (candidate in restore) {
+                    setIconVariantEnabled(candidate, true)
+                }
+                for (candidate in iconVariants) {
+                    if (candidate !in restore) {
+                        setIconVariantEnabled(candidate, false)
+                    }
+                }
+            } catch (rollbackError: Exception) {
+                healIconState()
+            }
             false
         }
     }

@@ -14,11 +14,13 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/download/download_directory_service.dart';
 import 'package:anikumo/services/download/download_gate.dart';
 import 'package:anikumo/services/download/download_queue_order.dart';
+import 'package:anikumo/services/download/download_scheduler.dart';
 import 'package:anikumo/services/download/rate_limiter.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/notifications/download_notification_service.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:path/path.dart' as path;
+import 'package:anikumo/utils/path_guard.dart';
 
 class _NotM3u8Exception implements Exception {
   final String message;
@@ -75,6 +77,30 @@ Future<int> calculateM3u8VideoBytes(String episodeDir) async {
   return totalBytes;
 }
 
+/// B367: plugin names become a directory segment
+/// (`<bangumiId>_<pluginName>`); a name carrying a
+/// separator or `..` (e.g. from a restored backup)
+/// must not be able to climb out of the download root.
+/// Other characters — spaces, dots, CJK — are kept, so
+/// existing folders keep matching.
+String sanitizePluginName(String pluginName) {
+  var safe = pluginName
+      .replaceAll('/', '_')
+      .replaceAll(r'\', '_')
+      .replaceAll('\x00', '_');
+  while (safe.contains('..')) {
+    safe = safe.replaceAll('..', '__');
+  }
+  safe = safe.trim();
+  return safe.isEmpty ? '_' : safe;
+}
+
+/// B367: whether [dir] may be recursively deleted as a
+/// download directory: strictly inside one of the
+/// current download [roots] after normalization.
+bool isDeletableDownloadDir(String dir, List<String> roots) =>
+    isPathWithinAnyRoot(dir, roots);
+
 class DownloadRequest {
   final String recordKey;
   final int bangumiId;
@@ -85,6 +111,10 @@ class DownloadRequest {
   final bool adBlockerEnabled;
   final DownloadEpisode episode;
 
+  /// Batch 352 (#14): queue priority — higher starts
+  /// sooner; manual downloads 0, smart prefetch -1.
+  final int priority;
+
   const DownloadRequest({
     required this.recordKey,
     required this.bangumiId,
@@ -94,6 +124,7 @@ class DownloadRequest {
     required this.httpHeaders,
     required this.adBlockerEnabled,
     required this.episode,
+    this.priority = 0,
   });
 }
 
@@ -241,8 +272,49 @@ class DownloadManager implements IDownloadManager {
 
   String _getEpisodeDir(String downloadBase, int bangumiId, String pluginName,
       int episodeNumber) {
-    return path.join(
-        downloadBase, '${bangumiId}_$pluginName', '$episodeNumber');
+    return path.join(downloadBase,
+        '${bangumiId}_${sanitizePluginName(pluginName)}', '$episodeNumber');
+  }
+
+  /// B367: roots a stored episode directory may live
+  /// under. B375 (#8): the recorded roots (current +
+  /// previous custom directories, raw) count even while
+  /// a root temporarily does not exist — deriving roots
+  /// from getDownloadDirectory() dropped the custom root
+  /// exactly when it was missing, so old downloads could
+  /// neither be deleted nor resumed.
+  Future<List<String>> _downloadRoots() async {
+    return <String>{
+      await getDefaultDownloadDirectory(),
+      ..._directoryService.recordedRoots,
+    }.toList();
+  }
+
+  /// B367: recursive delete with a root check. A stored
+  /// directory outside every download root (forged by a
+  /// backup, or left under a since-changed custom root)
+  /// is refused — the caller still clears the record.
+  Future<void> _deleteDownloadDir(String dirPath) async {
+    final roots = await _downloadRoots();
+    var allowed = isDeletableDownloadDir(dirPath, roots);
+    if (allowed) {
+      allowed = false;
+      for (final root in roots) {
+        if (await isPathWithinRootResolved(root, dirPath)) {
+          allowed = true;
+          break;
+        }
+      }
+    }
+    if (!allowed) {
+      AnikumoLogger().w(
+        'DownloadManager: refusing to delete directory outside '
+        'the download roots: $dirPath',
+      );
+      return;
+    }
+    final dir = Directory(dirPath);
+    if (await dir.exists()) await dir.delete(recursive: true);
   }
 
   /// Resolves the episode directory (kept from a previous attempt if any),
@@ -254,7 +326,26 @@ class DownloadManager implements IDownloadManager {
     int episodeNumber,
   ) async {
     final storedDir = episode.downloadDirectory.trim();
-    final episodeDir = storedDir.isNotEmpty
+    // B367: a stored directory outside the download
+    // roots (e.g. forged by a restored backup) is not
+    // written to either; fall back to the computed one.
+    final roots = await _downloadRoots();
+    final storedRoot = storedDir.isEmpty
+        ? null
+        : roots.where((root) => isPathWithinRoot(root, storedDir)).firstOrNull;
+    // B375 (#8): a recorded directory whose root is
+    // currently missing (SD removed) must not be
+    // recreated on the wrong volume or silently swapped
+    // for the fallback — fail clearly and keep the
+    // recorded path so resume works when it returns.
+    if (storedRoot != null &&
+        storedRoot != await getDefaultDownloadDirectory() &&
+        !await Directory(storedRoot).exists()) {
+      throw DownloadDirectoryException(
+        S.t('原下载目录当前不可用（可能已移除），恢复该目录后可继续下载'),
+      );
+    }
+    final episodeDir = storedRoot != null
         ? storedDir
         : _getEpisodeDir(await _directoryService.getDownloadDirectory(),
             bangumiId, pluginName, episodeNumber);
@@ -306,6 +397,7 @@ class DownloadManager implements IDownloadManager {
     } else {
       request.episode.status = DownloadStatus.pending;
       _queue.add(request);
+      _sortQueueByPriority();
       _activeTasks[key] = task;
     }
   }
@@ -388,6 +480,7 @@ class DownloadManager implements IDownloadManager {
         request.episode.status = DownloadStatus.pending;
       }
       _queue.add(request);
+      _sortQueueByPriority();
     }
   }
 
@@ -424,6 +517,16 @@ class DownloadManager implements IDownloadManager {
         .firstOrNull;
     if (request == null) return false;
     return moveQueueItemToFront(_queue, request);
+  }
+
+  void _sortQueueByPriority() {
+    final sorted = DownloadScheduler.sortByPriority(
+      _queue,
+      (r) => r.priority,
+    );
+    _queue
+      ..clear()
+      ..addAll(sorted);
   }
 
   void _processQueue() {
@@ -898,6 +1001,52 @@ class DownloadManager implements IDownloadManager {
     }
     final speed = _speedTrackers[key]?.currentSpeed ?? 0.0;
     onProgress?.call(task.recordKey, task.episodeNumber, episode, speed);
+    // Batch 352 (#14): auto-clean a just-finished
+    // download the user has already watched (opt-in).
+    if (noticeKind != null &&
+        episode.status == DownloadStatus.completed) {
+      unawaited(_maybeCleanWatched(task, episode));
+    }
+  }
+
+  Future<void> _maybeCleanWatched(
+    DownloadTask task,
+    DownloadEpisode episode,
+  ) async {
+    try {
+      if (!GStorage.getSetting(SettingsKeys.downloadAutoCleanWatched)) {
+        return;
+      }
+      final record = GStorage.downloads.get(task.recordKey);
+      if (record == null) return;
+      var watched = false;
+      for (final history in GStorage.histories.values) {
+        if (history.bangumiItem.id != record.bangumiId) continue;
+        final progress = history.progresses[task.episodeNumber];
+        if (DownloadScheduler.isWatched(
+          episodeNumber: task.episodeNumber,
+          lastWatchEpisode: history.lastWatchEpisode,
+          progressSeconds: progress?.progress.inSeconds ?? 0,
+        )) {
+          watched = true;
+          break;
+        }
+      }
+      if (!watched) return;
+      await deleteEpisodeFiles(
+        record.bangumiId,
+        record.pluginName,
+        task.episodeNumber,
+        episode: episode,
+      );
+      episode.status = DownloadStatus.paused;
+      episode.localM3u8Path = '';
+      episode.progressPercent = 0;
+      episode.downloadedSegments = 0;
+      onProgress?.call(task.recordKey, task.episodeNumber, episode, 0);
+    } catch (_) {
+      // Cleanup is best-effort; never break downloads.
+    }
   }
 
   Future<String> _fetchM3u8(
@@ -1009,22 +1158,16 @@ class DownloadManager implements IDownloadManager {
   Future<void> deleteEpisodeFiles(
       int bangumiId, String pluginName, int episodeNumber,
       {DownloadEpisode? episode}) async {
-    final dir = Directory(await _episodeDirForDeletion(
+    await _deleteDownloadDir(await _episodeDirForDeletion(
         episode, bangumiId, pluginName, episodeNumber));
-    if (await dir.exists()) {
-      await dir.delete(recursive: true);
-    }
   }
 
   @override
   Future<void> deleteRecordFiles(int bangumiId, String pluginName,
       {DownloadRecord? record}) async {
     if (record == null) {
-      final dir = Directory(path.join(
-          await getDefaultDownloadDirectory(), '${bangumiId}_$pluginName'));
-      if (await dir.exists()) {
-        await dir.delete(recursive: true);
-      }
+      await _deleteDownloadDir(path.join(await getDefaultDownloadDirectory(),
+          '${bangumiId}_${sanitizePluginName(pluginName)}'));
       return;
     }
 
@@ -1034,14 +1177,17 @@ class DownloadManager implements IDownloadManager {
     for (final entry in record.episodes.entries) {
       final episodeDir = await _episodeDirForDeletion(
           entry.value, bangumiId, pluginName, entry.key);
-      final dir = Directory(episodeDir);
-      if (await dir.exists()) {
-        await dir.delete(recursive: true);
-      }
+      await _deleteDownloadDir(episodeDir);
       parentDirs.add(path.dirname(episodeDir));
     }
 
+    // B367: the parent cleanup must also stay inside a
+    // download root — a forged episode dir directly
+    // under a root would otherwise try to delete the
+    // root itself once empty.
+    final roots = await _downloadRoots();
     for (final parentDir in parentDirs) {
+      if (!isDeletableDownloadDir(parentDir, roots)) continue;
       try {
         await Directory(parentDir).delete();
       } on FileSystemException {

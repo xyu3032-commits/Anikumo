@@ -47,6 +47,17 @@ abstract final class MangaAutoScroll {
   static int clampSpeed(int speed) =>
       speed < minSpeed ? minSpeed : (speed > maxSpeed ? maxSpeed : speed);
 
+  /// B351 (#9): whether reaching the chapter end while
+  /// auto-scrolling should load the next chapter and keep
+  /// scrolling. Only a live auto-scroll session counts —
+  /// a paused session stays paused, and the last chapter
+  /// has nowhere to continue to.
+  static bool shouldContinueNextChapter({
+    required bool enabled,
+    required bool wasAutoScrolling,
+    required bool hasNextChapter,
+  }) => enabled && wasAutoScrolling && hasNextChapter;
+
   /// Converts elapsed milliseconds at [speed] px/s into whole pixels
   /// to scroll now plus the fractional remainder carried to the next
   /// tick. Long stalls are capped at 4 ticks so a paused app does not

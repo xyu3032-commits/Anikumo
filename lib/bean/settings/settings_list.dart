@@ -1,4 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+
+import 'package:anikumo/services/storage/storage.dart';
 
 import 'package:anikumo/bean/widget/content_section.dart';
 import 'package:anikumo/bean/widget/split_list_row.dart';
@@ -290,6 +294,11 @@ class SettingsSliderTile extends StatelessWidget {
             showValueIndicator: ShowValueIndicator.never,
             padding: EdgeInsets.zero,
             onChanged: onChanged,
+            // B376: numeric setting writes coalesce during
+            // a drag (see GStorage.putSetting); releasing
+            // the slider lands the final value at once.
+            onChangeEnd: (_) =>
+                unawaited(GStorage.flushPendingSettings()),
           ),
         ],
       ),

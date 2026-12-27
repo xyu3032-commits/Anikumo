@@ -12,7 +12,9 @@ import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/browse/feed_builder.dart';
 import 'package:anikumo/services/network/bangumi_acceleration.dart';
 import 'package:anikumo/utils/constants.dart';
+import 'package:anikumo/pages/discover/video_wallpaper_background.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/pages/social/birthday_page.dart';
 
 /// 精选 (featured) tab: a curated browse surface assembled from data the
 /// app already fetches — Bangumi trends for the hero and 趋势热播，
@@ -89,97 +91,107 @@ class _FeaturedPageState extends State<FeaturedPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: CustomScrollView(
-          key: const PageStorageKey('featured-tab'),
-          scrollCacheExtent: const ScrollCacheExtent.pixels(600),
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 2),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      S.t('FEATURED · 编辑精选'),
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: Theme.of(context).colorScheme.outline,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 2.4,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      S.t('精选'),
-                      style: Theme.of(context).textTheme.headlineMedium
-                          ?.copyWith(fontWeight: FontWeight.w800),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            if (_loading)
-              const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: LoadingIndicator()),
-              )
-            else if (_failed || _feed == null)
-              SliverFillRemaining(
-                hasScrollBody: false,
-                child: GeneralErrorWidget(
-                  errMsg: S.t('精选内容加载失败，请检查网络后重试。'),
-                  onRetry: _load,
-                ),
-              )
-            else ...[
-              if (_feed!.hero != null)
+      // B349 (#4): video wallpaper behind the home (featured)
+      // feed too, same power-save/background pause as discover.
+      body: Stack(
+        children: [
+          const Positioned.fill(child: VideoWallpaperBackground()),
+          RefreshIndicator(
+            onRefresh: _load,
+            child: CustomScrollView(
+              key: const PageStorageKey('featured-tab'),
+              scrollCacheExtent: const ScrollCacheExtent.pixels(600),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 10),
-                    child: ScaleIn(
-                      child: EditorialHero(
-                        item: _feed!.hero!,
-                        kicker: S.t('编辑主推 · HEADLINE'),
-                        onTap: () => context.pushNamed(
-                          '/info/',
-                          arguments: _feed!.hero!,
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          S.t('FEATURED · 编辑精选'),
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.outline,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 2.4,
+                              ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          S.t('精选'),
+                          style: Theme.of(context).textTheme.headlineMedium
+                              ?.copyWith(fontWeight: FontWeight.w800),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // B355 (#27): birthday card, only on the day.
+                const SliverToBoxAdapter(child: BirthdayHomeCard()),
+                if (_loading)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(child: LoadingIndicator()),
+                  )
+                else if (_failed || _feed == null)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: GeneralErrorWidget(
+                      errMsg: S.t('精选内容加载失败，请检查网络后重试。'),
+                      onRetry: _load,
+                    ),
+                  )
+                else ...[
+                  if (_feed!.hero != null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: ScaleIn(
+                          child: EditorialHero(
+                            item: _feed!.hero!,
+                            kicker: S.t('编辑主推 · HEADLINE'),
+                            onTap: () => context.pushNamed(
+                              '/info/',
+                              arguments: _feed!.hero!,
+                            ),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ),
-              // Batch 308: an empty section hides whole
-              // (header + rail take no height).
-              for (final (i, section) in _feed!.sections.indexed)
-                if (section.items.isNotEmpty) ...[
-                  SliverToBoxAdapter(
-                    child: EditorialSectionHeader(
-                      index: (i + 1).toString().padLeft(2, '0'),
-                      label: switch (section.id) {
-                        'trending' => 'TRENDING',
-                        'top_rated' => 'TOP RATED',
-                        'hidden_gems' => 'HIDDEN GEMS',
-                        _ => 'FEATURED',
-                      },
-                      title: section.title,
-                      subtitle: section.subtitle,
-                      actionLabel: S.t('更多'),
-                      onAction: () => context.pushNamed(
-                        '/tab/featured/more',
-                        arguments: section.id,
+                  // Batch 308: an empty section hides whole
+                  // (header + rail take no height).
+                  for (final (i, section) in _feed!.sections.indexed)
+                    if (section.items.isNotEmpty) ...[
+                      SliverToBoxAdapter(
+                        child: EditorialSectionHeader(
+                          index: (i + 1).toString().padLeft(2, '0'),
+                          label: switch (section.id) {
+                            'trending' => 'TRENDING',
+                            'top_rated' => 'TOP RATED',
+                            'hidden_gems' => 'HIDDEN GEMS',
+                            _ => 'FEATURED',
+                          },
+                          title: section.title,
+                          subtitle: section.subtitle,
+                          actionLabel: S.t('更多'),
+                          onAction: () => context.pushNamed(
+                            '/tab/featured/more',
+                            arguments: section.id,
+                          ),
+                        ),
                       ),
-                    ),
+                      SliverToBoxAdapter(child: _sectionBody(section)),
+                    ],
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: StyleString.sectionSpace),
                   ),
-                  SliverToBoxAdapter(child: _sectionBody(section)),
                 ],
-              const SliverToBoxAdapter(
-                child: SizedBox(height: StyleString.sectionSpace),
-              ),
-            ],
-          ],
-        ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

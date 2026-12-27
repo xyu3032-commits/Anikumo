@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:hive_ce/hive.dart';
 import 'package:anikumo/services/logging/logger.dart';
@@ -213,6 +214,9 @@ class GStorage {
   /// Flush every box now (app backgrounding / exit). Best-effort
   /// per box: one failing box must not block the rest.
   static Future<void> flushAll() async {
+    // B376: land any debounced numeric settings first so the
+    // flush below actually covers them.
+    await flushPendingSettings();
     for (final timer in _flushTimers.values) {
       timer.cancel();
     }
@@ -238,16 +242,31 @@ class GStorage {
 
     Hive.registerAdapters();
 
-    // Open each box with automatic recovery on corruption
-    favorites = await _openBoxSafe<BangumiItem>(AppProfiles.boxName('favorites'));
-    collectibles = await _openBoxSafe<CollectedBangumi>(AppProfiles.boxName('collectibles'));
-    histories = await _openBoxSafe<History>(AppProfiles.boxName('histories'));
-    _setting = await _openBoxSafe<dynamic>(AppProfiles.boxName('setting'));
-    collectChanges =
-        await _openBoxSafe<CollectedBangumiChange>(AppProfiles.boxName('collectchanges'));
-    shieldList = await _openBoxSafe<String>(AppProfiles.boxName('shieldList'));
-    searchHistory = await _openBoxSafe<SearchHistory>(AppProfiles.boxName('searchHistory'));
-    downloads = await _openBoxSafe<DownloadRecord>(AppProfiles.boxName('downloads'));
+    // B376: open all boxes in parallel — they are distinct
+    // files, and the sequential awaits serialized eight
+    // disk opens on the cold-start path. Each still gets
+    // its own corruption recovery. (The legacy favorites
+    // box stays: CollectCrudRepository still reads it for
+    // the old-version migration, so it cannot be dropped.)
+    final opened = await Future.wait<Object>([
+      _openBoxSafe<BangumiItem>(AppProfiles.boxName('favorites')),
+      _openBoxSafe<CollectedBangumi>(AppProfiles.boxName('collectibles')),
+      _openBoxSafe<History>(AppProfiles.boxName('histories')),
+      _openBoxSafe<dynamic>(AppProfiles.boxName('setting')),
+      _openBoxSafe<CollectedBangumiChange>(
+          AppProfiles.boxName('collectchanges')),
+      _openBoxSafe<String>(AppProfiles.boxName('shieldList')),
+      _openBoxSafe<SearchHistory>(AppProfiles.boxName('searchHistory')),
+      _openBoxSafe<DownloadRecord>(AppProfiles.boxName('downloads')),
+    ]);
+    favorites = opened[0] as Box<BangumiItem>;
+    collectibles = opened[1] as Box<CollectedBangumi>;
+    histories = opened[2] as Box<History>;
+    _setting = opened[3] as Box<dynamic>;
+    collectChanges = opened[4] as Box<CollectedBangumiChange>;
+    shieldList = opened[5] as Box<String>;
+    searchHistory = opened[6] as Box<SearchHistory>;
+    downloads = opened[7] as Box<DownloadRecord>;
     if (Platform.isIOS) {
       await rebaseIosDownloadPaths(downloads);
     }
@@ -456,6 +475,12 @@ class GStorage {
     SettingContext context = const SettingContext(),
   }) {
     final defaultValue = key.resolveDefault(context);
+    // B376: a debounced numeric write (slider drag) is the
+    // newest value even before it lands in the box.
+    final pending = _pendingSettingValues[key.name];
+    if (pending is T) {
+      return pending;
+    }
     final storedValue = _setting.get(key.name);
     if (storedValue is T) {
       return storedValue;
@@ -463,9 +488,101 @@ class GStorage {
     return defaultValue;
   }
 
+  // B376: slider onChanged fires per tick and each tick used
+  // to append a Hive frame. Numeric writes are coalesced:
+  // the value is visible through getSetting immediately,
+  // the box write lands 250 ms after the last tick (or at
+  // once via flushPendingSettings on slider release /
+  // backgrounding). Non-numeric writes stay immediate.
+  static const Duration _settingDebounce = Duration(milliseconds: 250);
+  static final Map<String, Object?> _pendingSettingValues = {};
+  static final Map<String, Timer> _pendingSettingTimers = {};
+  static final Map<String, DateTime> _lastNumericSettingWrite = {};
+
   static Future<void> putSetting<T>(SettingKey<T> key, T value) async {
+    if (value is num) {
+      final now = DateTime.now();
+      final last = _lastNumericSettingWrite[key.name];
+      // A lone write (or the first tick of a drag) lands
+      // immediately, exactly as before; only rapid repeats
+      // of the same key coalesce into one trailing write.
+      if (last == null ||
+          now.difference(last) >= _settingDebounce &&
+              !_pendingSettingValues.containsKey(key.name)) {
+        if (_lastNumericSettingWrite.length > 512) {
+          _lastNumericSettingWrite.clear();
+        }
+        _lastNumericSettingWrite[key.name] = now;
+        await _setting.put(key.name, value);
+        flushSoon(_setting);
+        return;
+      }
+      _pendingSettingValues[key.name] = value;
+      _pendingSettingTimers[key.name]?.cancel();
+      _pendingSettingTimers[key.name] = Timer(_settingDebounce, () {
+        _pendingSettingTimers.remove(key.name);
+        final latest = _pendingSettingValues.remove(key.name);
+        _lastNumericSettingWrite[key.name] = DateTime.now();
+        unawaited(_setting.put(key.name, latest).then((_) {
+          flushSoon(_setting);
+        }).catchError((_) {}));
+      });
+      return;
+    }
+    // An immediate write supersedes any pending one for the
+    // same key so a stale timer cannot overwrite it later.
+    _pendingSettingTimers.remove(key.name)?.cancel();
+    _pendingSettingValues.remove(key.name);
     await _setting.put(key.name, value);
     flushSoon(_setting);
+  }
+
+  /// Land every debounced numeric setting now (slider
+  /// onChangeEnd, app backgrounding via flushAll).
+  static Future<void> flushPendingSettings() async {
+    if (_pendingSettingValues.isEmpty) return;
+    for (final timer in _pendingSettingTimers.values) {
+      timer.cancel();
+    }
+    _pendingSettingTimers.clear();
+    final pending = Map<String, Object?>.of(_pendingSettingValues);
+    _pendingSettingValues.clear();
+    try {
+      await _setting.putAll(pending);
+      flushSoon(_setting);
+    } catch (_) {}
+  }
+
+  // B376: JSON-string settings are re-decoded on hot paths
+  // (collect groups load per rebuild). Memoize the decoded
+  // value per key, keyed by the raw string: an unchanged
+  // string returns the same decoded object without a
+  // re-decode. Callers must treat the result as read-only
+  // (build fresh models from it, never mutate it).
+  static final Map<String, (String, Object?)> _decodedSettingJson = {};
+  static const int _decodedSettingJsonCap = 64;
+
+  /// Decoded JSON for a JSON-string setting, or null when
+  /// the stored string is empty / not valid JSON. The raw
+  /// string is compared first; only a changed string pays
+  /// for a decode.
+  static Object? decodeSettingJson(SettingKey<String> key) {
+    final raw = getSetting(key);
+    if (raw.isEmpty) return null;
+    final hit = _decodedSettingJson[key.name];
+    if (hit != null && hit.$1 == raw) return hit.$2;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      decoded = null;
+    }
+    _decodedSettingJson.remove(key.name);
+    _decodedSettingJson[key.name] = (raw, decoded);
+    while (_decodedSettingJson.length > _decodedSettingJsonCap) {
+      _decodedSettingJson.remove(_decodedSettingJson.keys.first);
+    }
+    return decoded;
   }
 
   static Stream<void> watchSettings(Iterable<SettingKey<Object?>> keys) {
@@ -493,6 +610,13 @@ class GStorage {
   }
 
   static Future<void> resetSettings(Iterable<SettingKey<Object?>> keys) async {
+    // B376: drop pending debounced writes for reset keys,
+    // or the timer would resurrect the deleted value.
+    for (final key in keys) {
+      _pendingSettingTimers.remove(key.name)?.cancel();
+      _pendingSettingValues.remove(key.name);
+      _decodedSettingJson.remove(key.name);
+    }
     await _setting.deleteAll(keys.map((key) => key.name));
     await _setting.flush();
   }

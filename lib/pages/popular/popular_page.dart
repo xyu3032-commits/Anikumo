@@ -12,6 +12,7 @@ import 'package:anikumo/bean/card/bangumi_card.dart';
 import 'package:anikumo/services/anime/anime_auto_update.dart';
 import 'package:anikumo/services/cross_zone/cross_zone_library.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
@@ -66,25 +67,47 @@ class _PopularPageState extends State<PopularPage> {
     // Batch 233 （追番自动更新 pack): opening the anime
     // home kicks a throttled update check.
     AnimeAutoUpdate.maybeCheck();
+    _reloadContinue();
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
+  }
+
+  void _reloadContinue() {
     CrossZoneLibrary.continueEntries().then((entries) {
       if (mounted) setState(() => _continueEntries = entries);
     });
   }
 
+  void _onPrivacyChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _reloadContinue();
+  }
+
   @override
   void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
     scrollController.removeListener(scrollListener);
     scrollController.dispose();
     super.dispose();
   }
 
   Future<void> _randomRecommendation() async {
+    // B375: hidden works leave the random pool entirely,
+    // both as collected entries and as popular candidates.
+    final hidden = PrivacySpace.hiddenChecker();
     final collected = PrivacyGate.guestMode
         ? <Never>[]
-        : GStorage.collectibles.values.toList();
+        : GStorage.collectibles.values
+            .where((c) => !hidden('anime:${c.bangumiItem.id}'))
+            .toList();
     final pool = RandomRecommendation.pool(collected, [
-      ...popularController.trendList,
-      ...popularController.bangumiList,
+      for (final item in [
+        ...popularController.trendList,
+        ...popularController.bangumiList,
+      ])
+        if (!hidden('anime:${item.id}')) item,
     ]);
     var picked = RandomRecommendation.pick(pool);
     final selected = await showDialog<BangumiItem>(
@@ -301,13 +324,18 @@ class _PopularPageState extends State<PopularPage> {
   // spotlight/rank presentations of the same list.
   List<BangumiItem> _filtered(List<BangumiItem> rawList) {
     final filterKeywords = TitleFilterStore.loadKeywords();
-    if (filterKeywords.isEmpty) return rawList;
+    // B375: the home recommendation pool (hero / ranking /
+    // taste rail / feed all read this list) excludes
+    // locked privacy-space works even when they trend.
+    final hidden = PrivacySpace.hiddenChecker();
     return [
       for (final item in rawList)
-        if (!titleBlocked(
-          item.nameCn.isNotEmpty ? item.nameCn : item.name,
-          filterKeywords,
-        ))
+        if (!hidden('anime:${item.id}') &&
+            (filterKeywords.isEmpty ||
+                !titleBlocked(
+                  item.nameCn.isNotEmpty ? item.nameCn : item.name,
+                  filterKeywords,
+                )))
           item,
     ];
   }

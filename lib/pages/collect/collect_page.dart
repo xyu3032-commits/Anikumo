@@ -22,9 +22,14 @@ import 'package:anikumo/pages/collect/poster_wall_page.dart';
 import 'package:anikumo/services/collect/batch_selection.dart';
 import 'package:anikumo/services/collect/collect_groups.dart';
 import 'package:anikumo/services/collect/watch_progress.dart';
+import 'package:anikumo/repositories/download_repository.dart';
+import 'package:anikumo/services/download/offline_mode.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/bean/widget/offline_mode_banner.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 class CollectPage extends StatefulWidget {
   const CollectPage({super.key, required this.controller});
@@ -249,6 +254,20 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
       GStorage.getSetting(SettingsKeys.defaultCollectLayout),
     );
     collectController.loadCollectibles();
+    PrivacySpace.revision.addListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
+  }
+
+  @override
+  void dispose() {
+    PrivacySpace.revision.removeListener(_onPrivacyChanged);
+    PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
+    super.dispose();
+  }
+
+  void _onPrivacyChanged() {
+    collectController.loadCollectibles();
+    if (mounted) setState(() {});
   }
 
   void _changeLayout(CollectLayout layout) {
@@ -299,6 +318,14 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // B375: guest mode hides the collection.
+    if (PrivacyGate.guestMode) {
+      return Scaffold(
+        body: SafeArea(
+          child: Center(child: Text(S.t('访客模式下收藏已隐藏'))),
+        ),
+      );
+    }
     return Scaffold(
       bottomNavigationBar: _selectionMode ? _batchBar(context) : null,
       body: SafeArea(
@@ -306,6 +333,7 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            OfflineModeBanner(onChanged: () => setState(() {})),
             // Batch 233 （追番自动更新 pack): pending update
             // notices sit above the page head.
             ValueListenableBuilder<int>(
@@ -461,14 +489,42 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
             ),
             Expanded(
               child: Observer(
-                builder: (context) => CollectLibraryView(
+                builder: (context) {
+                  // B376: hoist the per-item work out of the
+                  // filter — the groups JSON was decoded and
+                  // the download records rescanned once per
+                  // collectible on every rebuild. Both are
+                  // also skipped entirely when their filter
+                  // is inactive (visible/matches are then
+                  // unconditionally true).
+                  final offline = OfflineMode.enabled;
+                  final downloadedIds = offline
+                      ? OfflineMode.downloadedAnimeIds(
+                          inject<IDownloadRepository>(),
+                        )
+                      : const <int>{};
+                  final groupsState =
+                      (_groupFilter == null && _tagFilter == null)
+                      ? null
+                      : CollectGroupsState.load();
+                  return CollectLibraryView(
                   entries: collectController.collectibles
                       .where(
-                        (c) => CollectGroupsState.load().matches(
-                          CollectGroupsState.itemKey('anime', c.bangumiItem.id),
-                          groupId: _groupFilter,
-                          tag: _tagFilter,
-                        ),
+                        (c) =>
+                            OfflineMode.visible(
+                              offline: offline,
+                              downloaded:
+                                  downloadedIds.contains(c.bangumiItem.id),
+                            ) &&
+                            (groupsState == null ||
+                                groupsState.matches(
+                                  CollectGroupsState.itemKey(
+                                    'anime',
+                                    c.bangumiItem.id,
+                                  ),
+                                  groupId: _groupFilter,
+                                  tag: _tagFilter,
+                                )),
                       )
                       .toList(),
                   // Batch 286 (#22): per-title watched
@@ -494,7 +550,8 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                   },
                   onChangeType: (item, type) =>
                       unawaited(_changeType(item, type)),
-                ),
+                  );
+                },
               ),
             ),
           ],

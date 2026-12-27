@@ -5,6 +5,7 @@ import 'package:anikumo/bean/card/network_img_layer.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/social/bangumi_friends.dart';
 import 'package:anikumo/services/social/watch_leaderboard.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
@@ -111,7 +112,14 @@ class _FriendsPageState extends State<FriendsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('好友动态'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Builder(

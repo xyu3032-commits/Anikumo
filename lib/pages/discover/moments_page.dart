@@ -14,6 +14,7 @@ import 'package:anikumo/services/stats/watch_stats.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 
 /// 时光 tab (batch 37): everything personal that used to sit
 /// at the bottom of the discover page as 「我的时光」 — moved
@@ -75,7 +76,14 @@ class _MomentsPageState extends State<MomentsPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('我的时光'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final stats = _allHistories.isEmpty

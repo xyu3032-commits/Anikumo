@@ -136,3 +136,34 @@ CastBlocker? castBlocker({
   if (referer.isNotEmpty) return CastBlocker.needsReferer;
   return null;
 }
+
+/// B366 (#70): episode targets offered on the cast
+/// remote — a window around the current episode so a
+/// long series does not flood the sheet. Pure.
+List<int> castEpisodeTargets({
+  required int episodeCount,
+  required int currentEpisode,
+  int radius = 6,
+}) {
+  if (episodeCount <= 0) return const [];
+  final current = currentEpisode.clamp(1, episodeCount);
+  final start = (current - radius).clamp(1, episodeCount);
+  final end = (current + radius).clamp(1, episodeCount);
+  return [for (var ep = start; ep <= end; ep++) ep];
+}
+
+/// B366 (#70): relative seek target for the remote's
+/// ±10s buttons, clamped into the reported duration
+/// (unknown duration = no upper clamp). Pure.
+Duration castSeekTarget({
+  required Duration position,
+  required Duration duration,
+  required int deltaSeconds,
+}) {
+  var target = position.inSeconds + deltaSeconds;
+  if (target < 0) target = 0;
+  if (duration.inSeconds > 0 && target > duration.inSeconds) {
+    target = duration.inSeconds;
+  }
+  return Duration(seconds: target);
+}

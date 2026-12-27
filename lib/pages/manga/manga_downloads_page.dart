@@ -20,6 +20,7 @@ import 'package:anikumo/services/manga/manga_download_queue.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
+import 'package:anikumo/pages/manga/manga_offline_pack_actions.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import '../../utils/error_message.dart';
 
@@ -35,6 +36,21 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
   List<MangaDownloadEntry> _entries = const [];
   int _sizeBytes = 0;
   bool _loading = true;
+
+  /// B367: one export/import at a time — double taps
+  /// used to stack save dialogs and run two pack
+  /// imports over the same chapter directories.
+  bool _fileActionBusy = false;
+
+  Future<void> _runFileAction(Future<void> Function() action) async {
+    if (_fileActionBusy) return;
+    setState(() => _fileActionBusy = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) setState(() => _fileActionBusy = false);
+    }
+  }
 
   @override
   void initState() {
@@ -55,12 +71,17 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
 
   String get _sizeLabel {
     final mb = _sizeBytes / (1024 * 1024);
-    return mb >= 100 ? '${mb.toStringAsFixed(0)} MB' : '${mb.toStringAsFixed(1)} MB';
+    return mb >= 100
+        ? '${mb.toStringAsFixed(0)} MB'
+        : '${mb.toStringAsFixed(1)} MB';
   }
 
   /// Batch 234 （章节导出 pack): pack one downloaded
   /// chapter into a CBZ and let the user save it.
-  Future<void> _exportEntry(MangaDownloadEntry entry) async {
+  Future<void> _exportEntry(MangaDownloadEntry entry) =>
+      _runFileAction(() => _exportEntryInner(entry));
+
+  Future<void> _exportEntryInner(MangaDownloadEntry entry) async {
     final pages = await MangaDownloadStore.localPages(
       entry.source,
       entry.mangaId,
@@ -90,7 +111,11 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
 
   /// Batch 279 (#10): the local page bytes of one entry,
   /// or null (with a toast) when the files are unusable.
-  Future<List<Uint8List>?> _entryPageBytes(
+  /// B375: also reports how many page files were
+  /// missing/unreadable, so exports can state the
+  /// missing-page count instead of failing whole or
+  /// silently shipping a chapter with holes.
+  Future<({List<Uint8List> bytes, int missingPages})?> _entryPageBytes(
     MangaDownloadEntry entry,
   ) async {
     final pages = await MangaDownloadStore.localPages(
@@ -105,18 +130,40 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
       return null;
     }
     final bytesList = <Uint8List>[];
+    var missing = 0;
     for (final page in pages) {
-      final path = Uri.parse(page.url).toFilePath();
-      bytesList.add(await File(path).readAsBytes());
+      try {
+        final path = Uri.parse(page.url).toFilePath();
+        bytesList.add(await File(path).readAsBytes());
+      } catch (_) {
+        missing++;
+      }
     }
-    return bytesList;
+    if (bytesList.isEmpty) {
+      if (mounted) {
+        AnikumoDialog.showToast(message: S.t('这一话的本地文件不完整，无法导出'));
+      }
+      return null;
+    }
+    return (bytes: bytesList, missingPages: missing);
+  }
+
+  void _toastMissingPages(int missingPages) {
+    if (missingPages <= 0 || !mounted) return;
+    AnikumoDialog.showToast(
+      message: S.f('有 {} 页本地文件缺失或损坏，导出中已跳过', [missingPages]),
+    );
   }
 
   /// Batch 279 (#10): save [bytes] through the same
   /// save-file flow as the film favorites export (the
   /// picker writes on mobile; desktop gets the bytes
   /// written to the picked path explicitly).
-  Future<void> _saveExport(
+  /// B374 (#40): returns whether the file was saved —
+  /// false when the user cancels the picker (or saving
+  /// fails), so segmented exports can stop. Callers that
+  /// save a single file ignore the result.
+  Future<bool> _saveExport(
     MangaDownloadEntry entry, {
     required String dialogTitle,
     required String fileName,
@@ -138,16 +185,23 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
       if (mounted && path != null) {
         AnikumoDialog.showToast(message: S.f('已导出 {} 页', [pageCount]));
       }
+      return path != null;
     } catch (e) {
       if (mounted) {
         AnikumoDialog.showToast(message: S.f('导出失败：{}', [friendlyError(e)]));
       }
+      return false;
     }
   }
 
-  Future<void> _exportEntryPdf(MangaDownloadEntry entry) async {
-    final bytesList = await _entryPageBytes(entry);
-    if (bytesList == null) return;
+  Future<void> _exportEntryPdf(MangaDownloadEntry entry) =>
+      _runFileAction(() => _exportEntryPdfInner(entry));
+
+  Future<void> _exportEntryPdfInner(MangaDownloadEntry entry) async {
+    final loaded = await _entryPageBytes(entry);
+    if (loaded == null) return;
+    final bytesList = loaded.bytes;
+    _toastMissingPages(loaded.missingPages);
     final pdf = await buildChapterPdfBytes(bytesList);
     await _saveExport(
       entry,
@@ -163,31 +217,125 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
     );
   }
 
-  Future<void> _exportEntryLongImage(MangaDownloadEntry entry) async {
-    final bytesList = await _entryPageBytes(entry);
-    if (bytesList == null) return;
-    final stitched = await compute(buildLongImageBytes, bytesList);
-    if (stitched == null) {
+  Future<void> _exportEntryLongImage(MangaDownloadEntry entry) =>
+      _runFileAction(() => _exportEntryLongImageInner(entry));
+
+  Future<void> _exportEntryLongImageInner(MangaDownloadEntry entry) async {
+    final loaded = await _entryPageBytes(entry);
+    if (loaded == null) return;
+    final bytesList = loaded.bytes;
+    // B374 (#40): segmented stitch — a long chapter
+    // becomes several near-full-resolution strips
+    // instead of one shrunken image. B375: the report
+    // variant counts undecodable pages so missing
+    // pages are stated, not silently dropped.
+    final report = await compute(buildLongImageSegmentsReport, bytesList);
+    final segments = report.segments;
+    _toastMissingPages(loaded.missingPages + report.skippedPages);
+    if (segments.isEmpty) {
       if (mounted) {
         AnikumoDialog.showToast(message: S.t('这一话的本地文件不完整，无法导出'));
       }
       return;
     }
-    await _saveExport(
-      entry,
-      dialogTitle: S.t('保存长图'),
-      fileName: chapterExportFileName(
-        entry.mangaTitle,
-        entry.chapterLabel,
-        'jpg',
-      ),
-      extension: 'jpg',
-      bytes: stitched,
-      pageCount: bytesList.length,
+    final baseName = chapterExportFileName(
+      entry.mangaTitle,
+      entry.chapterLabel,
+      'jpg',
     );
+    if (segments.length == 1) {
+      await _saveExport(
+        entry,
+        dialogTitle: S.t('保存长图'),
+        fileName: baseName,
+        extension: 'jpg',
+        bytes: segments.single,
+        pageCount: report.decodedPages,
+      );
+      return;
+    }
+    final dot = baseName.lastIndexOf('.');
+    for (var i = 0; i < segments.length; i++) {
+      if (!mounted) return;
+      AnikumoDialog.showToast(
+        message: S.f('长图共 {} 段，正在保存第 {} 段', [segments.length, i + 1]),
+      );
+      final saved = await _saveExport(
+        entry,
+        dialogTitle: S.t('保存长图'),
+        // Segment number before the extension: -1/-2…
+        fileName:
+            '${baseName.substring(0, dot)}-${i + 1}${baseName.substring(dot)}',
+        extension: 'jpg',
+        bytes: segments[i],
+        pageCount: report.decodedPages,
+      );
+      if (!saved) {
+        // Cancelled (or failed): stop, keep the segments
+        // already saved, skip the rest.
+        if (mounted) {
+          AnikumoDialog.showToast(message: S.t('已取消保存剩余分段'));
+        }
+        return;
+      }
+    }
   }
 
   bool _cleaning = false;
+
+  /// B376: destructive download deletion always asks
+  /// first, and the copy says the local files go too —
+  /// a misclick used to delete a chapter (or everything)
+  /// with no way back.
+  Future<bool> _confirmDelete(String title, String message) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t(title)),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(S.t('删除')),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  Future<void> _deleteEntry(MangaDownloadEntry entry) async {
+    final ok = await _confirmDelete(
+      '删除这一话下载？',
+      S.f('将删除《{}》{} 的已下载文件，释放的空间不可恢复；需要时可重新下载。', [
+        entry.mangaTitle,
+        entry.chapterLabel,
+      ]),
+    );
+    if (!ok) return;
+    await MangaDownloadStore.deleteEntry(entry);
+    await _load();
+  }
+
+  Future<void> _clearAllDownloads() async {
+    final ok = await _confirmDelete(
+      '清空全部下载？',
+      S.f('将删除全部 {} 话已下载漫画的文件（共 {}），不可恢复；需要时可重新下载。', [
+        _entries.length,
+        _sizeLabel,
+      ]),
+    );
+    if (!ok) return;
+    await MangaDownloadStore.clearAll();
+    await _load();
+    if (mounted) {
+      AnikumoDialog.showToast(message: S.t('已清空全部下载'));
+    }
+  }
 
   static String _formatSize(int bytes) {
     final mb = bytes / (1024 * 1024);
@@ -252,7 +400,7 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
         builder: (dialogContext) => AlertDialog(
           title: Text(S.t('清理已读章节')),
           content: Text(
-            S.f('将删除 {} 话已读章节，可释放约 {}', [
+            S.f('将删除 {} 话已读章节的已下载文件，可释放约 {}，不可恢复。', [
               read.length,
               _formatSize(bytes),
             ]),
@@ -276,10 +424,7 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
       await _load();
       if (mounted) {
         AnikumoDialog.showToast(
-          message: S.f('已清理 {} 话，释放约 {}', [
-            read.length,
-            _formatSize(bytes),
-          ]),
+          message: S.f('已清理 {} 话，释放约 {}', [read.length, _formatSize(bytes)]),
         );
       }
     } finally {
@@ -294,6 +439,26 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
       appBar: AppBar(
         title: Text(S.t('下载管理')),
         actions: [
+          // B356 (#30): whole-manga offline pack.
+          IconButton(
+            icon: const Icon(AnikumoIcons.upload_file_outlined),
+            tooltip: S.t('导入整本离线包'),
+            onPressed: _fileActionBusy
+                ? null
+                : () => _runFileAction(() async {
+                    if (await importMangaPack(context)) await _load();
+                  }),
+          ),
+          if (_entries.isNotEmpty)
+            IconButton(
+              icon: const Icon(AnikumoIcons.folder_zip_outlined),
+              tooltip: S.t('导出整本离线包'),
+              onPressed: _fileActionBusy
+                  ? null
+                  : () => _runFileAction(
+                      () => exportMangaPack(context, _entries),
+                    ),
+            ),
           // Batch 279 (#9): one-tap cleanup of read chapters.
           if (_entries.isNotEmpty)
             IconButton(
@@ -305,13 +470,7 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
             IconButton(
               icon: const Icon(AnikumoIcons.delete_sweep_outlined),
               tooltip: S.t('清空全部下载'),
-              onPressed: () async {
-                await MangaDownloadStore.clearAll();
-                await _load();
-                if (context.mounted) {
-                  AnikumoDialog.showToast(message: S.t('已清空全部下载'));
-                }
-              },
+              onPressed: _clearAllDownloads,
             ),
         ],
       ),
@@ -323,29 +482,40 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
                 if (_entries.isEmpty)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 48, 16, 16),
-                    child: Text(
-                      S.t('还没有下载的章节\n在漫画详情页点章节旁的下载按钮'),
-                      textAlign: TextAlign.center,
+                    child: Column(
+                      children: [
+                        Text(
+                          S.t('还没有下载的章节\n在漫画详情页点章节旁的下载按钮'),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 12),
+                        FilledButton(
+                          onPressed: () => context.pushNamed('/manga/'),
+                          child: Text(S.t('去漫画专区')),
+                        ),
+                      ],
                     ),
                   )
                 else ...[
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                      child: Text(
-                        S.f('共 {} 话 · 占用 {}', [_entries.length, _sizeLabel]),
-                        style: theme.textTheme.bodyMedium?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                    child: Text(
+                      S.f('共 {} 话 · 占用 {}', [_entries.length, _sizeLabel]),
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                    for (var i = 0; i < _entries.length; i++)
-                      SlideInX(
-                        delay: Duration(milliseconds: i * 40),
-                        child: ListTile(
+                  ),
+                  for (var i = 0; i < _entries.length; i++)
+                    SlideInX(
+                      delay: Duration(milliseconds: i * 40),
+                      child: ListTile(
                         leading: MangaCover(
                           url: _entries[i].coverUrl,
                           width: 40,
                           height: 56,
+                          repairKey:
+                              'manga:${_entries[i].source}:${_entries[i].mangaId}',
                         ),
                         title: Text(
                           '${_entries[i].mangaTitle} · ${_entries[i].chapterLabel}',
@@ -353,19 +523,26 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         subtitle: Text(
-                          S.f('{} 页 · {}', [_entries[i].pageCount, _entries[i].source]),
+                          S.f('{} 页 · {}', [
+                            _entries[i].pageCount,
+                            _entries[i].source,
+                          ]),
                         ),
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             // Batch 234 （章节导出 pack).
                             if (MangaFeatures.isInstalled(
-                                MangaFeatures.cbzExportId))
+                              MangaFeatures.cbzExportId,
+                            ))
                               IconButton(
                                 icon: const Icon(
-                                    AnikumoIcons.folder_zip_outlined),
+                                  AnikumoIcons.folder_zip_outlined,
+                                ),
                                 tooltip: S.t('导出 CBZ'),
-                                onPressed: () => _exportEntry(_entries[i]),
+                                onPressed: _fileActionBusy
+                                    ? null
+                                    : () => _exportEntry(_entries[i]),
                               ),
                             // Batch 279 (#10): PDF / long-image export.
                             PopupMenuButton<String>(
@@ -392,17 +569,14 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
                             IconButton(
                               icon: const Icon(AnikumoIcons.delete_outline),
                               tooltip: S.t('删除这一话'),
-                              onPressed: () async {
-                                await MangaDownloadStore.deleteEntry(
-                                    _entries[i]);
-                                await _load();
-                              },
+                              onPressed: () => _deleteEntry(_entries[i]),
                             ),
                           ],
                         ),
                         onTap: () {
                           if (TapDebouncer.accept(
-                              'manga:${_entries[i].source}:${_entries[i].mangaId}')) {
+                            'manga:${_entries[i].source}:${_entries[i].mangaId}',
+                          )) {
                             context.pushNamed(
                               '/manga/detail',
                               arguments: MangaItem(
@@ -419,11 +593,11 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
                             );
                           }
                         },
-                        ),
                       ),
-                  ],
+                    ),
                 ],
-              ),
+              ],
+            ),
     );
   }
 
@@ -435,15 +609,15 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
   Widget _buildQueueSection(BuildContext context) {
     final queue = MangaDownloadQueue.instance;
     return AnimatedBuilder(
-      animation:
-          Listenable.merge([queue, MeteredNetworkService.listenable]),
+      animation: Listenable.merge([queue, MeteredNetworkService.listenable]),
       builder: (context, _) {
         final jobs = queue.jobs;
         if (jobs.isEmpty) return const SizedBox.shrink();
         final theme = Theme.of(context);
         // Batch 282 (#25): the Wi-Fi-only gate is
         // holding queued chapters on a metered network.
-        final wifiHeld = DownloadGate.blockedNow() &&
+        final wifiHeld =
+            DownloadGate.blockedNow() &&
             jobs.any((job) => job.status == MangaDownloadJobStatus.queued);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -463,10 +637,7 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      S.t('下载队列'),
-                      style: theme.textTheme.titleSmall,
-                    ),
+                    child: Text(S.t('下载队列'), style: theme.textTheme.titleSmall),
                   ),
                   TextButton.icon(
                     onPressed: () => queue.setPaused(!queue.paused),
@@ -578,23 +749,23 @@ class MangaStatsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final stats = MangaStatsStore.load();
     final now = DateTime.now();
-    final numberStyle = Theme.of(context).textTheme.titleMedium?.copyWith(
-          fontWeight: FontWeight.w700,
-        );
+    final numberStyle = Theme.of(
+      context,
+    ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700);
     Widget textRow(String label, String value) => ListTile(
-          title: Text(label),
-          trailing: Text(value, style: numberStyle),
-        );
+      title: Text(label),
+      trailing: Text(value, style: numberStyle),
+    );
     Widget countRow(String label, int value, String unit) => ListTile(
-          title: Text(label),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CountUpNumber(value: value, style: numberStyle),
-              Text(unit, style: numberStyle),
-            ],
-          ),
-        );
+      title: Text(label),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CountUpNumber(value: value, style: numberStyle),
+          Text(unit, style: numberStyle),
+        ],
+      ),
+    );
     return Scaffold(
       appBar: AppBar(title: Text(S.t('阅读数据'))),
       body: ListView(

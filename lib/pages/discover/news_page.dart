@@ -8,6 +8,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/loading_indicator.dart';
 import 'package:anikumo/pages/discover/news_sheets.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/news/rss_feed.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
@@ -144,7 +145,14 @@ class _NewsPageState extends State<NewsPage> {
       source.name.isNotEmpty ? source.name : Uri.parse(source.url).host;
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('资讯'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
     final visible = _filterUrl == null
         ? _items

@@ -11,10 +11,12 @@ import 'package:anikumo/bean/widget/error_widget.dart';
 import 'package:anikumo/modules/character/character_full_item.dart';
 import 'package:anikumo/modules/characters/actor_item.dart';
 import 'package:anikumo/modules/comments/comment_item.dart';
+import 'package:anikumo/pages/info/character_chat_sheet.dart';
 import 'package:anikumo/pages/info/character_info_view.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/social/birthday_reminders.dart';
 
 class CharacterPage extends StatefulWidget {
   const CharacterPage({
@@ -47,8 +49,9 @@ class _CharacterPageState extends State<CharacterPage> {
     setState(() {
       _character = null;
     });
-    final character =
-        await BangumiApi.getCharacterByCharacterID(widget.characterID);
+    final character = await BangumiApi.getCharacterByCharacterID(
+      widget.characterID,
+    );
     if (mounted) {
       setState(() {
         _character = character;
@@ -63,7 +66,8 @@ class _CharacterPageState extends State<CharacterPage> {
     });
     try {
       final response = await BangumiApi.getCharacterCommentsByCharacterID(
-          widget.characterID);
+        widget.characterID,
+      );
       if (!mounted) return;
       setState(() {
         _comments = response.commentList;
@@ -101,6 +105,52 @@ class _CharacterPageState extends State<CharacterPage> {
               title: name.isEmpty ? S.t('人物') : name,
               onClose: () => Navigator.of(context).pop(),
             ),
+            // B355 (#27): follow this character for the
+            // birthday reminder (cache refreshes at launch).
+            SwitchListTile(
+              dense: true,
+              title: Text(S.t('收藏角色')),
+              subtitle: Text(S.t('生日当天在首页提醒')),
+              value: BirthdayReminderStore.isFollowingCharacter(
+                widget.characterID,
+              ),
+              onChanged: (value) async {
+                if (value) {
+                  await BirthdayReminderStore.followCharacter(
+                    CharacterFollow(
+                      characterId: widget.characterID,
+                      name: name,
+                      image: _character?.image ?? '',
+                    ),
+                  );
+                } else {
+                  await BirthdayReminderStore.unfollowCharacter(
+                    widget.characterID,
+                  );
+                }
+                if (mounted) setState(() {});
+              },
+            ),
+            // B362 (#56): AI character chat entry, grounded
+            // in the evidence this page already loaded.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: FilledButton.tonalIcon(
+                onPressed: () => CharacterChatSheet.show(
+                  context,
+                  name: name.isEmpty ? S.t('人物') : name,
+                  relation: widget.characterRelation,
+                  summary: _character?.summary ?? '',
+                  infoFields: [
+                    for (final field in _character?.infobox ?? const [])
+                      '${field.key}：${field.value}',
+                  ],
+                  actors: [for (final actor in widget.actors) actor.name],
+                ),
+                icon: const Icon(Icons.chat_bubble_outline_rounded),
+                label: Text(S.t('和角色聊天')),
+              ),
+            ),
             ConnectedTabs(
               padding: materialBottomSheetTabsPadding,
               labels: [S.t('资料'), S.t('吐槽')],
@@ -130,14 +180,15 @@ class _CharacterPageState extends State<CharacterPage> {
       return const SingleChildScrollView(
         padding: materialBottomSheetContentPadding,
         child: Skeletonizer.zone(
-            child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Bone(height: 300, width: double.infinity, uniRadius: 28),
-            SizedBox(height: 24),
-            Bone.multiText(lines: 5),
-          ],
-        )),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Bone(height: 300, width: double.infinity, uniRadius: 28),
+              SizedBox(height: 24),
+              Bone.multiText(lines: 5),
+            ],
+          ),
+        ),
       );
     }
     return CharacterInfoView(
@@ -152,10 +203,7 @@ class _CharacterPageState extends State<CharacterPage> {
     return CustomScrollView(
       scrollBehavior: const ScrollBehavior().copyWith(
         scrollbars: false,
-        dragDevices: {
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.touch,
-        },
+        dragDevices: {PointerDeviceKind.mouse, PointerDeviceKind.touch},
       ),
       slivers: [
         SliverPadding(

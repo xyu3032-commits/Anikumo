@@ -15,6 +15,7 @@ import 'package:anikumo/services/ai/ai_chat_controller.dart';
 import 'package:anikumo/services/ai/ai_conversations.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 317: AI recommendation assistant presentation.
@@ -467,7 +468,14 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B376 (H1): guest mode hides this personal page whole,
+  // direct routes included.
+  Widget build(BuildContext context) => GuestGuard(
+    title: S.t('AI 助手'),
+    builder: _buildGuarded,
+  );
+
+  Widget _buildGuarded(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
       child: Builder(builder: _buildScaffold),

@@ -18,6 +18,44 @@ import 'package:anikumo/services/storage/storage.dart';
 /// snapshot is taken at follow time so existing works
 /// never alert.
 
+/// B365 (#65): follow kinds — voice actor / director /
+/// studio (production company) / other staff. Stored on
+/// the follow so the list can group and label them; old
+/// records without a kind read as [personFollowKindStaff].
+const String personFollowKindVoice = 'voice';
+const String personFollowKindDirector = 'director';
+const String personFollowKindStudio = 'studio';
+const String personFollowKindStaff = 'staff';
+
+/// Pure classification from Bangumi careers + the staff
+/// roles on the person's subjects. Studio wins first
+/// (a company entry), then director roles, then voice.
+String classifyPersonFollowKind({
+  required List<String> careers,
+  required List<PersonSubjectEntry> subjects,
+}) {
+  final roles = [for (final s in subjects) s.staff];
+  bool roleHas(List<String> needles) =>
+      roles.any((r) => needles.any(r.contains));
+  if (careers.contains('producer') ||
+      roleHas(const ['动画制作', '制作公司', '制作'])) {
+    return personFollowKindStudio;
+  }
+  if (roleHas(const ['导演', '监督', '監督', '总导演'])) {
+    return personFollowKindDirector;
+  }
+  if (careers.contains('seiyu')) return personFollowKindVoice;
+  return personFollowKindStaff;
+}
+
+/// Chinese source label for a follow kind (S.t key).
+String personFollowKindLabel(String kind) => switch (kind) {
+  personFollowKindVoice => '声优',
+  personFollowKindDirector => '导演',
+  personFollowKindStudio => '制作组',
+  _ => '制作人员',
+};
+
 class PersonFollow {
   const PersonFollow({
     required this.personId,
@@ -25,7 +63,11 @@ class PersonFollow {
     required this.image,
     required this.knownSubjectIds,
     required this.latestSubjectName,
+    this.kind = personFollowKindStaff,
   });
+
+  /// B365 (#65): voice / director / studio / staff.
+  final String kind;
 
   final int personId;
   final String name;
@@ -40,12 +82,14 @@ class PersonFollow {
     String? latestSubjectName,
     String? name,
     String? image,
+    String? kind,
   }) => PersonFollow(
     personId: personId,
     name: name ?? this.name,
     image: image ?? this.image,
     knownSubjectIds: knownSubjectIds ?? this.knownSubjectIds,
     latestSubjectName: latestSubjectName ?? this.latestSubjectName,
+    kind: kind ?? this.kind,
   );
 
   Map<String, dynamic> toJson() => {
@@ -54,6 +98,7 @@ class PersonFollow {
     'img': image,
     'known': knownSubjectIds,
     'latest': latestSubjectName,
+    'kind': kind,
   };
 
   static PersonFollow? fromJson(dynamic value) {
@@ -70,6 +115,12 @@ class PersonFollow {
             if (e is num) e.toInt(),
       ],
       latestSubjectName: value['latest']?.toString() ?? '',
+      kind: switch (value['kind']?.toString()) {
+        personFollowKindVoice => personFollowKindVoice,
+        personFollowKindDirector => personFollowKindDirector,
+        personFollowKindStudio => personFollowKindStudio,
+        _ => personFollowKindStaff,
+      },
     );
   }
 }
@@ -99,6 +150,24 @@ List<PersonSubjectEntry> newPersonWorks(
   return [
     for (final entry in current)
       if (entry.id != 0 && !known.contains(entry.id)) entry,
+  ];
+}
+
+/// B364 (#64): works that can be one-tap collected from
+/// a person's page — anime subjects not already in the
+/// collection (existing type is never overwritten).
+List<PersonSubjectEntry> collectablePersonWorks(
+  List<PersonSubjectEntry> subjects,
+  Set<int> collectedIds,
+) {
+  final seen = <int>{};
+  return [
+    for (final entry in subjects)
+      if (entry.id != 0 &&
+          (entry.type == 0 || entry.type == 2) &&
+          !collectedIds.contains(entry.id) &&
+          seen.add(entry.id))
+        entry,
   ];
 }
 
@@ -142,6 +211,7 @@ abstract final class PersonFollowStore {
     required String name,
     required String image,
     required List<PersonSubjectEntry> subjects,
+    String kind = personFollowKindStaff,
   }) async {
     final current = follows();
     if (current.any((f) => f.personId == personId)) return;
@@ -158,6 +228,7 @@ abstract final class PersonFollowStore {
         latestSubjectName: subjects.isEmpty
             ? ''
             : personSubjectDisplayName(subjects.first),
+        kind: kind,
       ),
     ]);
   }

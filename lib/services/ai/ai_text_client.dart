@@ -56,6 +56,33 @@ abstract final class AiTextClient {
     }
   }
 
+  /// B356 (#32): image generation through the same
+  /// endpoint's images/generations route (cover repair).
+  /// Null when unconfigured / unsupported / failed — the
+  /// caller falls back to a labelled local placeholder.
+  static Future<Uint8List?> generateImage(String prompt) async {
+    if (!configured) return null;
+    try {
+      final response = await Dio().post<dynamic>(
+        '$_base/images/generations',
+        data: {
+          'model': readSettingOrDefault(SettingsKeys.aiRecapModel).trim(),
+          'prompt': prompt,
+          'size': '1024x1536',
+          'response_format': 'b64_json',
+        },
+        options: Options(
+          connectTimeout: const Duration(seconds: 15),
+          receiveTimeout: const Duration(seconds: 180),
+          headers: _headers,
+        ),
+      );
+      return parseEditedImageBytes(response.data);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Image edit (colorize) through the same endpoint's
   /// images/edits route. Returns the edited image bytes,
   /// or null when unconfigured / unsupported / failed —

@@ -27,6 +27,7 @@ class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
   int _exitBehavior = GStorage.getSetting(SettingsKeys.exitBehavior)
       .clamp(0, _exitBehaviorTitles.length - 1);
   String _appIconVariant = AppIcon.storedVariantId;
+  bool _switchingAppIcon = false;
 
   static const Map<String, String> defaultPageMap = {
     '/tab/popular/': '推荐',
@@ -99,6 +100,17 @@ class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
               onChanged: updateDefaultPage,
             ),
           ]),
+          // B359 (#43): launcher long-press shortcuts; desktop
+          // has no such surface, in-app entries are the fallback.
+          SettingsSection(title: Text(S.t('桌面快捷方式')), tiles: [
+            SettingsTile(
+              leading: AnikumoIcons.grid_view_rounded,
+              title: Text(S.t('长按图标快捷方式')),
+              description: Text(
+                S.t('Android/iOS 长按应用图标可直达继续观看、搜索与 AI 助手；桌面平台不支持，请用应用内入口'),
+              ),
+            ),
+          ]),
           SettingsSection(title: Text(S.t('展示信息')), tiles: [
             SettingsDropdownTile<CollectLayout>(
               leading: AnikumoIcons.view_agenda_rounded,
@@ -139,12 +151,34 @@ class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
                 },
                 fallbackLabel: S.t('紫夜'),
                 onChanged: (value) async {
-                  setState(() => _appIconVariant = value);
-                  final ok = await AppIcon.setVariant(value);
-                  AnikumoDialog.showToast(
-                    message: ok ? S.t('桌面图标已切换') : S.t('桌面图标切换失败，请重试'),
-                  );
+                  // B375 (#7): only show the new variant
+                  // once the switch actually applied; a
+                  // failure re-reads the real enabled
+                  // alias instead of displaying the pick.
+                  if (_switchingAppIcon) return;
+                  _switchingAppIcon = true;
+                  try {
+                    final ok = await AppIcon.setVariant(value);
+                    final actual =
+                        ok ? value : await AppIcon.currentVariantId();
+                    if (!mounted) return;
+                    setState(() => _appIconVariant = actual);
+                    AnikumoDialog.showToast(
+                      message:
+                          ok ? S.t('桌面图标已切换') : S.t('桌面图标切换失败，请重试'),
+                    );
+                  } finally {
+                    _switchingAppIcon = false;
+                  }
                 },
+              ),
+            ]),
+          if (!AppIcon.supported)
+            SettingsSection(title: Text(S.t('应用图标')), tiles: [
+              SettingsTile(
+                leading: AnikumoIcons.grid_view_rounded,
+                title: Text(S.t('桌面图标')),
+                description: Text(S.t('当前平台不支持更换桌面图标')),
               ),
             ]),
           if (isDesktop())
