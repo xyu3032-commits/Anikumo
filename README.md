@@ -19,6 +19,7 @@
   <a href="https://anikumo-brown.vercel.app/"><img src="https://img.shields.io/badge/%E5%AE%98%E7%BD%91-anikumo--brown.vercel.app-6A48E0" alt="官网"></a>
   <a href="https://github.com/xyu3032-commits/Anikumo/issues"><img src="https://img.shields.io/badge/%E5%8F%8D%E9%A6%88-Issues-d73a4a" alt="反馈 Issues"></a>
   <a href="https://discord.gg/dBwruBWyKE"><img src="https://img.shields.io/badge/%E5%AE%98%E6%96%B9%E7%BE%A4-Discord-5865F2?logo=discord&logoColor=white" alt="Discord 官方群"></a>
+  <a href="https://t.me/anikumocc"><img src="https://img.shields.io/badge/TG%E5%AE%98%E6%96%B9%E7%BE%A4-Telegram-26A5E4?logo=telegram&logoColor=white" alt="TG 官方群"></a>
   <img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-blue" alt="许可证 GPL-3.0">
 </p>
 
@@ -27,6 +28,7 @@
   <a href="https://github.com/xyu3032-commits/Anikumo/releases">下载</a> ·
   <a href="https://github.com/xyu3032-commits/Anikumo/issues">反馈</a> ·
   <a href="https://discord.gg/dBwruBWyKE">Discord 官方群</a> ·
+  <a href="https://t.me/anikumocc">TG 官方群</a> ·
   <a href="docs/用户手册.md">用户手册</a> ·
   <a href="docs/常见问题.md">常见问题</a> ·
   <a href="docs/免责手册.md">免责手册</a> ·
@@ -218,7 +220,7 @@ A：记下设备型号、系统版本、App 版本和复现步骤，到 [Issues]
 
 ## 💬 官方社区
 
-加入 [Discord 官方群](https://discord.gg/dBwruBWyKE)：交流使用心得、反馈问题、第一时间获取更新与公告，还可以参与动漫 / 漫画 / 小说 / 影视专区讨论。
+加入 [Discord 官方群](https://discord.gg/dBwruBWyKE) 或 [TG 官方群](https://t.me/anikumocc)（[官方频道](https://t.me/anikumoanime) · [官方机器人 @anikumobot](https://t.me/anikumobot)）：交流使用心得、反馈问题、第一时间获取更新与公告，还可以参与动漫 / 漫画 / 小说 / 影视专区讨论。
 
 ## 致谢
 
