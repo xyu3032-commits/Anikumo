@@ -121,8 +121,8 @@ class _ScreenshotAlbumPageState extends State<ScreenshotAlbumPage> {
                     return Image.file(
                       file,
                       fit: BoxFit.contain,
-                      loadingBuilder: (context, child, progress) =>
-                          progress == null
+                      frameBuilder: (context, child, frame, _) =>
+                          frame != null
                           ? child
                           : const Padding(
                               padding: EdgeInsets.all(48),
@@ -197,7 +197,7 @@ class _ScreenshotAlbumPageState extends State<ScreenshotAlbumPage> {
                 file,
                 fit: BoxFit.cover,
                 cacheWidth: 360,
-                loadingBuilder: (context, child, progress) => progress == null
+                frameBuilder: (context, child, frame, _) => frame != null
                     ? child
                     : const ColoredBox(
                         color: Color(0xFF22242C),

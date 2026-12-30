@@ -65,7 +65,7 @@ class _DanmakuShieldEditorState extends State<DanmakuShieldEditor> {
               onSubmitted: (_) => _addRule(),
             ),
             const SizedBox(height: 8),
-            Text(S.t('包含关键词的弹幕会被隐藏。正则规则用斜杠包裹，格式为 /正则/，例如 /^剧透.*$/；空正则或写错的正则会被拒绝，不会加入列表。'),
+            Text(S.t('包含关键词的弹幕会被隐藏。正则规则用斜杠包裹，格式为 /正则/，例如 /^剧透.*\$/；空正则或写错的正则会被拒绝，不会加入列表。'),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     )),
