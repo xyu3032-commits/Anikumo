@@ -25,6 +25,9 @@ class _SeriesPageState extends State<SeriesPage> {
   List<SeriesGroup>? _groups;
   bool _failed = false;
 
+  /// B390 (#10): recommended-order mode （放送/剧情）.
+  SeriesOrderMode _mode = SeriesOrderMode.broadcast;
+
   @override
   void initState() {
     super.initState();
@@ -110,8 +113,28 @@ class _SeriesPageState extends State<SeriesPage> {
                       children: [
                         Padding(
                           padding: const EdgeInsets.only(bottom: 12),
+                          child: SegmentedButton<SeriesOrderMode>(
+                            segments: [
+                              ButtonSegment(
+                                value: SeriesOrderMode.broadcast,
+                                label: Text(S.t('放送顺序')),
+                              ),
+                              ButtonSegment(
+                                value: SeriesOrderMode.story,
+                                label: Text(S.t('剧情顺序')),
+                              ),
+                            ],
+                            selected: {_mode},
+                            onSelectionChanged: (selected) =>
+                                setState(() => _mode = selected.first),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
                           child: Text(
-                            S.t('观看顺序依据放送日期排序，日期相同按关系类型（前传在前，剧场版/OVA 在后）；无放送日期的排最后。'),
+                            _mode == SeriesOrderMode.broadcast
+                                ? S.t('推荐顺序（放送）：按放送日期排序，日期相同按关系类型（前传在前，剧场版/OVA 在后）；无放送日期的排最后并注明。')
+                                : S.t('推荐顺序（剧情）：前传优先，其次正传/续集，再外传、剧场版、OVA；同类按放送年份排，无放送日期的排最后并注明。'),
                             style: theme.textTheme.bodyMedium,
                           ),
                         ),
@@ -134,32 +157,51 @@ class _SeriesPageState extends State<SeriesPage> {
   );
 
   Widget _groupCard(ThemeData theme, SeriesGroup group) {
+    final ordered = seriesOrderedEntries(group, _mode);
+    final next = seriesNextToWatch(ordered);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: ExpansionTile(
         title: Text(
-          group.title,
+          ordered.first.title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
         subtitle: Text(
-          S.f('{} 部 · 看过 {}/{} · 已看 {} 集', [
-            group.entries.length,
-            group.finishedCount,
-            group.entries.length,
-            group.watchedEpisodes,
-          ]),
+          [
+            S.f('{} 部 · 看过 {}/{} · 已看 {} 集', [
+              group.entries.length,
+              group.finishedCount,
+              group.entries.length,
+              group.watchedEpisodes,
+            ]),
+            if (next != null) S.f('下一部：{}', [next.title]),
+            if (next == null) S.t('本系列已全部看完'),
+          ].join('\n'),
         ),
         children: [
-          for (var i = 0; i < group.entries.length; i++)
-            _entryRow(theme, i + 1, group.entries[i]),
+          for (var i = 0; i < ordered.length; i++)
+            _entryRow(
+              theme,
+              i + 1,
+              ordered[i],
+              isNext: next != null && ordered[i].item.id == next.item.id,
+            ),
         ],
       ),
     );
   }
 
-  Widget _entryRow(ThemeData theme, int order, SeriesEntry entry) {
+  Widget _entryRow(
+    ThemeData theme,
+    int order,
+    SeriesEntry entry, {
+    bool isNext = false,
+  }) {
     return ListTile(
+      tileColor: isNext
+          ? theme.colorScheme.primary.withValues(alpha: 0.12)
+          : null,
       leading: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -179,20 +221,34 @@ class _SeriesPageState extends State<SeriesPage> {
         entry.title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
+        style: isNext
+            ? const TextStyle(fontWeight: FontWeight.w700)
+            : null,
       ),
+      // B390 (#10): the ordering basis per entry — year
+      // and relation from the real fields; a missing air
+      // date is stated, not silently sorted last.
       subtitle: Text(
         [
+          if (isNext) S.t('下一步该看这部'),
           if (entry.relation.isNotEmpty) entry.relation,
-          if (entry.item.airDate.isNotEmpty) entry.item.airDate,
+          if (entry.airYear != null)
+            S.f('{} 年放送', [entry.airYear])
+          else
+            S.t('无放送日期'),
           if (entry.watchedEpisodes > 0)
             S.f('已看 {} 集', [entry.watchedEpisodes]),
         ].join(' · '),
       ),
       trailing: Icon(
-        entry.finished
+        entry.done
             ? Icons.check_circle_rounded
+            : isNext
+            ? Icons.play_circle_rounded
             : Icons.radio_button_unchecked,
-        color: entry.finished ? theme.colorScheme.primary : null,
+        color: entry.done || isNext
+            ? theme.colorScheme.primary
+            : null,
       ),
       onTap: () =>
           context.pushNamed('/info/', arguments: entry.item),

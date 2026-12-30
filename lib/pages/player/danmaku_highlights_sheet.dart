@@ -32,6 +32,7 @@ class DanmakuHighlightsSheet extends StatelessWidget {
     required void Function(int second) onSeekToSecond,
   }) {
     return showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       useRootNavigator: true,
       maxHeightFactor: .86,

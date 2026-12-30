@@ -61,6 +61,29 @@ class BangumiApi {
     _ttlCache[key] = (DateTime.now(), value);
   }
 
+  /// B379 （高1): parse one list element in isolation — a
+  /// single malformed subject is skipped (logged), never
+  /// allowed to sink the whole list/calendar/search page.
+  static BangumiItem? _tryParseItem(Object? raw) {
+    final subject = raw is Map
+        ? (raw.containsKey('subject') ? raw['subject'] : raw)
+        : null;
+    if (subject is! Map) return null;
+    try {
+      return BangumiItem.fromJson(Map<String, dynamic>.from(subject));
+    } catch (e) {
+      AnikumoLogger().w('BangumiApi: skipped malformed subject', error: e);
+      return null;
+    }
+  }
+
+  static List<BangumiItem> _parseItemList(Object? rawList) {
+    if (rawList is! List) return [];
+    return [
+      for (final raw in rawList) ?_tryParseItem(raw),
+    ];
+  }
+
   static Future<List<List<BangumiItem>>> getCalendar() async {
     final cached = _cacheGet<List<List<BangumiItem>>>('calendar');
     if (cached != null) return cached;
@@ -70,15 +93,11 @@ class BangumiApi {
         ApiEndpoints.bangumiAPINextDomain + ApiEndpoints.bangumiCalendar,
       );
       for (int i = 1; i <= 7; i++) {
-        List<BangumiItem> bangumiList = [];
-        final jsonList = jsonData['$i'];
-        for (dynamic jsonItem in jsonList) {
-          try {
-            BangumiItem bangumiItem = BangumiItem.fromJson(jsonItem['subject']);
-            bangumiList.add(bangumiItem);
-          } catch (_) {}
-        }
-        bangumiCalendar.add(bangumiList);
+        // B379: a missing/non-list day is an empty day,
+        // not a whole-calendar failure.
+        bangumiCalendar.add(
+          jsonData is Map ? _parseItemList(jsonData['$i']) : [],
+        );
       }
     } catch (e) {
       AnikumoLogger().e('Resolve calendar failed', error: e);
@@ -115,12 +134,9 @@ class BangumiApi {
         [limit, offset],
       );
       final jsonData = await _client.post(url, data: params);
-      final jsonList = jsonData['data'];
-      for (dynamic jsonItem in jsonList) {
-        if (jsonItem is Map<String, dynamic>) {
-          bangumiList.add(BangumiItem.fromJson(jsonItem));
-        }
-      }
+      bangumiList = _parseItemList(
+        jsonData is Map ? jsonData['data'] : null,
+      );
     } catch (e) {
       AnikumoLogger().e('Resolve bangumi list failed', error: e);
     }
@@ -160,19 +176,9 @@ class BangumiApi {
             buildBangumiMirrorSeasonCalendarPath(dateRange),
       );
       for (int i = 1; i <= 7; i++) {
-        List<BangumiItem> bangumiList = [];
-        final jsonList = jsonData['$i'] ?? [];
-        for (dynamic jsonItem in jsonList) {
-          try {
-            final subject = jsonItem is Map<String, dynamic>
-                ? jsonItem['subject']
-                : null;
-            if (subject is Map<String, dynamic>) {
-              bangumiList.add(BangumiItem.fromJson(subject));
-            }
-          } catch (_) {}
-        }
-        bangumiCalendar.add(bangumiList);
+        bangumiCalendar.add(
+          jsonData is Map ? _parseItemList(jsonData['$i']) : [],
+        );
       }
     } catch (e) {
       AnikumoLogger().e(
@@ -223,12 +229,9 @@ class BangumiApi {
         ),
         data: params,
       );
-      final jsonList = jsonData['data'];
-      for (dynamic jsonItem in jsonList) {
-        if (jsonItem is Map<String, dynamic>) {
-          bangumiList.add(BangumiItem.fromJson(jsonItem));
-        }
-      }
+      bangumiList = _parseItemList(
+        jsonData is Map ? jsonData['data'] : null,
+      );
     } catch (e) {
       AnikumoLogger().e('Network: resolve bangumi list failed', error: e);
     }
@@ -255,12 +258,9 @@ class BangumiApi {
         ApiEndpoints.bangumiAPINextDomain + ApiEndpoints.bangumiTrendsNext,
         queryParameters: params,
       );
-      final jsonList = jsonData['data'];
-      for (dynamic jsonItem in jsonList) {
-        if (jsonItem is Map<String, dynamic>) {
-          bangumiList.add(BangumiItem.fromJson(jsonItem['subject']));
-        }
-      }
+      bangumiList = _parseItemList(
+        jsonData is Map ? jsonData['data'] : null,
+      );
     } catch (e) {
       AnikumoLogger().e(
         'Network: resolve bangumi trends list failed',
@@ -304,12 +304,11 @@ class BangumiApi {
               offset: offset,
             ),
       );
-      final jsonList = jsonData is List ? jsonData : jsonData['data'];
-      for (dynamic jsonItem in jsonList) {
-        if (jsonItem is Map<String, dynamic>) {
-          bangumiList.add(BangumiItem.fromJson(jsonItem));
-        }
-      }
+      bangumiList = _parseItemList(
+        jsonData is List
+            ? jsonData
+            : (jsonData is Map ? jsonData['data'] : null),
+      );
     } catch (e) {
       AnikumoLogger().e(
         'Network: resolve bangumi mirror popular list failed',
@@ -476,18 +475,11 @@ class BangumiApi {
     if (jsonList is! List) {
       throw StateError('Bangumi 搜索返回异常：响应缺少 data 列表');
     }
-    for (dynamic jsonItem in jsonList) {
-      if (jsonItem is Map<String, dynamic>) {
-        try {
-          BangumiItem bangumiItem = BangumiItem.fromJson(jsonItem);
-          if (bangumiItem.nameCn != '') {
-            bangumiList.add(bangumiItem);
-          }
-        } catch (e) {
-          AnikumoLogger().e('Network: resolve search results failed', error: e);
-        }
-      }
-    }
+    // B379: per-item isolation (see _tryParseItem).
+    bangumiList = [
+      for (final item in _parseItemList(jsonList))
+        if (item.nameCn != '') item,
+    ];
     return BangumiSearchPage(items: bangumiList, rawCount: jsonList.length);
   }
 
@@ -667,7 +659,11 @@ class BangumiApi {
         [id],
       ),
     );
-    return CharactersResponse.fromJson(jsonData);
+    // B379: an error payload (map) is an empty character
+    // list, not a type-cast crash for the whole page.
+    return jsonData is List
+        ? CharactersResponse.fromJson(jsonData)
+        : CharactersResponse.fromTemplate();
   }
 
   static Future<CharacterFullItem> getCharacterByCharacterID(int id) async {

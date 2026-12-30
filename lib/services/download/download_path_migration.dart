@@ -41,11 +41,27 @@ Future<void> _rebaseDownloadPaths(
         continue;
       }
 
-      final directory = path.join(
-        downloadBase,
-        '${record.bangumiId}_${record.pluginName}',
-        '${entry.key}',
+      // B396: a profile-copy isolated record lives
+      // under `<root>/.profilecopy_<profile>/…` and owns
+      // no shared files. Rebase only the container
+      // prefix, preserving the isolation segment —
+      // rewriting it to the shared default directory
+      // would let this profile delete the source
+      // profile's download files.
+      final segments = path.split(episode.downloadDirectory);
+      final marker = segments.indexWhere(
+        (s) => s.startsWith('.profilecopy_'),
       );
+      final directory = marker >= 0
+          ? path.joinAll([
+              downloadBase,
+              ...segments.sublist(marker),
+            ])
+          : path.join(
+              downloadBase,
+              '${record.bangumiId}_${record.pluginName}',
+              '${entry.key}',
+            );
       final videoPath = episode.localM3u8Path.isEmpty
           ? ''
           : path.join(directory, path.basename(episode.localM3u8Path));

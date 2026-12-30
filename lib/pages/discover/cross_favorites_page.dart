@@ -156,6 +156,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
   /// (documents folder + path copied + toast).
   Future<void> _exportFavorites() async {
     final format = await AnikumoDialog.show<String>(
+      immersive: true,
       context: context,
       builder: (dialogContext) => SimpleDialog(
         title: Text(S.t('导出收藏')),
@@ -215,6 +216,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     final known = FavoriteTags.allTags(_tags).toSet();
     final controller = TextEditingController();
     final saved = await AnikumoDialog.show<bool>(
+      immersive: true,
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setDialogState) {

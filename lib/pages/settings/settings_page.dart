@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/bean/appbar/sys_app_bar.dart';
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/content_section.dart';
@@ -230,11 +231,20 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _goBack() {
+    // B379 （高3): the outlet pop is declarative and never
+    // consults the child page's PopScope, so ask the
+    // registered interceptors (sync busy / history edit /
+    // rule multi-select / DLNA sub-directory) first.
+    if (BackInterceptor.handle()) return;
     if (_outletKey.currentState?.maybePop() ?? false) return;
     _exitSettings();
   }
 
   void _exitSettings() {
+    // The wide-layout app-bar back lands here directly;
+    // it must honour the same interception instead of
+    // leaving settings mid-sync / mid-edit.
+    if (BackInterceptor.handle()) return;
     if (!context.maybePop()) context.navigate('/tab/my');
   }
 

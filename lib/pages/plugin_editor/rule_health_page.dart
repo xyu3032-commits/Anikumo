@@ -64,9 +64,7 @@ class _RuleHealthPageState extends State<RuleHealthPage> {
             tooltip: S.t('一键重测'),
             onPressed: _store.running || widget.controller.pluginList.isEmpty
                 ? null
-                : () => unawaited(
-                    _run(widget.controller.pluginList.toList()),
-                  ),
+                : () => unawaited(_run(widget.controller.pluginList.toList())),
             icon: const Icon(AnikumoIcons.refresh_rounded),
           ),
         ),
@@ -100,17 +98,20 @@ class _RuleHealthPageState extends State<RuleHealthPage> {
     }
     final results = _store.results;
     final ok = results.values.where((r) => r.status == RuleHealthStatus.ok);
-    final timeout =
-        results.values.where((r) => r.status == RuleHealthStatus.timeout);
-    final error =
-        results.values.where((r) => r.status == RuleHealthStatus.error);
+    final timeout = results.values.where(
+      (r) => r.status == RuleHealthStatus.timeout,
+    );
+    final error = results.values.where(
+      (r) => r.status == RuleHealthStatus.error,
+    );
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
       children: [
         Text(
           S.t('逐个通过搜索接口探活已装规则，只标记不删除；失效规则点按即可编辑修复。'),
-          style: theme.textTheme.bodyMedium
-              ?.copyWith(color: colors.onSurfaceVariant),
+          style: theme.textTheme.bodyMedium?.copyWith(
+            color: colors.onSurfaceVariant,
+          ),
         ),
         const SizedBox(height: 12),
         Wrap(
@@ -143,9 +144,7 @@ class _RuleHealthPageState extends State<RuleHealthPage> {
         Row(
           children: [
             FilledButton.icon(
-              onPressed: _store.running
-                  ? null
-                  : () => unawaited(_run(plugins)),
+              onPressed: _store.running ? null : () => unawaited(_run(plugins)),
               icon: _store.running
                   ? const SizedBox(
                       width: 16,
@@ -153,17 +152,16 @@ class _RuleHealthPageState extends State<RuleHealthPage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(AnikumoIcons.refresh_rounded),
-              label: Text(
-                _store.running ? S.t('检测中…') : S.t('一键重测'),
-              ),
+              label: Text(_store.running ? S.t('检测中…') : S.t('一键重测')),
             ),
             const SizedBox(width: 12),
             if (_store.running)
               Expanded(
                 child: Text(
                   S.t('正在逐个探测规则源，稍候…'),
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: colors.onSurfaceVariant),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
           ],
@@ -176,6 +174,7 @@ class _RuleHealthPageState extends State<RuleHealthPage> {
             result: _store.resultFor(plugin.name),
             running: _store.running,
             onEdit: () => _edit(plugin),
+            onApplyFix: _applyFix,
           ),
       ],
     );
@@ -184,5 +183,21 @@ class _RuleHealthPageState extends State<RuleHealthPage> {
   void _edit(Plugin plugin) {
     context.pushNamed('/settings/plugin/editor', arguments: plugin);
   }
-}
 
+  /// B385 (#34): saves an auto-fixed rule through the
+  /// existing path (updatePlugin persists + archives
+  /// the outgoing version), then retests just that rule
+  /// so the card reflects the fix immediately.
+  Future<bool> _applyFix(Plugin fixed) async {
+    try {
+      await widget.controller.updatePlugin(fixed);
+    } catch (_) {
+      return false;
+    }
+    if (!mounted) return true;
+    setState(() {});
+    final result = await RuleSourceHealthService.probePlugin(fixed);
+    if (mounted) _store.updateResult(result);
+    return true;
+  }
+}

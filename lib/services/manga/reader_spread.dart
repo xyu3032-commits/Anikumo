@@ -58,3 +58,38 @@ int? mangaTurnTarget(
   final target = anchor + (forward ? 1 : -1) * (spread ? 2 : 1);
   return target < 0 || target >= pageCount ? null : target;
 }
+
+/// B393 (#25): double-page fit modes. 'auto' is the
+/// historical behavior (landscape or wide screen),
+/// 'always' spreads even in portrait, 'off' never.
+/// The stored mode '' derives from the legacy boolean
+/// so existing users keep their setting.
+abstract final class MangaDoublePageMode {
+  static const off = 'off';
+  static const auto = 'auto';
+  static const always = 'always';
+  static const modes = <String>[off, auto, always];
+
+  static String resolve(String? stored, {required bool legacyEnabled}) {
+    if (modes.contains(stored)) return stored!;
+    return legacyEnabled ? auto : off;
+  }
+}
+
+/// Whether spreads are active right now. [wideOrLandscape]
+/// is the auto-mode geometry verdict (see
+/// [mangaSpreadEnabled] with enabled: true).
+bool mangaSpreadActive({
+  required String mode,
+  required bool continuous,
+  required bool panelMode,
+  required bool wideOrLandscape,
+  required int pageCount,
+}) {
+  if (continuous || panelMode || pageCount <= 1) return false;
+  return switch (mode) {
+    MangaDoublePageMode.always => true,
+    MangaDoublePageMode.auto => wideOrLandscape,
+    _ => false,
+  };
+}

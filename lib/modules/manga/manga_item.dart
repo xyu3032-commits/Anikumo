@@ -37,6 +37,7 @@ class MangaItem {
     this.source = 'mangadex',
     this.headers = const {},
     this.coverTransformOf,
+    this.contentRating = '',
   });
 
   final String id;
@@ -69,6 +70,13 @@ class MangaItem {
   /// Persisted in snapshots so stored favorites keep working.
   final String? coverTransformOf;
 
+  /// B379 （高4): source-reported content rating
+  /// ('safe' / 'suggestive' / 'erotica' / 'pornographic',
+  /// '' when the source does not report one). The
+  /// mangaAllowSuggestive setting filters on this (and on
+  /// rating-shaped tags for sources that only tag).
+  final String contentRating;
+
   /// Headers for loading the cover: the entry's own headers, or
   /// the source's well-known defaults when none were stored.
   Map<String, String> get coverHeaders {
@@ -93,6 +101,7 @@ class MangaItem {
     List<String>? tags,
     Map<String, String>? headers,
     String? coverTransformOf,
+    String? contentRating,
   }) {
     return MangaItem(
       id: id,
@@ -106,6 +115,7 @@ class MangaItem {
       source: source,
       headers: headers ?? this.headers,
       coverTransformOf: coverTransformOf ?? this.coverTransformOf,
+      contentRating: contentRating ?? this.contentRating,
     );
   }
 
@@ -125,6 +135,7 @@ class MangaItem {
         'headers': headers,
         if (coverTransformOf != null)
           'coverTransformOf': coverTransformOf,
+        if (contentRating.isNotEmpty) 'contentRating': contentRating,
       };
 
   factory MangaItem.fromSnapshot(Map<String, dynamic> json) {
@@ -144,6 +155,7 @@ class MangaItem {
           ) ??
           const {},
       coverTransformOf: json['coverTransformOf'] as String?,
+      contentRating: json['contentRating'] as String? ?? '',
     );
   }
 
@@ -219,6 +231,7 @@ class MangaItem {
       status: attributes['status']?.toString() ?? '',
       year: (attributes['year'] as num?)?.toInt(),
       tags: tags,
+      contentRating: attributes['contentRating']?.toString() ?? '',
     );
   }
 }

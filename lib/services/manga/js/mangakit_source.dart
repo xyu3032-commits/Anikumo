@@ -577,6 +577,8 @@ MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
     source: sourceId,
     headers: headers,
     coverTransformOf: json['coverTransformOf']?.toString(),
+    contentRating:
+        (json['contentRating'] ?? json['ageRating'])?.toString() ?? '',
   );
 }
 

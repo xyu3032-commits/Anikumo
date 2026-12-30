@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:dynamic_color/dynamic_color.dart';
@@ -19,7 +20,9 @@ import 'package:anikumo/services/ui/tv_big_screen.dart';
 import 'package:tray_manager/tray_manager.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
+import 'package:anikumo/bean/widget/guest_time_limit_gate.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/platform/clipboard_link_watch.dart';
 import 'package:anikumo/services/platform/tray_service.dart';
 import 'package:window_manager/window_manager.dart';
@@ -46,7 +49,19 @@ class _AppWidgetState extends State<AppWidget>
   bool _isHandlingWindowClose = false;
   bool _didApplyStoredThemeSettings = false;
   StreamSubscription<void>? _a11ySubscription;
+  Timer? _scheduledDarkTimer;
   Brightness? _lastTitleBarBrightness;
+
+  /// B396 (#16): keyboard / gamepad / TV-remote input
+  /// is activity for the privacy-space idle auto-lock,
+  /// not just pointer down. Observe only — never
+  /// consume the event.
+  bool _noteKeyActivity(KeyEvent event) {
+    if (event is KeyDownEvent || event is KeyRepeatEvent) {
+      PrivacySpace.noteActivity();
+    }
+    return false;
+  }
 
   @override
   void initState() {
@@ -54,12 +69,14 @@ class _AppWidgetState extends State<AppWidget>
     trayManager.addListener(this);
     windowManager.addListener(this);
     WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_noteKeyActivity);
     // Batch 306 (#13): accessibility toggles apply
     // app-wide without a restart.
     _a11ySubscription = GStorage.watchSettings([
       SettingsKeys.a11yHighContrast,
       SettingsKeys.a11yReduceMotion,
       SettingsKeys.a11yLargeText,
+      SettingsKeys.a11yScreenReaderMode,
       SettingsKeys.textScaleFactor,
       SettingsKeys.globalLineHeight,
       SettingsKeys.tvBigScreenMode,
@@ -67,9 +84,15 @@ class _AppWidgetState extends State<AppWidget>
       SettingsKeys.themeCoverRadius,
       SettingsKeys.themeDensityLevel,
       SettingsKeys.themeBackgroundTone,
+      // B379 （中）: toggling 定时深色 re-themes at once;
+      // it used to wait for an unrelated rebuild/restart.
+      SettingsKeys.scheduledDark,
     ]).listen((_) {
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      setState(() {});
+      _armScheduledDarkTimer();
     });
+    _armScheduledDarkTimer();
     _initializePlatformIntegrations();
   }
 
@@ -104,9 +127,29 @@ class _AppWidgetState extends State<AppWidget>
     }
   }
 
+  /// B379 （中）: flip the theme at the 21:00 / 06:00
+  /// boundary while the app stays open.
+  void _armScheduledDarkTimer() {
+    _scheduledDarkTimer?.cancel();
+    _scheduledDarkTimer = null;
+    if (!GStorage.getSetting(SettingsKeys.scheduledDark)) return;
+    final now = DateTime.now();
+    _scheduledDarkTimer = Timer(
+      nextScheduledDarkBoundary(now).difference(now) +
+          const Duration(seconds: 1),
+      () {
+        if (!mounted) return;
+        setState(() {});
+        _armScheduledDarkTimer();
+      },
+    );
+  }
+
   @override
   void dispose() {
+    _scheduledDarkTimer?.cancel();
     _a11ySubscription?.cancel();
+    HardwareKeyboard.instance.removeHandler(_noteKeyActivity);
     trayManager.removeListener(this);
     windowManager.removeListener(this);
     WidgetsBinding.instance.removeObserver(this);
@@ -693,7 +736,16 @@ class _AppWidgetState extends State<AppWidget>
                 GStorage.getSetting(SettingsKeys.a11yReduceMotion);
             final highContrast =
                 GStorage.getSetting(SettingsKeys.a11yHighContrast);
+            // B395 (#39): screen-reader mode forces
+            // accessible navigation + still animation so
+            // TalkBack/VoiceOver traversal is stable.
+            final screenReader =
+                GStorage.getSetting(SettingsKeys.a11yScreenReaderMode);
             final scaled = MediaQuery.of(context).copyWith(
+              accessibleNavigation:
+                  screenReader ||
+                  MediaQuery.of(context).accessibleNavigation,
+              boldText: screenReader || MediaQuery.of(context).boldText,
               // B320 #1: big-screen mode multiplies the text scale.
               textScaler: TextScaler.linear(
                 effectiveTextScale(
@@ -704,6 +756,7 @@ class _AppWidgetState extends State<AppWidget>
                 ),
               ),
               disableAnimations: reduceMotion ||
+                  screenReader ||
                   MediaQuery.of(context).disableAnimations,
               highContrast: highContrast,
             );
@@ -724,11 +777,24 @@ class _AppWidgetState extends State<AppWidget>
                       final lineHeight = snapLineHeight(
                         GStorage.getSetting(SettingsKeys.globalLineHeight),
                       );
-                      final stack = Stack(
-                        children: [
-                          child!,
-                          const MiniPlayerHost(),
-                        ],
+                      // B392 (#17): pointer activity feeds
+                      // the privacy-space idle auto-lock
+                      // (B396 #16: keyboard/gamepad too,
+                      // via _noteKeyActivity);
+                      // (#18) the guest time-limit gate
+                      // overlays its PIN exit when expired.
+                      final stack = GuestTimeLimitGate(
+                        child: Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) =>
+                              PrivacySpace.noteActivity(),
+                          child: Stack(
+                            children: [
+                              child!,
+                              const MiniPlayerHost(),
+                            ],
+                          ),
+                        ),
                       );
                       if (lineHeight <= 0) return stack;
                       return DefaultTextStyle.merge(

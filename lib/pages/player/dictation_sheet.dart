@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/sentence_loop.dart';
 import 'package:anikumo/services/subtitle/subtitle_dictation.dart';
@@ -21,10 +22,15 @@ Future<void> showDictationSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetContext) =>
-        _DictationSheet(playerController: playerController),
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _DictationSheet(playerController: playerController),
+    ),
   );
 }
 
@@ -121,10 +127,7 @@ class _DictationSheetState extends State<_DictationSheet> {
     final cue = _cue;
     if (cue == null) return;
     setState(() {
-      _score = scoreDictation(
-        stripSubtitleMarkup(cue.text),
-        _input.text,
-      );
+      _score = scoreDictation(stripSubtitleMarkup(cue.text), _input.text);
       _revealed = true;
     });
   }
@@ -149,9 +152,7 @@ class _DictationSheetState extends State<_DictationSheet> {
             if (_loading)
               const Center(child: CircularProgressIndicator())
             else if (_cues.isEmpty)
-              Text(
-                S.t('需要外挂字幕才能听写：内嵌字幕没有可读取的逐句文本，请先挂载外挂字幕'),
-              )
+              Text(S.t('需要外挂字幕才能听写：内嵌字幕没有可读取的逐句文本，请先挂载外挂字幕'))
             else ...[
               Text(
                 S.f('第 {} / {} 句', [_index + 1, _cues.length]),
@@ -192,10 +193,7 @@ class _DictationSheetState extends State<_DictationSheet> {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  FilledButton(
-                    onPressed: _check,
-                    child: Text(S.t('对答案')),
-                  ),
+                  FilledButton(onPressed: _check, child: Text(S.t('对答案'))),
                   const SizedBox(width: 8),
                   TextButton(
                     onPressed: () => setState(() => _revealed = true),

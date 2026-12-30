@@ -591,6 +591,10 @@ MangaItem mapJsComic(Map<String, dynamic> json, {required String sourceId}) {
     year: null,
     tags: tags,
     source: sourceId,
+    // B379 （高4): carry the rating when the source
+    // reports one, so the suggestive filter can act.
+    contentRating:
+        (json['contentRating'] ?? json['ageRating'])?.toString() ?? '',
   );
 }
 

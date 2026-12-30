@@ -17,6 +17,7 @@ import 'package:anikumo/pages/social/birthday_page.dart';
 import 'package:anikumo/pages/discover/video_wallpaper_page.dart';
 import 'package:anikumo/pages/discover/coming_page.dart';
 import 'package:anikumo/pages/discover/cross_favorites_page.dart';
+import 'package:anikumo/pages/discover/collect_insights_page.dart';
 import 'package:anikumo/pages/discover/cross_zone_continue_page.dart';
 import 'package:anikumo/pages/discover/cross_ranks_page.dart';
 import 'package:anikumo/pages/discover/daily_page.dart';
@@ -150,6 +151,11 @@ final discoverModule = createModule(
       ..route(
         '/cross-favorites',
         child: (context, state) => const CrossFavoritesPage(),
+      )
+      // B381 (#6-#10): collect insights.
+      ..route(
+        '/collect-insights',
+        child: (context, state) => const CollectInsightsPage(),
       )
       // Batch 276 (#58): cross-zone hot chart.
       ..route(

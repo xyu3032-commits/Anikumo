@@ -867,7 +867,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                     ),
                   ],
                   const SizedBox(height: 18),
-                  _ratingCard(context),
+                  _ratingCard(),
                   if (_switchingSource)
                     Padding(
                       padding: const EdgeInsets.only(top: 14),
@@ -954,9 +954,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                             Text(
                               _chaptersError!,
                               textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
+                              style: TextStyle(color: theme.colorScheme.error),
                             ),
                             if (_verificationUrl != null)
                               Padding(
@@ -1196,108 +1194,125 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   /// explore/categories tab headers and the home sections —
   /// instead of four bare text styles.
   Widget _railTitle(String title) {
-    final theme = Theme.of(context);
-    return Row(
-      children: [
-        Container(
-          width: 4,
-          height: 20,
-          decoration: BoxDecoration(
-            gradient: VioletGlass.gradient,
-            borderRadius: BorderRadius.circular(2),
-          ),
-        ),
-        const SizedBox(width: 9),
-        Text(
-          title,
-          style: theme.textTheme.titleMedium?.copyWith(
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-      ],
+    // B378: inner Builder context — the State context sits
+    // above the immersive Theme, so its title colour was
+    // the light theme's dark ink on the dark page.
+    return Builder(
+      builder: (context) {
+        final theme = Theme.of(context);
+        return Row(
+          children: [
+            Container(
+              width: 4,
+              height: 20,
+              decoration: BoxDecoration(
+                gradient: VioletGlass.gradient,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(width: 9),
+            Text(
+              title,
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
   /// Batch 15 (M4): my rating (half-star steps) + a short note.
-  Widget _ratingCard(BuildContext context) {
-    final theme = Theme.of(context);
+  Widget _ratingCard() {
     final stars = _rating?.stars ?? 0;
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
-      decoration: BoxDecoration(
-        border: Border.all(color: theme.colorScheme.outlineVariant, width: 0.6),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Text(
-                S.t('我的评分'),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Spacer(),
-              if (stars > 0)
-                Text(
-                  stars.toStringAsFixed(1),
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    color: theme.colorScheme.primary,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-            ],
+    // B378: inner Builder context (immersive descendant);
+    // the caller passed the outer build context, painting
+    // light-theme outline/primary/title colours.
+    return Builder(
+      builder: (context) {
+        final theme = Theme.of(context);
+        return Container(
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: theme.colorScheme.outlineVariant,
+              width: 0.6,
+            ),
+            borderRadius: BorderRadius.circular(12),
           ),
-          const SizedBox(height: 4),
-          Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (var i = 1; i <= 5; i++)
-                GestureDetector(
-                  onTapDown: (details) {
-                    // localPosition is relative to this star's
-                    // own hit box (~34px wide): left half picks
-                    // the half step.
-                    final half = details.localPosition.dx < 17;
-                    _setStars(half ? i - 0.5 : i.toDouble());
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: AnimatedScale(
-                      scale: stars >= i - 0.5 ? 1.12 : 1.0,
-                      duration: const Duration(milliseconds: 150),
-                      child: Icon(
-                        stars >= i
-                            ? AnikumoIcons.star_rounded
-                            : stars >= i - 0.5
-                            ? AnikumoIcons.star_half_rounded
-                            : AnikumoIcons.star_border_rounded,
-                        color: theme.colorScheme.primary,
-                        size: 30,
-                      ),
+              Row(
+                children: [
+                  Text(
+                    S.t('我的评分'),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
+                  const Spacer(),
+                  if (stars > 0)
+                    Text(
+                      stars.toStringAsFixed(1),
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: theme.colorScheme.primary,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  for (var i = 1; i <= 5; i++)
+                    GestureDetector(
+                      onTapDown: (details) {
+                        // localPosition is relative to this star's
+                        // own hit box (~34px wide): left half picks
+                        // the half step.
+                        final half = details.localPosition.dx < 17;
+                        _setStars(half ? i - 0.5 : i.toDouble());
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: AnimatedScale(
+                          scale: stars >= i - 0.5 ? 1.12 : 1.0,
+                          duration: const Duration(milliseconds: 150),
+                          child: Icon(
+                            stars >= i
+                                ? AnikumoIcons.star_rounded
+                                : stars >= i - 0.5
+                                ? AnikumoIcons.star_half_rounded
+                                : AnikumoIcons.star_border_rounded,
+                            color: theme.colorScheme.primary,
+                            size: 30,
+                          ),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(width: 8),
+                  if (stars > 0)
+                    TextButton(
+                      onPressed: () => _setStars(0),
+                      child: Text(S.t('清除')),
+                    ),
+                ],
+              ),
+              TextField(
+                controller: _noteController,
+                decoration: InputDecoration(
+                  hintText: S.t('写一句短评（仅本地保存）'),
+                  isDense: true,
+                  border: OutlineInputBorder(),
                 ),
-              const SizedBox(width: 8),
-              if (stars > 0)
-                TextButton(
-                  onPressed: () => _setStars(0),
-                  child: Text(S.t('清除')),
-                ),
+                onSubmitted: _setNote,
+              ),
             ],
           ),
-          TextField(
-            controller: _noteController,
-            decoration: InputDecoration(
-              hintText: S.t('写一句短评（仅本地保存）'),
-              isDense: true,
-              border: OutlineInputBorder(),
-            ),
-            onSubmitted: _setNote,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 

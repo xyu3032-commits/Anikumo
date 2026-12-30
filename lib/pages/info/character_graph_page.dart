@@ -31,16 +31,43 @@ class CharacterGraphPage extends StatefulWidget {
 class _CharacterGraphPageState extends State<CharacterGraphPage> {
   static const double _canvas = 900;
 
+  /// B377: collapsed graphs show the top characters by
+  /// relation priority; expanding reveals the rest.
+  static const int _collapsedLimit = 12;
+  bool _expanded = false;
+
+  final TransformationController _transform = TransformationController();
+  String _fittedSignature = '';
+
+  @override
+  void dispose() {
+    _transform.dispose();
+    super.dispose();
+  }
+
+  void _resetView(Size viewport) {
+    final fit = characterGraphFit(
+      canvas: _canvas,
+      viewportWidth: viewport.width,
+      viewportHeight: viewport.height,
+    );
+    _transform.value = Matrix4.identity()
+      ..translateByDouble(fit.tx, fit.ty, 0, 1)
+      ..scaleByDouble(fit.scale, fit.scale, 1, 1);
+  }
+
   // B371 (#19): actor layer can be hidden for a clean
   // character-only ring; choice persists.
-  bool _showActors =
-      readSettingOrDefault(SettingsKeys.characterGraphShowActors);
+  bool _showActors = readSettingOrDefault(
+    SettingsKeys.characterGraphShowActors,
+  );
 
   @override
   Widget build(BuildContext context) {
     final full = buildCharacterGraph(
       subjectTitle: widget.subjectTitle,
       characters: widget.characters,
+      maxCharacters: _expanded ? 24 : _collapsedLimit,
     );
     final graph = _showActors
         ? full
@@ -55,7 +82,7 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
             ],
             hasActorEdges: false,
           );
-    final positions = layoutCharacterGraph(graph, size: _canvas);
+    final layout = layoutCharacterGraphDetailed(graph, size: _canvas);
     final byId = {for (final c in widget.characters) c.id: c};
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
@@ -91,47 +118,92 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
                     child: Row(
                       children: [
                         _legendDot(ImmersivePalette.accent, S.t('作品')),
-                        _legendDot(
-                            const Color(0xFF8FA8C8), S.t('角色')),
+                        _legendDot(const Color(0xFF8FA8C8), S.t('角色')),
                         if (_showActors)
-                          _legendDot(
-                              const Color(0xFF9DBE9C), S.t('声优')),
+                          _legendDot(const Color(0xFF9DBE9C), S.t('声优')),
                         const Spacer(),
-                        Text(S.t('声优层'),
-                            style: const TextStyle(
-                                color: ImmersivePalette.muted,
-                                fontSize: 12)),
+                        if (widget.characters.length > _collapsedLimit)
+                          TextButton(
+                            onPressed: () =>
+                                setState(() => _expanded = !_expanded),
+                            child: Text(
+                              _expanded
+                                  ? S.t('收起')
+                                  : '${S.t('展开')} (${widget.characters.length > 24 ? 24 : widget.characters.length})',
+                            ),
+                          ),
+                        Text(
+                          S.t('声优层'),
+                          style: const TextStyle(
+                            color: ImmersivePalette.muted,
+                            fontSize: 12,
+                          ),
+                        ),
                         Switch(
                           value: _showActors,
                           onChanged: (v) {
                             setState(() => _showActors = v);
                             GStorage.putSetting(
-                                SettingsKeys.characterGraphShowActors, v);
+                              SettingsKeys.characterGraphShowActors,
+                              v,
+                            );
                           },
                         ),
                       ],
                     ),
                   ),
                   Expanded(
-                    child: InteractiveViewer(
-                      minScale: 0.4,
-                      maxScale: 3,
-                      boundaryMargin: const EdgeInsets.all(120),
-                      child: SizedBox(
-                        width: _canvas,
-                        height: _canvas,
-                        child: Stack(
-                          children: [
-                            Positioned.fill(
-                              child: CustomPaint(
-                                painter: _EdgePainter(graph, positions),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final viewport = Size(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        );
+                        // B377: open fitted to the whole
+                        // canvas (subject centered) instead
+                        // of scale-1 top-left crop; refit
+                        // when the node set changes.
+                        final signature =
+                            '${graph.nodes.length}|$_showActors|$_expanded|${viewport.width.round()}x${viewport.height.round()}';
+                        if (signature != _fittedSignature) {
+                          _fittedSignature = signature;
+                          WidgetsBinding.instance.addPostFrameCallback((_) {
+                            if (mounted) _resetView(viewport);
+                          });
+                        }
+                        final fitScale = characterGraphFit(
+                          canvas: _canvas,
+                          viewportWidth: viewport.width,
+                          viewportHeight: viewport.height,
+                        ).scale;
+                        return GestureDetector(
+                          onDoubleTap: () => _resetView(viewport),
+                          child: InteractiveViewer(
+                            transformationController: _transform,
+                            minScale: fitScale * 0.6,
+                            maxScale: 3,
+                            boundaryMargin: const EdgeInsets.all(160),
+                            child: SizedBox(
+                              width: _canvas,
+                              height: _canvas,
+                              child: Stack(
+                                children: [
+                                  Positioned.fill(
+                                    child: CustomPaint(
+                                      painter: _EdgePainter(
+                                        graph,
+                                        layout.positions,
+                                      ),
+                                    ),
+                                  ),
+                                  for (final node in graph.nodes)
+                                    _nodeWidget(context, node, layout, byId),
+                                ],
                               ),
                             ),
-                            for (final node in graph.nodes)
-                              _nodeWidget(context, node, positions, byId),
-                          ],
-                        ),
-                      ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -156,9 +228,10 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
             ),
           ),
           const SizedBox(width: 4),
-          Text(label,
-              style: const TextStyle(
-                  color: ImmersivePalette.muted, fontSize: 12)),
+          Text(
+            label,
+            style: const TextStyle(color: ImmersivePalette.muted, fontSize: 12),
+          ),
         ],
       ),
     );
@@ -167,34 +240,31 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
   Widget _nodeWidget(
     BuildContext context,
     GraphNode node,
-    Map<String, (double, double)> positions,
+    CharacterGraphLayout layout,
     Map<int, CharacterItem> byId,
   ) {
-    final (x, y) = positions[node.id] ?? (_canvas / 2, _canvas / 2);
-    final diameter = switch (node.kind) {
-      GraphNodeKind.subject => 96.0,
-      GraphNodeKind.character => 72.0,
-      GraphNodeKind.actor => 52.0,
-    };
+    final (x, y) = layout.positions[node.id] ?? (_canvas / 2, _canvas / 2);
+    final diameter = layout.diameters[node.id] ?? 64;
+    final labelWidth = layout.labelWidths[node.id] ?? diameter;
     final color = switch (node.kind) {
       GraphNodeKind.subject => ImmersivePalette.accent,
       GraphNodeKind.character => const Color(0xFF8FA8C8),
       GraphNodeKind.actor => const Color(0xFF9DBE9C),
     };
     return Positioned(
-      left: x - diameter / 2,
-      top: y - diameter / 2,
-      width: diameter,
+      left: x - labelWidth / 2,
+      top: y - diameter * 0.31,
+      width: labelWidth,
       child: GestureDetector(
         onTap: node.kind == GraphNodeKind.actor && node.actorId > 0
             ? () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => PersonPage(
-                      personId: node.actorId,
-                      personName: node.label,
-                    ),
+                MaterialPageRoute(
+                  builder: (_) => PersonPage(
+                    personId: node.actorId,
+                    personName: node.label,
                   ),
-                )
+                ),
+              )
             : node.kind == GraphNodeKind.character
             ? () {
                 final character = byId[node.characterId];
@@ -248,6 +318,8 @@ class _CharacterGraphPageState extends State<CharacterGraphPage> {
             if (node.relation.isNotEmpty)
               Text(
                 node.relation,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   color: ImmersivePalette.muted,
                   fontSize: 9,

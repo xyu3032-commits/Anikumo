@@ -41,6 +41,9 @@ import 'package:anikumo/pages/player/dictation_sheet.dart';
 import 'package:anikumo/pages/player/video_filter_sheet.dart';
 import 'package:anikumo/pages/player/clip_export_sheet.dart';
 import 'package:anikumo/pages/player/sentence_loop_sheet.dart';
+import 'package:anikumo/pages/player/frame_step_sheet.dart';
+import 'package:anikumo/pages/player/waveform_loop_sheet.dart';
+import 'package:anikumo/services/player/frame_step.dart';
 import 'package:anikumo/services/player/cast_dlna.dart';
 import 'package:anikumo/bean/appbar/drag_to_move_bar.dart' as dtb;
 import 'package:anikumo/pages/settings/danmaku/danmaku_settings_sheet.dart';
@@ -56,6 +59,7 @@ import 'package:anikumo/pages/player/player_progress_bar.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/modules/history/history_module.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/sync/lan_handoff.dart';
 import 'package:anikumo/services/sync/lan_handoff_ui.dart';
 
@@ -156,6 +160,58 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
   // (or Enter) while the destination sheet is up used to
   // stack a second sheet and record/send the text twice.
   bool _danmakuSubmitting = false;
+
+  // B380 (#4): sleep timer with volume fade-out in the
+  // last sleepFadeSeconds, then pause and restore the
+  // original volume so the next play is not silent.
+  double? _sleepOriginalVolume;
+
+  void _startSleepTimer(int minutes) {
+    final playback = playerController.playback;
+    _sleepOriginalVolume =
+        playback.volume >= 0 ? playback.volume : 100;
+    TimedShutdownService().start(
+      minutes,
+      onExpired: () {
+        widget.pauseForTimedShutdown();
+        final original = _sleepOriginalVolume;
+        _sleepOriginalVolume = null;
+        if (original != null) {
+          playerController.playback.setVolume(original);
+        }
+      },
+      onTick: (remaining) {
+        bool enabled;
+        int fadeSeconds;
+        try {
+          enabled = GStorage.getSetting(SettingsKeys.sleepFadeEnabled);
+          fadeSeconds = GStorage.getSetting(SettingsKeys.sleepFadeSeconds);
+        } catch (_) {
+          enabled = true;
+          fadeSeconds = 30;
+        }
+        if (!enabled) return;
+        final original = _sleepOriginalVolume;
+        if (original == null) return;
+        playerController.playback.setVolume(
+          sleepFadeVolume(
+            original: original,
+            remainingSeconds: remaining,
+            fadeSeconds: fadeSeconds.clamp(5, 300),
+          ),
+        );
+      },
+    );
+  }
+
+  void _cancelSleepTimer() {
+    TimedShutdownService().cancel();
+    final original = _sleepOriginalVolume;
+    _sleepOriginalVolume = null;
+    if (original != null) {
+      playerController.playback.setVolume(original);
+    }
+  }
 
   String? _cachedDanmakuColorHex;
   late Widget _cachedDanmakuOnIcon;
@@ -395,6 +451,7 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
 
   void _showForwardChange() {
     AnikumoDialog.show(
+      immersive: true,
       // Batch 346: without a context this captured the
       // root (light app) theme over the dark player.
       context: context,
@@ -1067,10 +1124,24 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
             buffered: playerController.playback.buffer,
             total: playerController.playback.duration,
             // Batch 273 (#7): danmaku density strip.
-            heatmap: danmakuHeatmapBuckets(
-              playerController.danmaku.danDanmakus,
-              totalSeconds: playerController.playback.duration.inSeconds,
-            ),
+            // B380 (#3): heatmap strip can be turned off.
+            heatmap: () {
+              bool enabled;
+              try {
+                enabled = GStorage.getSetting(
+                  SettingsKeys.danmakuHeatmapEnabled,
+                );
+              } catch (_) {
+                enabled = true;
+              }
+              return enabled
+                  ? danmakuHeatmapBuckets(
+                      playerController.danmaku.danDanmakus,
+                      totalSeconds:
+                          playerController.playback.duration.inSeconds,
+                    )
+                  : const <double>[];
+            }(),
             onDragStart: widget.handleProgressBarDragStart,
             onDragUpdate: (position) =>
                 playerController.seeking.updateInteractiveSeek(position),
@@ -1380,7 +1451,13 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                           videoPageController.selectedEpisode.episode,
                         ]),
                       ),
-                      label: S.t('字幕生词点读'),
+                      // B389 (#3): surface learning mode in
+                      // the entry label when it is on.
+                      label: S.t(
+                        subtitleLearningModeEnabled
+                            ? '字幕生词点读（学习模式）'
+                            : '字幕生词点读',
+                      ),
                     ),
                     // Batch 352 (#16): danmaku highlights.
                     AnikumoMenuItem(
@@ -1610,6 +1687,50 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                       ),
                       label: S.t('字幕听写'),
                     ),
+                    // B380 (#1): frame stepping + compare.
+                    AnikumoMenuItem(
+                      onPressed: () => showFrameStepSheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('逐帧步进'),
+                    ),
+                    // B380 (#2): activity-strip segment loop.
+                    AnikumoMenuItem(
+                      onPressed: () => showWaveformLoopSheet(
+                        context,
+                        playerController: playerController,
+                      ),
+                      label: S.t('波形选段循环'),
+                    ),
+                    // B380 (#3): danmaku heatmap strip toggle.
+                    AnikumoMenuItem(
+                      onPressed: () async {
+                        bool enabled;
+                        try {
+                          enabled = GStorage.getSetting(
+                            SettingsKeys.danmakuHeatmapEnabled,
+                          );
+                        } catch (_) {
+                          enabled = true;
+                        }
+                        await GStorage.putSetting(
+                          SettingsKeys.danmakuHeatmapEnabled,
+                          !enabled,
+                        );
+                        if (mounted) setState(() {});
+                      },
+                      label: S.t('弹幕热力进度条'),
+                      selected: () {
+                        try {
+                          return GStorage.getSetting(
+                            SettingsKeys.danmakuHeatmapEnabled,
+                          );
+                        } catch (_) {
+                          return true;
+                        }
+                      }(),
+                    ),
                     // Batch 277 (#4): accidental-touch lock.
                     // The unlock path is the hold chip on the
                     // touch-lock overlay, not this menu.
@@ -1825,17 +1946,14 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                     SubmenuButton(
                       menuChildren: [
                         AnikumoMenuItem(
-                          onPressed: TimedShutdownService().cancel,
+                          onPressed: _cancelSleepTimer,
                           label: S.t('不开启'),
                           selected: !TimedShutdownService().isActive,
                         ),
                         for (final int minutes in [15, 30, 60])
                           AnikumoMenuItem(
                             onPressed: () {
-                              TimedShutdownService().start(
-                                minutes,
-                                onExpired: widget.pauseForTimedShutdown,
-                              );
+                              _startSleepTimer(minutes);
                               AnikumoDialog.showToast(
                                 message: S.f('已设置 {} 后定时关闭', [
                                   TimedShutdownService().formatMinutesToDisplay(
@@ -1851,7 +1969,43 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
                         AnikumoMenuItem(
                           onPressed: () {
                             TimedShutdownService.showCustomTimerDialog(
-                              onExpired: widget.pauseForTimedShutdown,
+                              onExpired: () {
+                                widget.pauseForTimedShutdown();
+                                final original = _sleepOriginalVolume;
+                                _sleepOriginalVolume = null;
+                                if (original != null) {
+                                  playerController.playback.setVolume(
+                                    original,
+                                  );
+                                }
+                              },
+                              onTick: (remaining) {
+                                _sleepOriginalVolume ??=
+                                    playerController.playback.volume >= 0
+                                    ? playerController.playback.volume
+                                    : 100;
+                                bool enabled;
+                                int fadeSeconds;
+                                try {
+                                  enabled = GStorage.getSetting(
+                                    SettingsKeys.sleepFadeEnabled,
+                                  );
+                                  fadeSeconds = GStorage.getSetting(
+                                    SettingsKeys.sleepFadeSeconds,
+                                  );
+                                } catch (_) {
+                                  enabled = true;
+                                  fadeSeconds = 30;
+                                }
+                                if (!enabled) return;
+                                playerController.playback.setVolume(
+                                  sleepFadeVolume(
+                                    original: _sleepOriginalVolume!,
+                                    remainingSeconds: remaining,
+                                    fadeSeconds: fadeSeconds.clamp(5, 300),
+                                  ),
+                                );
+                              },
                             );
                           },
                           label: S.t('自定义'),
@@ -1938,115 +2092,131 @@ class _PlayerItemPanelState extends State<PlayerItemPanel> {
     final initialLengths = lengths;
     showModalBottomSheet<void>(
       context: context,
+      // B378: immersive dark sheet (colours/theme only;
+      // scroll structure unchanged).
+      backgroundColor: ImmersivePalette.soft,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) {
-        return StatefulBuilder(
-          builder: (context, setSheetState) {
-            Widget stepper(
-              String label,
-              int value,
-              ValueChanged<int> onChanged,
-            ) {
-              return ListTile(
-                title: Text(S.t(label)),
-                subtitle: Text(value <= 0 ? S.t('关闭') : S.f('{} 秒', [value])),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      tooltip: S.t('减少'),
-                      icon: const Icon(AnikumoIcons.remove_circle_outline),
-                      onPressed: value <= 0
-                          ? null
-                          : () => onChanged(value - 5 < 0 ? 0 : value - 5),
-                    ),
-                    IconButton(
-                      tooltip: S.t('增加'),
-                      icon: const Icon(AnikumoIcons.add_circle_outline),
-                      onPressed: () =>
-                          onChanged(value + 5 > 180 ? 180 : value + 5),
-                    ),
-                  ],
-                ),
-              );
-            }
+        return Theme(
+          data: immersiveHomeTheme(Theme.of(sheetContext)),
+          child: StatefulBuilder(
+            builder: (context, setSheetState) {
+              Widget stepper(
+                String label,
+                int value,
+                ValueChanged<int> onChanged,
+              ) {
+                return ListTile(
+                  title: Text(S.t(label)),
+                  subtitle: Text(value <= 0 ? S.t('关闭') : S.f('{} 秒', [value])),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: S.t('减少'),
+                        icon: const Icon(AnikumoIcons.remove_circle_outline),
+                        onPressed: value <= 0
+                            ? null
+                            : () => onChanged(value - 5 < 0 ? 0 : value - 5),
+                      ),
+                      IconButton(
+                        tooltip: S.t('增加'),
+                        icon: const Icon(AnikumoIcons.add_circle_outline),
+                        onPressed: () =>
+                            onChanged(value + 5 > 180 ? 180 : value + 5),
+                      ),
+                    ],
+                  ),
+                );
+              }
 
-            return SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  ListTile(
-                    title: Text(S.t('跳过片头片尾（本番）')),
-                    subtitle: Text(S.t('只对这部番生效，播放时自动跳过')),
+              return SafeArea(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
                   ),
-                  stepper(
-                    '片头',
-                    lengths.opSeconds,
-                    (value) => setSheetState(
-                      () => lengths = (
-                        opSeconds: value,
-                        edSeconds: lengths.edSeconds,
-                      ),
-                    ),
-                  ),
-                  stepper(
-                    '片尾',
-                    lengths.edSeconds,
-                    (value) => setSheetState(
-                      () => lengths = (
-                        opSeconds: lengths.opSeconds,
-                        edSeconds: value,
-                      ),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                    child: Row(
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => Navigator.of(sheetContext).pop(),
-                            child: Text(S.t('取消')),
+                        ListTile(
+                          title: Text(S.t('跳过片头片尾（本番）')),
+                          subtitle: Text(S.t('只对这部番生效，播放时自动跳过')),
+                        ),
+                        stepper(
+                          '片头',
+                          lengths.opSeconds,
+                          (value) => setSheetState(
+                            () => lengths = (
+                              opSeconds: value,
+                              edSeconds: lengths.edSeconds,
+                            ),
                           ),
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FilledButton(
-                            onPressed: () async {
-                              final item = videoPageController.bangumiItem;
-                              await SkipLibrary.upsertManualEnds(
-                                bangumiId: bangumiId,
-                                title: item.nameCn.isNotEmpty
-                                    ? item.nameCn
-                                    : item.name,
-                                opSeconds:
-                                    lengths.opSeconds !=
-                                            initialLengths.opSeconds
-                                        ? lengths.opSeconds
-                                        : null,
-                                edSeconds:
-                                    lengths.edSeconds !=
-                                            initialLengths.edSeconds
-                                        ? lengths.edSeconds
-                                        : null,
-                              );
-                              if (sheetContext.mounted) {
-                                Navigator.of(sheetContext).pop();
-                              }
-                              AnikumoDialog.showToast(
-                                message: S.t('已保存本番跳过设置'),
-                              );
-                            },
-                            child: Text(S.t('保存')),
+                        stepper(
+                          '片尾',
+                          lengths.edSeconds,
+                          (value) => setSheetState(
+                            () => lengths = (
+                              opSeconds: lengths.opSeconds,
+                              edSeconds: value,
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: OutlinedButton(
+                                  onPressed: () =>
+                                      Navigator.of(sheetContext).pop(),
+                                  child: Text(S.t('取消')),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: FilledButton(
+                                  onPressed: () async {
+                                    final item =
+                                        videoPageController.bangumiItem;
+                                    await SkipLibrary.upsertManualEnds(
+                                      bangumiId: bangumiId,
+                                      title: item.nameCn.isNotEmpty
+                                          ? item.nameCn
+                                          : item.name,
+                                      opSeconds:
+                                          lengths.opSeconds !=
+                                              initialLengths.opSeconds
+                                          ? lengths.opSeconds
+                                          : null,
+                                      edSeconds:
+                                          lengths.edSeconds !=
+                                              initialLengths.edSeconds
+                                          ? lengths.edSeconds
+                                          : null,
+                                    );
+                                    if (sheetContext.mounted) {
+                                      Navigator.of(sheetContext).pop();
+                                    }
+                                    AnikumoDialog.showToast(
+                                      message: S.t('已保存本番跳过设置'),
+                                    );
+                                  },
+                                  child: Text(S.t('保存')),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
                   ),
-                ],
-              ),
-            );
-          },
+                ),
+              );
+            },
+          ),
         );
       },
     );

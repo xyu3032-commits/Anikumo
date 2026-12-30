@@ -4,6 +4,8 @@ import 'package:anikumo/services/hub/command_registry.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
+import 'package:anikumo/services/storage/storage.dart';
 
 /// 命令面板： type a few characters, jump straight to a feature.
 /// Matching is pure (see command_registry); this widget is only the
@@ -19,17 +21,31 @@ Future<void> showCommandPalette(BuildContext context) {
         builder: (context, setSheetState) {
           // B376: guest mode hides personal entries here
           // too, not only on the pages themselves.
+          // B383 (#18): a disguised privacy entry also
+          // disappears from command search.
+          final disguised =
+              readSettingOrDefault(SettingsKeys.privacyDisguiseEnabled);
           final results = matchCommands(
             query,
-            hubCommands,
+            [
+              for (final c in hubCommands)
+                if (!disguised || c.route != '/tab/discover/privacy-space')
+                  c,
+            ],
             PrivacyGate.guestMode,
           );
+          final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+          final screenHeight = MediaQuery.sizeOf(context).height;
+          // B378: 0.62 of the screen plus the keyboard
+          // inset overflowed / hid the field; cap the
+          // sheet to the space actually above the keys.
+          final available = screenHeight - keyboard - 24;
           return Padding(
-            padding: EdgeInsets.only(
-              bottom: MediaQuery.viewInsetsOf(context).bottom,
-            ),
+            padding: EdgeInsets.only(bottom: keyboard),
             child: SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.62,
+              height: available < screenHeight * 0.62
+                  ? (available < 0 ? 0 : available)
+                  : screenHeight * 0.62,
               child: Column(
                 children: [
                   Padding(

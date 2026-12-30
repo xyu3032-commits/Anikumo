@@ -6,6 +6,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/pages/discover/ai_playlist_widgets.dart';
+import 'package:anikumo/pages/discover/playlist_poster_card.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart' show openFilmDetail;
 import 'package:anikumo/services/ai/ai_assistant.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
@@ -128,9 +129,10 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
         } else {
           context.pushNamed(
             '/search/',
-            arguments: Uri(path: '/search/', queryParameters: {
-              'query': card.title,
-            }).toString(),
+            arguments: Uri(
+              path: '/search/',
+              queryParameters: {'query': card.title},
+            ).toString(),
           );
         }
       case AiZone.manga:
@@ -183,10 +185,8 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
   @override
   // B376 (H1): guest mode hides this personal page whole,
   // direct routes included.
-  Widget build(BuildContext context) => GuestGuard(
-    title: S.t('AI 片单生成器'),
-    builder: _buildGuarded,
-  );
+  Widget build(BuildContext context) =>
+      GuestGuard(title: S.t('AI 片单生成器'), builder: _buildGuarded);
 
   Widget _buildGuarded(BuildContext context) {
     return Theme(
@@ -244,6 +244,8 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
                   playlist: _current!,
                   onOpenCard: _openCard,
                   onExport: () => _export(_current!),
+                  onPoster: () =>
+                      showPlaylistPoster(context, playlist: _current!),
                   onSave: _saveCurrent,
                 ),
               ],
@@ -263,6 +265,8 @@ class _AiPlaylistPageState extends State<AiPlaylistPage> {
                         playlist: playlist,
                         onOpenCard: _openCard,
                         onExport: () => _export(playlist),
+                        onPoster: () =>
+                            showPlaylistPoster(context, playlist: playlist),
                         onDelete: () => _deleteSaved(playlist),
                       ),
                     ],

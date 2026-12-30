@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../storage/safe_settings.dart';
+import '../../utils/user_url_guard.dart';
 import '../storage/storage.dart';
 import 'novel_purification.dart';
 
@@ -68,7 +69,9 @@ abstract final class NovelPurificationSubs {
         if (entry is! Map ||
             entry['id'] is! String ||
             entry['url'] is! String ||
-            (entry['url'] as String).trim().isEmpty) {
+            // B396 (#10): shared guard — stored
+            // credential URLs are purged on load.
+            normalizeUserHttpUrl(entry['url'] as String) == null) {
           continue;
         }
         final id = entry['id'] as String;
@@ -226,18 +229,20 @@ abstract final class NovelPurificationSubs {
   }
 
   static Future<String> fetchBody(String url) async {
-    final uri = Uri.tryParse(url.trim());
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    // B396 (#10): shared guard, query credentials too.
+    final normalized = normalizeUserHttpUrl(url);
+    if (normalized == null) {
       throw const FormatException('Invalid subscription URL');
     }
+    final uri = Uri.parse(normalized);
     final client = HttpClient()
       ..connectionTimeout = const Duration(seconds: 10);
     try {
       final request = await client.getUrl(uri);
       request.headers.set(HttpHeaders.userAgentHeader, 'Anikumo');
-      final response = await request
-          .close()
-          .timeout(const Duration(seconds: 20));
+      final response = await request.close().timeout(
+        const Duration(seconds: 20),
+      );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException('HTTP ${response.statusCode}', uri: uri);
       }

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
+import 'package:anikumo/services/backup/backup_crypto.dart';
 import 'package:anikumo/services/backup/local_backup.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -74,11 +75,14 @@ String s3NormalizedPrefix(String prefix) {
 }
 
 /// Backup object key at [now]; zero-padded = chronological order.
-String s3ObjectKeyFor(String prefix, DateTime now) {
+/// B387 (#16): encrypted uploads carry `.zip.enc` so a
+/// listing shows at a glance which objects are plain.
+String s3ObjectKeyFor(String prefix, DateTime now, {bool encrypted = false}) {
   String two(int v) => v.toString().padLeft(2, '0');
   return '${s3NormalizedPrefix(prefix)}anikumo-backup-'
       '${now.year}${two(now.month)}${two(now.day)}'
-      '-${two(now.hour)}${two(now.minute)}${two(now.second)}.zip';
+      '-${two(now.hour)}${two(now.minute)}${two(now.second)}'
+      '.zip${encrypted ? '.enc' : ''}';
 }
 
 /// All `<Key>` values in a ListBucketResult document.
@@ -137,7 +141,8 @@ bool isS3BackupKey(String key, String prefix) {
   final normalized = s3NormalizedPrefix(prefix);
   if (!key.startsWith(normalized)) return false;
   final name = key.substring(normalized.length);
-  return RegExp(r'^anikumo-backup-\d{8}-\d{6}\.zip$').hasMatch(name);
+  return RegExp(r'^anikumo-backup-\d{8}-\d{6}\.zip(\.enc)?$')
+      .hasMatch(name);
 }
 
 List<int> _hmac(List<int> key, String data) =>
@@ -223,7 +228,17 @@ Map<String, String> s3SignedHeaders({
   };
 }
 
-enum S3Failure { notConfigured, httpStatus, network, insecureHttp, invalidEndpoint }
+enum S3Failure {
+  notConfigured,
+  httpStatus,
+  network,
+  insecureHttp,
+  invalidEndpoint,
+
+  /// B387 (#16): no cloud-backup password is set and
+  /// the caller did not confirm a plaintext upload.
+  plaintextNotConfirmed,
+}
 
 /// S3 outcome; failures say why via [failure]/[statusCode].
 class S3Result<T> {
@@ -255,24 +270,54 @@ class S3BackupService {
     return r.ok ? const S3Result.ok(null) : _propagate(r);
   }
 
+  /// B387 (#16): whether uploads are encrypted — the
+  /// existing cloud-backup password (WebDAV lane) is
+  /// reused, so one password covers both cloud lanes
+  /// and the ordinary restore path decrypts either.
+  bool get encryptionEnabled =>
+      GStorage.getSetting(SettingsKeys.cloudBackupPassword).isNotEmpty;
+
   /// Uploads a fresh backup bundle; value is the object key.
-  Future<S3Result<String>> uploadBackup() async {
+  ///
+  /// B387 (#16): with a cloud-backup password set the
+  /// bundle is encrypted ([BackupCrypto.encryptBytes],
+  /// `.zip.enc` key) before it leaves the device.
+  /// Without one the upload is plaintext and refused
+  /// unless the caller passed [allowPlaintext] after
+  /// showing the user an explicit warning — S3 used to
+  /// upload the full bundle unencrypted with no notice
+  /// at all, unlike the WebDAV cloud lane.
+  Future<S3Result<String>> uploadBackup({
+    bool allowPlaintext = false,
+  }) async {
     final cfg = config;
     if (!cfg.isConfigured) {
       return const S3Result.fail(S3Failure.notConfigured);
     }
+    final password = GStorage.getSetting(SettingsKeys.cloudBackupPassword);
+    if (password.isEmpty && !allowPlaintext) {
+      return const S3Result.fail(S3Failure.plaintextNotConfirmed);
+    }
     final List<int> bytes;
     try {
-      bytes = await LocalBackup.exportBundleBytes();
+      final bundle = await LocalBackup.exportBundleBytes();
+      bytes = password.isEmpty
+          ? bundle
+          : utf8.encode(BackupCrypto.encryptBytes(bundle, password));
     } catch (_) {
       return const S3Result.fail(S3Failure.network);
     }
-    final key = s3ObjectKeyFor(cfg.prefix, DateTime.now());
+    final key = s3ObjectKeyFor(
+      cfg.prefix,
+      DateTime.now(),
+      encrypted: password.isNotEmpty,
+    );
     final r = await _request<String>('PUT', key,
         data: Stream.fromIterable([bytes]),
         payloadHashHex: sha256.convert(bytes).toString(),
         contentLength: bytes.length,
-        contentType: 'application/zip',
+        contentType:
+            password.isEmpty ? 'application/zip' : 'application/octet-stream',
         timeout: const Duration(seconds: 120),
         responseType: ResponseType.plain);
     return r.ok ? S3Result.ok(key) : _propagate(r);

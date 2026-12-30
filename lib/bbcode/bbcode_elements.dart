@@ -81,4 +81,8 @@ class BBCodeImg {
   BBCodeImg({required this.imageUrl});
 }
 
+/// Legacy process-global tag indices. B379: the listener
+/// keeps its own per-instance stack now and nothing writes
+/// here; the widget still clears it in a finally so any
+/// stale value can never leak across comments.
 BBCodeTag bbCodeTag = BBCodeTag();

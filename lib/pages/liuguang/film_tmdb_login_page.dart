@@ -4,6 +4,7 @@ import 'package:flutter_inappwebview_platform_interface/flutter_inappwebview_pla
 import '../../bean/dialog/dialog.dart';
 import '../../services/i18n/app_strings.dart';
 import '../../services/liuguang/film_accounts.dart';
+import '../../services/ui/immersive_home.dart';
 
 /// Batch 254: TMDB account sign-in. Creates a v3 request
 /// token, lets the user approve it on TMDB's own page in
@@ -78,37 +79,50 @@ class _FilmTmdbLoginPageState extends State<FilmTmdbLoginPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(S.t('连接 TMDB 账户')),
-        actions: [
-          TextButton(
-            onPressed: (_token == null || _completing) ? null : _complete,
-            child: Text(_completing ? S.t('连接中…') : S.t('完成授权')),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-            child: Text(
-              S.t(
-                '在 TMDB 官网登录并允许授权后，点右上角「完成授权」。'
-                '连接后可以在详情页把作品同步到 TMDB 的收藏 / 想看，'
-                '也能在「我的云端片单」里打开它们。',
+    // B378: pushed full-screen — immersive shell (B377
+    // shape); Builder so the hint style reads inner theme.
+    // The WebView page itself keeps TMDB's own colours.
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Builder(
+        builder: (context) => Scaffold(
+          backgroundColor: ImmersivePalette.background,
+          appBar: AppBar(
+            backgroundColor: ImmersivePalette.background,
+            foregroundColor: ImmersivePalette.ink,
+            title: Text(S.t('连接 TMDB 账户')),
+            actions: [
+              TextButton(
+                onPressed: (_token == null || _completing) ? null : _complete,
+                child: Text(_completing ? S.t('连接中…') : S.t('完成授权')),
               ),
-              style: Theme.of(context).textTheme.bodySmall,
+            ],
+          ),
+          body: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
+                  child: Text(
+                    S.t(
+                      '在 TMDB 官网登录并允许授权后，点右上角「完成授权」。'
+                      '连接后可以在详情页把作品同步到 TMDB 的收藏 / 想看，'
+                      '也能在「我的云端片单」里打开它们。',
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                Expanded(
+                  child: _error != null
+                      ? Center(child: Text(_error!))
+                      : _webView == null
+                      ? const Center(child: CircularProgressIndicator())
+                      : _webView!.build(context),
+                ),
+              ],
             ),
           ),
-          Expanded(
-            child: _error != null
-                ? Center(child: Text(_error!))
-                : _webView == null
-                ? const Center(child: CircularProgressIndicator())
-                : _webView!.build(context),
-          ),
-        ],
+        ),
       ),
     );
   }

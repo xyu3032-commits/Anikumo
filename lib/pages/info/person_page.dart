@@ -20,6 +20,7 @@ import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/social/person_follows.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 288 (#10): 声优页 — a person's （人物） page,
 /// reached by tapping a voice actor on a character's
@@ -40,6 +41,7 @@ class PersonPage extends StatefulWidget {
 
   static void show(BuildContext context, {required ActorItem actor}) {
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       builder: (context) =>
           PersonPage(personId: actor.id, personName: actor.name),
@@ -104,16 +106,25 @@ class _PersonPageState extends State<PersonPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      body: Column(
-        children: [
-          MaterialBottomSheetHeader(
-            title: _displayName.isEmpty ? S.t('人物') : _displayName,
-            onClose: () => Navigator.of(context).pop(),
+    // B377: same theme leak as CharacterPage — pushed
+    // full-screen from the graph/follows, so carry the
+    // immersive dark theme, opaque background and top
+    // safe area instead of transparent + light theme.
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        body: SafeArea(
+          child: Column(
+            children: [
+              MaterialBottomSheetHeader(
+                title: _displayName.isEmpty ? S.t('人物') : _displayName,
+                onClose: () => Navigator.of(context).pop(),
+              ),
+              Expanded(child: _body),
+            ],
           ),
-          Expanded(child: _body),
-        ],
+        ),
       ),
     );
   }
@@ -141,11 +152,14 @@ class _PersonPageState extends State<PersonPage> {
             const SizedBox(height: 24),
             ContentSection(
               title: S.t('人物简介'),
-              child: SelectableText(
-                person.summary,
-                style: Theme.of(
-                  context,
-                ).textTheme.bodyLarge?.copyWith(height: 1.65),
+              // B378: inner context (immersive descendant).
+              child: Builder(
+                builder: (context) => SelectableText(
+                  person.summary,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodyLarge?.copyWith(height: 1.65),
+                ),
               ),
             ),
           ],
@@ -195,97 +209,103 @@ class _PersonPageState extends State<PersonPage> {
   }
 
   Widget _profileCard(PersonFullItem person) {
-    final theme = Theme.of(context);
     final originalName = person.name;
-    return TonalCard(
-      padding: const EdgeInsets.all(20),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (person.image.isNotEmpty)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: NetworkImgLayer(
-                src: person.image,
-                width: 84,
-                height: 112,
-                fit: BoxFit.cover,
-              ),
-            ),
-          if (person.image.isNotEmpty) const SizedBox(width: 16),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SelectableText(
-                  _displayName.isEmpty ? S.t('人物') : _displayName,
-                  style: theme.textTheme.headlineSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: theme.colorScheme.onSurface,
+    // B378: inner Builder context — State context is above
+    // the immersive Theme (light ink on the dark card).
+    return Builder(
+      builder: (context) {
+        final theme = Theme.of(context);
+        return TonalCard(
+          padding: const EdgeInsets.all(20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (person.image.isNotEmpty)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(16),
+                  child: NetworkImgLayer(
+                    src: person.image,
+                    width: 84,
+                    height: 112,
+                    fit: BoxFit.cover,
                   ),
                 ),
-                if (originalName.isNotEmpty &&
-                    originalName != _displayName) ...[
-                  const SizedBox(height: 6),
-                  SelectableText(
-                    originalName,
-                    style: theme.textTheme.bodyMedium?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ],
-                if (person.careers.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      for (final career in person.careers)
-                        Chip(
-                          label: Text(personCareerLabel(career)),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                    ],
-                  ),
-                ],
-                // Batch 303 (#8): follow for new-work
-                // alerts; the loaded subjects become the
-                // baseline snapshot.
-                const SizedBox(height: 12),
-                Builder(
-                  builder: (context) {
-                    final following = PersonFollowStore.isFollowing(
-                      widget.personId,
-                    );
-                    return FilledButton.tonalIcon(
-                      onPressed: _followBusy
-                          ? null
-                          : () async {
-                              if (_followBusy) return;
-                              setState(() => _followBusy = true);
-                              try {
-                                await _toggleFollow(following, person);
-                              } finally {
-                                if (mounted) {
-                                  setState(() => _followBusy = false);
-                                }
-                              }
-                            },
-                      icon: Icon(
-                        following
-                            ? AnikumoIcons.favorite_rounded
-                            : AnikumoIcons.favorite_border_rounded,
-                        size: 18,
+              if (person.image.isNotEmpty) const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SelectableText(
+                      _displayName.isEmpty ? S.t('人物') : _displayName,
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: theme.colorScheme.onSurface,
                       ),
-                      label: Text(following ? S.t('已关注') : S.t('关注')),
-                    );
-                  },
+                    ),
+                    if (originalName.isNotEmpty &&
+                        originalName != _displayName) ...[
+                      const SizedBox(height: 6),
+                      SelectableText(
+                        originalName,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    if (person.careers.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          for (final career in person.careers)
+                            Chip(
+                              label: Text(personCareerLabel(career)),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                        ],
+                      ),
+                    ],
+                    // Batch 303 (#8): follow for new-work
+                    // alerts; the loaded subjects become the
+                    // baseline snapshot.
+                    const SizedBox(height: 12),
+                    Builder(
+                      builder: (context) {
+                        final following = PersonFollowStore.isFollowing(
+                          widget.personId,
+                        );
+                        return FilledButton.tonalIcon(
+                          onPressed: _followBusy
+                              ? null
+                              : () async {
+                                  if (_followBusy) return;
+                                  setState(() => _followBusy = true);
+                                  try {
+                                    await _toggleFollow(following, person);
+                                  } finally {
+                                    if (mounted) {
+                                      setState(() => _followBusy = false);
+                                    }
+                                  }
+                                },
+                          icon: Icon(
+                            following
+                                ? AnikumoIcons.favorite_rounded
+                                : AnikumoIcons.favorite_border_rounded,
+                            size: 18,
+                          ),
+                          label: Text(following ? S.t('已关注') : S.t('关注')),
+                        );
+                      },
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -343,6 +363,7 @@ class _PersonPageState extends State<PersonPage> {
                     onTap: entry.characterId == 0
                         ? null
                         : () => showAdaptiveBottomSheet<void>(
+                            immersive: true,
                             context: context,
                             builder: (context) => CharacterPage(
                               characterID: entry.characterId,
@@ -404,13 +425,20 @@ class _PersonPageState extends State<PersonPage> {
     var added = 0;
     try {
       final controller = inject<CollectController>();
+      // B379 （高1): isolate per work — one bad entry (or a
+      // single failed write) must not abort the rest of a
+      // one-tap collect.
       for (final entry in works) {
-        await controller.addCollect(_itemFor(entry), type: 2);
-        added++;
+        try {
+          await controller.addCollect(_itemFor(entry), type: 2);
+          added++;
+        } catch (_) {}
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _collectBusy = false);
+    }
     if (!mounted) return;
-    setState(() => _collectBusy = false);
     AnikumoDialog.showToast(
       message: added > 0 ? S.f('已收藏 {} 部到「想看」', [added]) : S.t('收藏失败，请稍后再试'),
     );
@@ -503,9 +531,12 @@ class _PersonPageState extends State<PersonPage> {
     if (error) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Text(
-          S.t('加载失败，请检查网络连接后重试。'),
-          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        // B378: inner context for the immersive error colour.
+        child: Builder(
+          builder: (context) => Text(
+            S.t('加载失败，请检查网络连接后重试。'),
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
         ),
       );
     }
@@ -520,22 +551,27 @@ class _PersonPageState extends State<PersonPage> {
   }
 
   Widget _infoField(String label, String value) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
-        ),
-        const SizedBox(height: 4),
-        SelectableText(
-          value,
-          style: theme.textTheme.bodyLarge?.copyWith(height: 1.5),
-        ),
-      ],
+    // B378: inner Builder context (immersive descendant).
+    return Builder(
+      builder: (context) {
+        final theme = Theme.of(context);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 4),
+            SelectableText(
+              value,
+              style: theme.textTheme.bodyLarge?.copyWith(height: 1.5),
+            ),
+          ],
+        );
+      },
     );
   }
 }

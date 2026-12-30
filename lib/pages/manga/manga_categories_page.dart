@@ -105,10 +105,13 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
                           padding: const EdgeInsets.only(top: 18, bottom: 2),
                           child: Row(
                             children: [
-                              Text(
-                                source.name,
-                                style: theme.textTheme.titleMedium?.copyWith(
-                                  fontWeight: FontWeight.w800,
+                              Flexible(
+                                child: Text(
+                                  source.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.titleMedium
+                                      ?.copyWith(fontWeight: FontWeight.w800),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -193,7 +196,11 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
           children: [
             for (final tag in groups[group]!)
               ActionChip(
-                label: Text(tag.name),
+                label: Text(
+                  tag.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
                 onPressed: () => context.pushNamed(
                   '/manga/category',
                   arguments: MangaCategoryArgs(source: source, tag: tag),

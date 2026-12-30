@@ -126,13 +126,15 @@ class _S3BackupSectionState extends State<S3BackupSection> {
     S3Failure.insecureHttp =>
       S.t('Endpoint 为不安全的 HTTP，已拒绝连接；如确需使用请勾选下方允许选项'),
     S3Failure.invalidEndpoint => S.t('Endpoint 地址无效，请检查'),
+    S3Failure.plaintextNotConfirmed => S.t('请先设置云备份密码'),
     S3Failure.network || null => S.t('网络连接错误'),
   };
 
   String _failureText(String template, S3Result<Object?> result) =>
       result.failure == S3Failure.notConfigured ||
               result.failure == S3Failure.insecureHttp ||
-              result.failure == S3Failure.invalidEndpoint
+              result.failure == S3Failure.invalidEndpoint ||
+              result.failure == S3Failure.plaintextNotConfirmed
           ? _reason(result)
           : S.f(template, [_reason(result)]);
 
@@ -205,12 +207,43 @@ class _S3BackupSectionState extends State<S3BackupSection> {
         : _failureText('S3 连接失败：{}', result);
   });
 
-  Future<void> _upload() => _run(() async {
-    final result = await _service.uploadBackup();
-    return result.ok
-        ? S.t('备份已上传到 S3')
-        : _failureText('S3 上传失败：{}', result);
-  });
+  /// B387 (#16): encrypted when a cloud-backup
+  /// password is set; otherwise the plaintext upload
+  /// needs an explicit warning confirmation first.
+  Future<void> _upload() async {
+    var allowPlaintext = false;
+    if (!_service.encryptionEnabled) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(S.t('上传备份到 S3')),
+          content: Text(
+            S.t('未设置云备份密码，备份将以未加密的明文上传到 S3，能访问该存储的人可直接读取内容。可在下方云备份区设置密码后加密上传。'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(false),
+              child: Text(S.t('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(dialogContext).pop(true),
+              child: Text(S.t('仍然继续')),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      allowPlaintext = true;
+    }
+    await _run(() async {
+      final result = await _service.uploadBackup(
+        allowPlaintext: allowPlaintext,
+      );
+      return result.ok
+          ? S.t('备份已上传到 S3')
+          : _failureText('S3 上传失败：{}', result);
+    });
+  }
 
   Future<void> _downloadLatest() => _run(() async {
     final listed = await _service.listBackups();
@@ -275,6 +308,17 @@ class _S3BackupSectionState extends State<S3BackupSection> {
           ),
           const SizedBox(height: 4),
           Text(S.t('备份上传到你自己的 S3 兼容存储，密钥只存在本机'), style: small),
+          const SizedBox(height: 4),
+          Text(
+            _service.encryptionEnabled
+                ? S.t('已设置云备份密码，上传到 S3 的备份会先加密，恢复时需输入该密码。')
+                : S.t('未设置云备份密码，备份将以未加密的明文上传到 S3，能访问该存储的人可直接读取内容。可在下方云备份区设置密码后加密上传。'),
+            style: _service.encryptionEnabled
+                ? small
+                : theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
+          ),
           const SizedBox(height: 12),
           _field(_endpoint, 'Endpoint'),
           if (_endpointIsHttp) ...[

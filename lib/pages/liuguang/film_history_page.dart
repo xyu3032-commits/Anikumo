@@ -151,7 +151,11 @@ class FilmHistoryListState extends State<FilmHistoryList> {
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
       itemCount: _titles.length,
+      // B379 (#9): key by media id so a tile's State (and
+      // its fetched detail) can never be recycled onto a
+      // different title after delete/reorder.
       itemBuilder: (context, i) => _FilmHistoryTile(
+        key: ValueKey('film-history-${_titles[i].mediaId}'),
         row: _titles[i],
         onDelete: () => _deleteTitle(_titles[i]),
       ),
@@ -160,7 +164,11 @@ class FilmHistoryListState extends State<FilmHistoryList> {
 }
 
 class _FilmHistoryTile extends StatefulWidget {
-  const _FilmHistoryTile({required this.row, required this.onDelete});
+  const _FilmHistoryTile({
+    super.key,
+    required this.row,
+    required this.onDelete,
+  });
 
   final PlaybackHistory row;
   final VoidCallback onDelete;
@@ -171,14 +179,47 @@ class _FilmHistoryTile extends StatefulWidget {
 
 class _FilmHistoryTileState extends State<_FilmHistoryTile> {
   Future<MediaDetail?>? _detail;
+  bool _detailFailed = false;
 
   @override
   void initState() {
     super.initState();
+    _fetchDetail();
+  }
+
+  @override
+  void didUpdateWidget(_FilmHistoryTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // B379 (#9): same State, new title (list shifted) —
+    // refetch instead of showing/opening the old title.
+    if (oldWidget.row.mediaId != widget.row.mediaId) {
+      _fetchDetail();
+    }
+  }
+
+  void _fetchDetail() {
+    final mediaId = widget.row.mediaId;
+    _detailFailed = false;
     _detail = VideoEngineService.instance
         .engine()
-        .then((engine) => engine.getDetail(widget.row.mediaId))
-        .catchError((_) => null);
+        .then((engine) => engine.getDetail(mediaId))
+        .then((detail) {
+          // A null detail is a failed fetch, not "loading".
+          if (detail == null && mounted && widget.row.mediaId == mediaId) {
+            setState(() => _detailFailed = true);
+          }
+          return detail;
+        })
+        .catchError((_) {
+          if (mounted && widget.row.mediaId == mediaId) {
+            setState(() => _detailFailed = true);
+          }
+          return null;
+        });
+  }
+
+  void _retryDetail() {
+    setState(_fetchDetail);
   }
 
   @override
@@ -209,6 +250,13 @@ class _FilmHistoryTileState extends State<_FilmHistoryTile> {
           onTap: () {
             if (item != null) {
               openFilmDetail(context, item);
+            } else if (_detailFailed) {
+              // B379 (#9): tapping a failed tile retries
+              // the fetch instead of only showing a toast.
+              _retryDetail();
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(SnackBar(content: Text(S.t('暂时取不到这部内容，请稍后重试'))));
             } else {
               ScaffoldMessenger.of(
                 context,
@@ -280,6 +328,12 @@ class _FilmHistoryTileState extends State<_FilmHistoryTile> {
                     ],
                   ),
                 ),
+                if (_detailFailed && item == null)
+                  IconButton(
+                    tooltip: S.t('重试'),
+                    icon: const Icon(AnikumoIcons.refresh_rounded),
+                    onPressed: _retryDetail,
+                  ),
                 IconButton(
                   tooltip: S.t('删除这条记录'),
                   icon: const Icon(AnikumoIcons.delete_outline_rounded),

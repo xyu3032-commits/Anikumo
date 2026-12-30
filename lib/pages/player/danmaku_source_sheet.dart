@@ -43,6 +43,7 @@ Future<void> showDanmakuSourceSheet(
 
   if (MediaQuery.orientationOf(context) == Orientation.portrait) {
     await showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       maxHeightFactor: 0.88,
       useRootNavigator: true,
@@ -53,6 +54,7 @@ Future<void> showDanmakuSourceSheet(
   }
 
   await AnikumoDialog.show<void>(
+      immersive: true,
     context: context,
     transitionDuration: MediaQuery.disableAnimationsOf(context)
         ? Duration.zero

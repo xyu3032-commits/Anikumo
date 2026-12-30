@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batch 313 (#21): timestamped watch/read notes.
@@ -151,12 +153,28 @@ abstract final class WatchNotes {
 
   // ---- storage wrappers ----
 
-  static List<WatchNote> all() {
+  /// Unfiltered stored notes. Internal only: add/remove
+  /// must round-trip through this, never through [all],
+  /// or saving would delete guest-hidden / space-hidden
+  /// works' notes for good.
+  static List<WatchNote> _allRaw() {
     try {
       return decodeAll(GStorage.getSetting(SettingsKeys.watchNotesJson));
     } catch (_) {
       return const [];
     }
+  }
+
+  /// B389: visible notes. Guest mode shows none of the
+  /// owner's notes; works hidden in the (locked) privacy
+  /// space are filtered by their `zone:id` work key,
+  /// matching PrivacySpace's key shape. Data is only
+  /// hidden, never deleted.
+  static List<WatchNote> all() {
+    if (PrivacyGate.guestMode) return const [];
+    final notes = _allRaw();
+    final hidden = PrivacySpace.hiddenChecker();
+    return [for (final n in notes) if (!hidden(n.workKey)) n];
   }
 
   static Future<void> _saveAll(List<WatchNote> notes) =>
@@ -181,7 +199,12 @@ abstract final class WatchNotes {
       text: text.trim(),
       createdMs: now,
     );
-    final notes = [...all(), note];
+    // B389: guest mode never writes owner notes. The
+    // note is returned unsaved so callers keep their
+    // shape; the sheet blocks the entry point earlier
+    // and tells the user why.
+    if (PrivacyGate.guestMode) return note;
+    final notes = [..._allRaw(), note];
     await _saveAll(
       notes.length > maxNotes
           ? notes.sublist(notes.length - maxNotes)
@@ -190,6 +213,9 @@ abstract final class WatchNotes {
     return note;
   }
 
-  static Future<void> remove(String id) =>
-      _saveAll([for (final n in all()) if (n.id != id) n]);
+  static Future<void> remove(String id) async {
+    // B389: no writes at all in guest mode.
+    if (PrivacyGate.guestMode) return;
+    await _saveAll([for (final n in _allRaw()) if (n.id != id) n]);
+  }
 }

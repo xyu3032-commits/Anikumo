@@ -6,6 +6,7 @@ import 'package:anikumo/services/backup/local_backup.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/utils/date_time.dart';
 import 'package:anikumo/utils/path_guard.dart';
 
 /// Batch 274 (#41): scheduled local backups. On app
@@ -34,10 +35,12 @@ abstract final class AutoBackupService {
     required int lastMs,
     required int intervalDays,
   }) {
-    if (lastMs <= 0) return true;
+    // B387 (low): dirty/future stamp = never backed up.
+    final saneLastMs = saneLastSyncMs(lastMs, nowMs: nowMs);
+    if (saneLastMs == null) return true;
     // B348: zero/corrupt interval = backup on every launch.
     final days = intervalDays < 1 ? 1 : intervalDays;
-    return nowMs - lastMs >= days * Duration.millisecondsPerDay;
+    return nowMs - saneLastMs >= days * Duration.millisecondsPerDay;
   }
 
   /// Versions to keep, clamped to a sane range.
@@ -192,6 +195,87 @@ abstract final class AutoBackupService {
     } catch (e) {
       AnikumoLogger().w('AutoBackup: failed', error: e);
       return false;
+    }
+  }
+
+  // B391 (#15): manual folder backups join the same
+  // rotation discipline as scheduled ones — keep the
+  // newest N `manual-backup-*` files, prune the rest,
+  // never touch foreign files or manual exports saved
+  // elsewhere by the user.
+  static bool isManualBackupFileName(String name) =>
+      name.startsWith('manual-backup-') &&
+      (name.endsWith('.json') || name.endsWith('.json.enc'));
+
+  static List<String> pruneManualNames(List<String> names, int keep) {
+    final ours = [
+      for (final n in names)
+        if (isManualBackupFileName(n)) n,
+    ]..sort((a, b) => b.compareTo(a));
+    return ours.skip(effectiveKeepCount(keep)).toList();
+  }
+
+  static Future<List<File>> listManualBackups() async {
+    final dir = await backupDirectory();
+    final files = <File>[];
+    await for (final entity in dir.list()) {
+      if (entity is File &&
+          isManualBackupFileName(entity.uri.pathSegments.last)) {
+        files.add(entity);
+      }
+    }
+    files.sort((a, b) => b.path.compareTo(a.path));
+    return files;
+  }
+
+  /// Saves one manual backup into the rotation folder
+  /// and prunes beyond the keep count. Encrypted when
+  /// the scheduled-backup encryption is on with a
+  /// password; encryption on without a password fails
+  /// instead of silently writing plain text.
+  static Future<bool> saveManualBackup({DateTime? now}) async {
+    if (_running) return false;
+    _running = true;
+    try {
+      final encrypted = readSettingOrDefault(
+        SettingsKeys.autoBackupEncrypted,
+      );
+      final password = readSettingOrDefault(
+        SettingsKeys.autoBackupPassword,
+      );
+      if (encrypted && password.isEmpty) return false;
+      final at = now ?? DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final stamp =
+          '${at.year}${two(at.month)}${two(at.day)}'
+          '-${two(at.hour)}${two(at.minute)}${two(at.second)}';
+      final finalName =
+          'manual-backup-$stamp.json${encrypted ? '.enc' : ''}';
+      final dir = await backupDirectory();
+      final json = await LocalBackup.exportJson();
+      await atomicWriteString(
+        File('${dir.path}/${tempFileNameFor(finalName)}'),
+        encrypted ? BackupCrypto.encrypt(json, password) : json,
+      );
+      await renameFileOver(
+        File('${dir.path}/${tempFileNameFor(finalName)}'),
+        File('${dir.path}/$finalName'),
+      );
+      final keep = effectiveKeepCount(
+        readSettingOrDefault(SettingsKeys.backupRotationKeepCount),
+      );
+      final all = await listManualBackups();
+      for (final old in all.skip(keep)) {
+        try {
+          await old.delete();
+        } catch (_) {}
+      }
+      return true;
+    } catch (e) {
+      AnikumoLogger().w('AutoBackup: manual rotation failed', error: e);
+      return false;
+    } finally {
+      _running = false;
     }
   }
 }

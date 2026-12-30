@@ -7,6 +7,7 @@ import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/notifications/playback_dnd.dart';
 import 'package:anikumo/services/player/focus_mode.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/utils/constants.dart';
 
 /// Single-use ownership of a route, including before its first frame.
@@ -50,6 +51,7 @@ class AnikumoDialog {
     FutureOr<void> Function()? onDismiss,
     Duration? transitionDuration,
     RouteTransitionsBuilder? transitionBuilder,
+    bool immersive = false,
     required WidgetBuilder builder,
   }) async {
     final dialog = handle ?? AnikumoDialogHandle<T>();
@@ -65,7 +67,15 @@ class AnikumoDialog {
       final navigator = Navigator.of(ctx, rootNavigator: true);
       final route = _AnikumoDialogRoute<T>(
         context: ctx,
-        builder: builder,
+        // B378: immersive pages wrap Theme below their State
+        // context, so captured themes can be light; wrap the
+        // dialog content in the immersive theme explicitly.
+        builder: immersive
+            ? (dialogContext) => Theme(
+                data: immersiveHomeTheme(Theme.of(dialogContext)),
+                child: Builder(builder: builder),
+              )
+            : builder,
         themes: InheritedTheme.capture(from: ctx, to: navigator.context),
         barrierColor:
             DialogTheme.of(ctx).barrierColor ??
@@ -139,7 +149,7 @@ class AnikumoDialog {
               persist: false,
               action: showActionButton
                   ? SnackBarAction(
-                      label: actionLabel ?? 'Dismiss',
+                      label: actionLabel ?? S.t('关闭'),
                       onPressed: () {
                         // Let SnackBarAction close the old toast before replacing it.
                         if (onActionPressed != null) {

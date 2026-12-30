@@ -103,14 +103,36 @@ class _ScreenshotAlbumPageState extends State<ScreenshotAlbumPage> {
                 child: FutureBuilder<File?>(
                   future: _file(entry),
                   builder: (context, snapshot) {
+                    // B379: loading used to render as
+                    // "file missing" until the future landed.
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Padding(
+                        padding: EdgeInsets.all(48),
+                        child: CircularProgressIndicator(),
+                      );
+                    }
                     final file = snapshot.data;
-                    if (file == null) {
+                    if (file == null || snapshot.hasError) {
                       return Padding(
                         padding: const EdgeInsets.all(32),
                         child: Text(S.t('图片文件已不在本机')),
                       );
                     }
-                    return Image.file(file, fit: BoxFit.contain);
+                    return Image.file(
+                      file,
+                      fit: BoxFit.contain,
+                      loadingBuilder: (context, child, progress) =>
+                          progress == null
+                          ? child
+                          : const Padding(
+                              padding: EdgeInsets.all(48),
+                              child: CircularProgressIndicator(),
+                            ),
+                      errorBuilder: (context, error, stack) => Padding(
+                        padding: const EdgeInsets.all(32),
+                        child: Text(S.t('图片文件已不在本机')),
+                      ),
+                    );
                   },
                 ),
               ),
@@ -149,14 +171,49 @@ class _ScreenshotAlbumPageState extends State<ScreenshotAlbumPage> {
           FutureBuilder<File?>(
             future: _file(entry),
             builder: (context, snapshot) {
+              // B379: loading is not broken — spinner
+              // placeholder until the file resolves, and
+              // again while the image itself decodes.
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const ColoredBox(
+                  color: Color(0xFF22242C),
+                  child: Center(
+                    child: SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+                );
+              }
               final file = snapshot.data;
-              if (file == null) {
+              if (file == null || snapshot.hasError) {
                 return const ColoredBox(
                   color: Color(0xFF22242C),
                   child: Icon(AnikumoIcons.broken_image_outlined),
                 );
               }
-              return Image.file(file, fit: BoxFit.cover, cacheWidth: 360);
+              return Image.file(
+                file,
+                fit: BoxFit.cover,
+                cacheWidth: 360,
+                loadingBuilder: (context, child, progress) => progress == null
+                    ? child
+                    : const ColoredBox(
+                        color: Color(0xFF22242C),
+                        child: Center(
+                          child: SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      ),
+                errorBuilder: (context, error, stack) => const ColoredBox(
+                  color: Color(0xFF22242C),
+                  child: Icon(AnikumoIcons.broken_image_outlined),
+                ),
+              );
             },
           ),
           if (entry.kind == 'quote')
@@ -211,23 +268,25 @@ class _ScreenshotAlbumPageState extends State<ScreenshotAlbumPage> {
             )
           : Column(
               children: [
+                if (_busy) const LinearProgressIndicator(),
                 if (_selecting)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                    child: Row(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         FilledButton.icon(
                           onPressed: _busy ? null : _exportSelected,
                           icon: const Icon(AnikumoIcons.download_outlined),
                           label: Text(S.t('批量导出')),
                         ),
-                        const SizedBox(width: 8),
                         OutlinedButton.icon(
                           onPressed: _busy ? null : _deleteSelected,
                           icon: const Icon(AnikumoIcons.delete_outline),
                           label: Text(S.t('批量删除')),
                         ),
-                        const Spacer(),
                         TextButton(
                           onPressed: () => setState(_selected.clear),
                           child: Text(S.t('取消选择')),

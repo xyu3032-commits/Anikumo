@@ -7,6 +7,7 @@ void _showAliasPickerDialog({
   required VoidCallback onAliasesChanged,
 }) {
   AnikumoDialog.show(
+      immersive: true,
     builder: (context) => _AliasPickerDialog(
       sourceName: sourceName,
       aliases: aliases,
@@ -34,6 +35,7 @@ void _showCustomKeywordDialog({
   }
 
   AnikumoDialog.show(
+      immersive: true,
     builder: (context) => AlertDialog(
       title: Text(S.t('修改检索词')),
       content: TextFormField(
@@ -86,6 +88,7 @@ class _AliasPickerDialog extends StatefulWidget {
 class _AliasPickerDialogState extends State<_AliasPickerDialog> {
   void _confirmDelete(int index) {
     AnikumoDialog.show(
+      immersive: true,
       builder: (context) => AlertDialog(
         title: Text(S.t('删除确认')),
         content: Text(S.t('删除后无法恢复，确认要永久删除这个别名吗？')),

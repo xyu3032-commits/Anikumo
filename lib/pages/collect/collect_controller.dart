@@ -6,6 +6,8 @@ import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/services/sync/bangumi_sync_service.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/guest_temp_favorites.dart';
 import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/sync/webdav.dart';
@@ -65,11 +67,35 @@ abstract class _CollectController with Store {
   }
 
   int getCollectType(BangumiItem bangumiItem) {
+    // B387 (#2): guest collect state reads the temporary
+    // list, never the owner's collectibles.
+    if (PrivacyGate.guestMode) {
+      for (final e in GuestTempFavorites.items()) {
+        if (e.uniqueKey == 'anime:${bangumiItem.id}') return e.type;
+      }
+      return 0;
+    }
     return _collectCrudRepository.getCollectType(bangumiItem.id);
   }
 
   @action
   Future<void> addCollect(BangumiItem bangumiItem, {type = 1}) async {
+    // B383 (#19): guest collects go to the temporary list,
+    // never into the owner's collectibles or sync.
+    if (PrivacyGate.guestMode) {
+      if (type == 0) {
+        await GuestTempFavorites.delete(bangumiItem.id);
+      } else {
+        await GuestTempFavorites.add(
+          id: bangumiItem.id,
+          title: bangumiItem.nameCn.isNotEmpty
+              ? bangumiItem.nameCn
+              : bangumiItem.name,
+          type: type is int ? type : 2,
+        );
+      }
+      return;
+    }
     if (type == 0) {
       await deleteCollect(bangumiItem);
       return;
@@ -101,6 +127,10 @@ abstract class _CollectController with Store {
 
   @action
   Future<void> deleteCollect(BangumiItem bangumiItem) async {
+    if (PrivacyGate.guestMode) {
+      await GuestTempFavorites.delete(bangumiItem.id);
+      return;
+    }
     final action = await _resolveBangumiDeleteSyncAction(bangumiItem);
     switch (action) {
       case _BangumiDeleteSyncAction.markAbandoned:
@@ -141,6 +171,7 @@ abstract class _CollectController with Store {
     }
 
     return AnikumoDialog.show<_BangumiDeleteSyncAction>(
+      immersive: true,
       clickMaskDismiss: true,
       builder: (context) => AlertDialog(
         title: Text(S.t('Bangumi 不支持删除收藏')),
@@ -245,6 +276,18 @@ abstract class _CollectController with Store {
   /// Returns true when the stored type actually changed.
   Future<bool> addCollectLocalOnly(BangumiItem bangumiItem, int type) async {
     if (type == 0) return false;
+    // B387 (#2): guest rating-flow collect diverts too.
+    if (PrivacyGate.guestMode) {
+      if (getCollectType(bangumiItem) == type) return false;
+      await GuestTempFavorites.add(
+        id: bangumiItem.id,
+        title: bangumiItem.nameCn.isNotEmpty
+            ? bangumiItem.nameCn
+            : bangumiItem.name,
+        type: type,
+      );
+      return true;
+    }
     final current = getCollectType(bangumiItem);
     if (current == type) return false;
     await _collectCrudRepository.addCollectible(bangumiItem, type);
@@ -267,6 +310,25 @@ abstract class _CollectController with Store {
   /// WebDAV/Bangumi change sync afterwards. Returns
   /// how many entries actually changed status.
   Future<int> applyBatchType(List<BangumiItem> items, int type) async {
+    // B387 (#2): batch writes never touch the owner's
+    // collectibles in guest mode.
+    if (PrivacyGate.guestMode) {
+      var guestChanged = 0;
+      for (final item in items) {
+        if (getCollectType(item) == type) continue;
+        if (type == 0) {
+          await GuestTempFavorites.delete(item.id);
+        } else {
+          await GuestTempFavorites.add(
+            id: item.id,
+            title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+            type: type,
+          );
+        }
+        guestChanged++;
+      }
+      return guestChanged;
+    }
     var changed = 0;
     for (final item in items) {
       final current = getCollectType(item);
@@ -287,6 +349,15 @@ abstract class _CollectController with Store {
   /// contract as [applyBatchType]. Returns how many
   /// entries were removed.
   Future<int> applyBatchRemove(List<BangumiItem> items) async {
+    if (PrivacyGate.guestMode) {
+      var guestRemoved = 0;
+      for (final item in items) {
+        if (getCollectType(item) == 0) continue;
+        await GuestTempFavorites.delete(item.id);
+        guestRemoved++;
+      }
+      return guestRemoved;
+    }
     var removed = 0;
     for (final item in items) {
       if (getCollectType(item) == 0) continue;

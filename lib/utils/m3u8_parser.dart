@@ -53,8 +53,20 @@ class M3u8MasterPlaylist {
 
   M3u8MasterPlaylist({required this.variants});
 
-  M3u8Variant get bestVariant {
+  /// Highest-bandwidth variant, or null when the master
+  /// playlist carries none (B379: `reduce` on an empty
+  /// list crashed the download outright).
+  M3u8Variant? get bestVariantOrNull {
+    if (variants.isEmpty) return null;
     return variants.reduce((a, b) => a.bandwidth > b.bandwidth ? a : b);
+  }
+
+  M3u8Variant get bestVariant {
+    final best = bestVariantOrNull;
+    if (best == null) {
+      throw StateError('M3U8 master playlist has no variants');
+    }
+    return best;
   }
 }
 
@@ -73,6 +85,13 @@ class M3u8MediaPlaylist {
 enum M3u8Type { master, media }
 
 class M3u8Parser {
+  /// Non-negative finite duration, else 0.
+  static double _parseDuration(String raw) {
+    final value = double.tryParse(raw.trim());
+    if (value == null || !value.isFinite || value < 0) return 0;
+    return value;
+  }
+
   static M3u8Type detectType(String content) {
     if (content.contains('#EXT-X-STREAM-INF')) {
       return M3u8Type.master;
@@ -107,7 +126,8 @@ class M3u8Parser {
 
         final bandwidthMatch = RegExp(r'BANDWIDTH=(\d+)').firstMatch(attrs);
         if (bandwidthMatch != null) {
-          bandwidth = int.parse(bandwidthMatch.group(1)!);
+          // B379: absurd digit strings overflow int.parse.
+          bandwidth = int.tryParse(bandwidthMatch.group(1)!) ?? 0;
         }
 
         final resolutionMatch =
@@ -116,10 +136,20 @@ class M3u8Parser {
           resolution = resolutionMatch.group(1);
         }
 
-        if (i + 1 < lines.length && !lines[i + 1].startsWith('#')) {
-          final uri = resolveUrl(baseUrl, lines[i + 1]);
+        // B379: skip blank lines between the tag and its
+        // URI; a variant with no URI line is dropped, not
+        // resolved against the playlist's own directory.
+        var uriLine = '';
+        for (var j = i + 1; j < lines.length; j++) {
+          if (lines[j].isEmpty) continue;
+          if (!lines[j].startsWith('#')) uriLine = lines[j];
+          break;
+        }
+        if (uriLine.isNotEmpty) {
           variants.add(M3u8Variant(
-              bandwidth: bandwidth, resolution: resolution, uri: uri));
+              bandwidth: bandwidth,
+              resolution: resolution,
+              uri: resolveUrl(baseUrl, uriLine)));
         }
       }
     }
@@ -142,8 +172,10 @@ class M3u8Parser {
       final line = lines[i];
 
       if (line.startsWith('#EXT-X-TARGETDURATION:')) {
-        targetDuration =
-            double.parse(line.substring('#EXT-X-TARGETDURATION:'.length));
+        // B379: bad durations fall back instead of
+        // FormatException-ing the whole playlist.
+        targetDuration = _parseDuration(
+            line.substring('#EXT-X-TARGETDURATION:'.length));
       } else if (line == '#EXT-X-ENDLIST') {
         hasEndList = true;
       } else if (line == '#EXT-X-PLAYLIST-TYPE:VOD') {
@@ -156,7 +188,9 @@ class M3u8Parser {
         currentKey = _parseKey(line, baseUrl);
       } else if (line.startsWith('#EXTINF:')) {
         final durationStr = line.substring('#EXTINF:'.length).split(',')[0];
-        currentDuration = double.parse(durationStr);
+        // B379: a malformed EXTINF keeps its segment
+        // (duration 0) rather than failing the download.
+        currentDuration = _parseDuration(durationStr);
       } else if (line.isNotEmpty && !line.startsWith('#')) {
         final uri = resolveUrl(baseUrl, line);
         segments.add(M3u8Segment(

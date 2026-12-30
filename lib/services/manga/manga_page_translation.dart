@@ -31,10 +31,15 @@ import 'package:anikumo/services/subtitle/subtitle_translator.dart';
 /// One recognized text block before translation:
 /// [rect] in image pixels.
 class OcrBlock {
-  const OcrBlock({required this.text, required this.rect});
+  const OcrBlock({required this.text, required this.rect, this.translated});
 
   final String text;
   final ui.Rect rect;
+
+  /// B384 (#26): translation supplied by a user OCR
+  /// endpoint; when present the on-device translator
+  /// is skipped for this block.
+  final String? translated;
 }
 
 /// The OCR seam: image file in, text blocks out.
@@ -302,14 +307,21 @@ class MangaPageTranslationService {
 
     final blocks = [
       for (final block in recognized)
-        if (hasTranslatableText(block.text)) block,
+        if (hasTranslatableText(block.text) ||
+            (block.translated?.isNotEmpty ?? false))
+          block,
     ];
     if (blocks.isEmpty) {
       throw const MangaTranslationException(MangaTranslationFailure.noText);
     }
-    final sample = blocks.map((b) => b.text).join('\n');
-    final detected = detectSubtitleLanguage(sample, minLetters: 4);
-    if (detected == 'zh') {
+    final sample = blocks
+        .where((b) => b.translated == null)
+        .map((b) => b.text)
+        .join('\n');
+    final detected = sample.isEmpty
+        ? null
+        : detectSubtitleLanguage(sample, minLetters: 4);
+    if (detected == 'zh' && blocks.every((b) => b.translated == null)) {
       throw const MangaTranslationException(
         MangaTranslationFailure.alreadyChinese,
       );
@@ -320,7 +332,7 @@ class MangaPageTranslationService {
     final out = <MangaTranslatedBlock>[];
     try {
       for (final block in blocks) {
-        var translated = translatedByText[block.text];
+        var translated = block.translated ?? translatedByText[block.text];
         if (translated == null) {
           translated = (await translator.translate(
             block.text,

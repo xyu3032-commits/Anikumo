@@ -32,6 +32,7 @@ class EpisodeDirectorSheet extends StatefulWidget {
     required int watchedEpisodes,
   }) {
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       maxHeightFactor: 0.85,
       builder: (_) => EpisodeDirectorSheet(

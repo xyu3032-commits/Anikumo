@@ -18,10 +18,14 @@ class BangumiTag {
   });
 
   factory BangumiTag.fromJson(Map<String, dynamic> json) {
+    // B379: counts may arrive as double/string; name may
+    // be non-string. Coerce instead of cast-crashing.
+    int asInt(Object? v) =>
+        v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
     return BangumiTag(
-      name: json['name'] ?? '',
-      count: json['count'] ?? 0,
-      totalCount: json['total_cont'] ?? 0,
+      name: (json['name'] ?? '').toString(),
+      count: asInt(json['count']),
+      totalCount: asInt(json['total_cont'] ?? json['total_count']),
     );
   }
 

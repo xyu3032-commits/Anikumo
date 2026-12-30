@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 
 import 'package:anikumo/bean/widget/loading_indicator.dart';
 import 'package:anikumo/pages/onboarding/onboarding_step_layout.dart';
+import 'package:anikumo/pages/plugin_editor/rule_import_validation_dialog.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/novel/novel_sources.dart';
 import 'package:anikumo/services/plugin/plugin_import_parser.dart';
+import 'package:anikumo/services/plugin/rule_import_validation.dart';
 import 'package:anikumo/utils/github_links.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -41,8 +43,18 @@ class AnimeSourceUrlStep extends StatelessWidget {
               result.failures.isEmpty ? S.t('没有识别到规则') : result.failures.first,
             );
           }
-          await controller.updatePlugins(result.plugins);
-          return S.f('已导入 {} 条规则', [result.plugins.length]);
+          // B396 (#13): onboarding import goes through the
+          // same validation as paste/file — no bypass.
+          final validation = validateRuleImportBatch(
+            result.plugins,
+            installed: controller.pluginList,
+          );
+          if (!context.mounted ||
+              !await confirmRuleImportValidation(context, validation)) {
+            return S.t('取消导入');
+          }
+          await controller.updatePlugins(validation.accepted);
+          return S.f('已导入 {} 条规则', [validation.accepted.length]);
         },
       );
 }

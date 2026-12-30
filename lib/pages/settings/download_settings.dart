@@ -7,6 +7,8 @@ import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/settings/settings_dropdown_tile.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/loading_indicator.dart';
+import 'package:anikumo/pages/settings/download_policy_section.dart';
+import 'package:anikumo/pages/settings/download_transcode_section.dart';
 import 'package:anikumo/services/download/download_directory_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -398,6 +400,8 @@ class _DownloadSettingsPageState extends State<DownloadSettingsPage> {
               ),
             ],
           ),
+          const DownloadPolicySection(),
+          const DownloadTranscodeSection(),
           SettingsSection(
             title: Text(S.t('说明')),
             tiles: [

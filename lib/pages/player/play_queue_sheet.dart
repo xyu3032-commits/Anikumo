@@ -5,6 +5,7 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/video/video_playback_args.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/player/history_playback_service.dart';
 import 'package:anikumo/services/player/play_queue.dart';
 import 'package:anikumo/services/player/play_queue_transfer.dart';
@@ -25,17 +26,19 @@ Future<bool> playPlayQueueEntry(
   required int currentBangumiId,
   required String currentAdapterName,
   required Future<void> Function(int episode, {int currentRoad, int offset})
-      changeEpisode,
+  changeEpisode,
 }) async {
-  final sameWork = entry.bangumiId == currentBangumiId &&
+  final sameWork =
+      entry.bangumiId == currentBangumiId &&
       entry.adapterName.isNotEmpty &&
       entry.adapterName == currentAdapterName;
   if (sameWork) {
     await changeEpisode(entry.episode, currentRoad: entry.road);
     return true;
   }
-  final result = await inject<HistoryPlaybackService>()
-      .open(PlayQueue.historyFor(entry));
+  final result = await inject<HistoryPlaybackService>().open(
+    PlayQueue.historyFor(entry),
+  );
   switch (result) {
     case HistoryPlaybackReady(:final args):
       var resolved = args;
@@ -66,16 +69,23 @@ Future<void> showPlayQueueSheet(
   required int currentBangumiId,
   required String currentAdapterName,
   required Future<void> Function(int episode, {int currentRoad, int offset})
-      changeEpisode,
+  changeEpisode,
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
-    builder: (sheetContext) => _PlayQueueSheet(
-      anchorContext: context,
-      currentBangumiId: currentBangumiId,
-      currentAdapterName: currentAdapterName,
-      changeEpisode: changeEpisode,
+    isScrollControlled: true,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _PlayQueueSheet(
+        anchorContext: context,
+        currentBangumiId: currentBangumiId,
+        currentAdapterName: currentAdapterName,
+        changeEpisode: changeEpisode,
+      ),
     ),
   );
 }
@@ -94,7 +104,7 @@ class _PlayQueueSheet extends StatefulWidget {
   final int currentBangumiId;
   final String currentAdapterName;
   final Future<void> Function(int episode, {int currentRoad, int offset})
-      changeEpisode;
+  changeEpisode;
 
   @override
   State<_PlayQueueSheet> createState() => _PlayQueueSheetState();
@@ -132,9 +142,8 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
     if (!mounted) return;
     final imported = await showDialog<List<PlayQueueEntry>>(
       context: context,
-      builder: (dialogContext) => _QueueImportDialog(
-        initialText: clipboard?.text ?? '',
-      ),
+      builder: (dialogContext) =>
+          _QueueImportDialog(initialText: clipboard?.text ?? ''),
     );
     if (imported == null || !mounted) return;
 
@@ -142,9 +151,7 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(S.t('导入队列')),
-        content: Text(
-          S.f('共 {} 条，选择导入方式：', [imported.length]),
-        ),
+        content: Text(S.f('共 {} 条，选择导入方式：', [imported.length])),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -167,9 +174,7 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
     await PlayQueue.applyImport(merged);
     if (!mounted) return;
     setState(() => _entries = merged);
-    AnikumoDialog.showToast(
-      message: S.f('已导入 {} 条', [imported.length]),
-    );
+    AnikumoDialog.showToast(message: S.f('已导入 {} 条', [imported.length]));
   }
 
   Future<void> _playNow(PlayQueueEntry entry) async {
@@ -202,80 +207,83 @@ class _PlayQueueSheetState extends State<_PlayQueueSheet> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: Text(
-                    S.t('播放队列'),
-                    style: theme.textTheme.titleMedium,
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        S.t('播放队列'),
+                        style: theme.textTheme.titleMedium,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: S.t('导出队列'),
+                      icon: const Icon(AnikumoIcons.upload_rounded),
+                      onPressed: _entries.isEmpty ? null : _export,
+                    ),
+                    IconButton(
+                      tooltip: S.t('导入队列'),
+                      icon: const Icon(AnikumoIcons.download_rounded),
+                      onPressed: _import,
+                    ),
+                    TextButton(
+                      onPressed: _entries.isEmpty ? null : _clear,
+                      child: Text(S.t('清空队列')),
+                    ),
+                  ],
+                ),
+                if (_entries.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: Text(S.t('队列是空的'))),
+                  )
+                else
+                  ListView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: _entries.length,
+                    itemBuilder: (context, index) {
+                      final entry = _entries[index];
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(AnikumoIcons.playlist_play_rounded),
+                        title: Text(
+                          entry.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          S.f('第{}集 · 线路 {}', [entry.episode, entry.road + 1]),
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              tooltip: S.t('立即播放'),
+                              icon: const Icon(AnikumoIcons.play_arrow_rounded),
+                              onPressed: () => _playNow(entry),
+                            ),
+                            IconButton(
+                              tooltip: S.t('移除'),
+                              icon: const Icon(AnikumoIcons.delete_outline),
+                              onPressed: () => _removeAt(index),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                ),
-                IconButton(
-                  tooltip: S.t('导出队列'),
-                  icon: const Icon(AnikumoIcons.upload_rounded),
-                  onPressed: _entries.isEmpty ? null : _export,
-                ),
-                IconButton(
-                  tooltip: S.t('导入队列'),
-                  icon: const Icon(AnikumoIcons.download_rounded),
-                  onPressed: _import,
-                ),
-                TextButton(
-                  onPressed: _entries.isEmpty ? null : _clear,
-                  child: Text(S.t('清空队列')),
-                ),
               ],
             ),
-            if (_entries.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: Text(S.t('队列是空的'))),
-              )
-            else
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * 0.5,
-                ),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: _entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = _entries[index];
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(AnikumoIcons.playlist_play_rounded),
-                      title: Text(
-                        entry.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      subtitle: Text(
-                        S.f('第{}集 · 线路 {}', [entry.episode, entry.road + 1]),
-                      ),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: S.t('立即播放'),
-                            icon: const Icon(AnikumoIcons.play_arrow_rounded),
-                            onPressed: () => _playNow(entry),
-                          ),
-                          IconButton(
-                            tooltip: S.t('移除'),
-                            icon: const Icon(AnikumoIcons.delete_outline),
-                            onPressed: () => _removeAt(index),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                ),
-              ),
-          ],
+          ),
         ),
       ),
     );
@@ -296,8 +304,9 @@ class _QueueImportDialog extends StatefulWidget {
 }
 
 class _QueueImportDialogState extends State<_QueueImportDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialText);
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialText,
+  );
   String? _errorText;
 
   @override
@@ -349,10 +358,7 @@ class _QueueImportDialogState extends State<_QueueImportDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(S.t('取消')),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: Text(S.t('导入')),
-        ),
+        FilledButton(onPressed: _submit, child: Text(S.t('导入'))),
       ],
     );
   }

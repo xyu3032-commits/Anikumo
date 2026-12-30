@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:anikumo/bean/widget/editorial_kit.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/pages/discover/guest_temp_favorites_page.dart';
+import 'package:anikumo/pages/profile/profile_quick_switch.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/guest_temp_favorites.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
+import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/modules/my/watch_stats.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -27,6 +32,10 @@ enum MyDestination {
   birthdays,
   catchupPlan,
   dailyPlan,
+  watchGoal,
+  staleCollect,
+  calendarExport,
+  ratingBias,
   sceneMoments,
   seasonReview,
   ratingPrediction,
@@ -130,6 +139,62 @@ class MySpaceView extends StatelessWidget {
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
+                          ),
+                          // B383 (#19): guest temp favorites.
+                          TextButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const GuestTempFavoritesPage(),
+                              ),
+                            ),
+                            child: Text(S.t('临时收藏')),
+                          ),
+                        ],
+                      ),
+                    ),
+                  // B387 (#12): after guest mode the owner can
+                  // still reach the guest temporary list to
+                  // export or clear it.
+                  if (!PrivacyGate.guestMode &&
+                      GuestTempFavorites.items().isNotEmpty)
+                    Container(
+                      margin: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: ImmersivePalette.soft,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.bookmark_border_rounded,
+                            size: 18,
+                            color: ImmersivePalette.accent,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              S.f('访客临时收藏里还有 {} 条，可导出或清空', [
+                                GuestTempFavorites.items().length,
+                              ]),
+                              style: const TextStyle(
+                                color: ImmersivePalette.ink,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) =>
+                                    const GuestTempFavoritesPage(),
+                              ),
+                            ),
+                            child: Text(S.t('临时收藏')),
                           ),
                         ],
                       ),
@@ -258,12 +323,14 @@ class _FeatureRow extends StatelessWidget {
     required this.caption,
     required this.onTap,
     this.badgeCount = 0,
+    this.onLongPress,
   });
 
   final IconData icon;
   final String title;
   final String caption;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
 
   /// When > 0, a small count badge sits before the
   /// trailing arrow (Batch 282: notification unread).
@@ -280,6 +347,7 @@ class _FeatureRow extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           onTap: onTap,
+          onLongPress: onLongPress,
           borderRadius: BorderRadius.circular(16),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
@@ -453,8 +521,8 @@ class _MyGroup {
 }
 
 /// B376: the single entry table both layouts render —
-/// 观看 / 数据 / 工具 / 设置, all 42 destinations exactly
-/// once (35 feature rows + 7 editorial settings rows).
+/// 观看 / 数据 / 工具 / 设置, all 43 destinations exactly
+/// once (36 feature rows + 7 editorial settings rows).
 /// Guest-hidden entries are filtered here so compact
 /// and wide can never drift apart on B375 hiding.
 List<_MyGroup> _myGroups(WatchStats stats, int notificationUnread) {
@@ -511,6 +579,34 @@ List<_MyGroup> _myGroups(WatchStats stats, int notificationUnread) {
         caption: S.t('按空闲时间排今天追什么'),
       ),
       _MyEntry(
+        MyDestination.watchGoal,
+        Icons.flag_rounded,
+        '观看目标与番茄钟',
+        caption: S.t('每日分钟/集数目标与专注休息循环'),
+        guestHidden: true,
+      ),
+      _MyEntry(
+        MyDestination.staleCollect,
+        Icons.hourglass_bottom_rounded,
+        '收藏过期提醒',
+        caption: S.t('久未观看、疑似完结未看完与想看久置'),
+        guestHidden: true,
+      ),
+      _MyEntry(
+        MyDestination.calendarExport,
+        Icons.event_repeat_rounded,
+        '追番订阅导出',
+        caption: S.t('在看番剧放送日历导出为 .ics 订阅文件'),
+        guestHidden: true,
+      ),
+      _MyEntry(
+        MyDestination.ratingBias,
+        Icons.balance_rounded,
+        '评分分布与个人偏差',
+        caption: S.t('我的打分与社区评分分布对比'),
+        guestHidden: true,
+      ),
+      _MyEntry(
         MyDestination.series,
         Icons.account_tree_outlined,
         '系列合集',
@@ -539,6 +635,9 @@ List<_MyGroup> _myGroups(WatchStats stats, int notificationUnread) {
         Icons.directions_car_rounded,
         '车载大按钮模式',
         caption: S.t('大字大钮横屏界面，继续观看/搜索/下载/设置'),
+        // B387 (#6): car mode tiles lead to continue /
+        // downloads / settings — guest-hidden.
+        guestHidden: true,
       ),
       _MyEntry(
         MyDestination.videoWallpaper,
@@ -668,6 +767,9 @@ List<_MyGroup> _myGroups(WatchStats stats, int notificationUnread) {
         Icons.switch_account_rounded,
         '档案切换',
         caption: S.t('家人共用设备，每人独立收藏与设置'),
+        // B387 (#1): profile switching is unreachable in
+        // guest mode — entry hidden, long-press included.
+        guestHidden: true,
       ),
       _MyEntry(
         MyDestination.privacySpace,
@@ -753,12 +855,36 @@ class _MyGroupsView extends StatelessWidget {
   final int notificationUnread;
   final bool wide;
 
-  Widget _feature(_MyEntry entry) => _FeatureRow(
-    icon: entry.icon,
-    title: S.t(entry.title),
-    caption: entry.caption,
-    badgeCount: entry.badge ? notificationUnread : 0,
-    onTap: () => onOpen(entry.destination),
+  Widget _feature(_MyEntry entry) => Builder(
+    builder: (context) {
+      // B383 (#18): disguised privacy entry wears a plain
+      // settings name/icon/caption chosen by the user.
+      final disguised =
+          entry.destination == MyDestination.privacySpace &&
+          readSettingOrDefault(SettingsKeys.privacyDisguiseEnabled);
+      final disguiseName = readSettingOrDefault(
+        SettingsKeys.privacyDisguiseName,
+      ).trim();
+      return _FeatureRow(
+        icon: disguised ? Icons.tune_rounded : entry.icon,
+        title: disguised
+            ? (disguiseName.isEmpty ? S.t('数据管理') : disguiseName)
+            : S.t(entry.title),
+        caption: disguised
+            ? S.t('管理本机数据与显示选项')
+            : entry.destination == MyDestination.profiles
+            ? S.t('家人共用设备，每人独立收藏与设置；长按快速切换')
+            : entry.caption,
+        badgeCount: entry.badge ? notificationUnread : 0,
+        onTap: () => onOpen(entry.destination),
+        // B383 (#17): long-press quick profile switch.
+        onLongPress:
+            entry.destination == MyDestination.profiles &&
+                !PrivacyGate.guestMode
+            ? () => showProfileQuickSwitch(context)
+            : null,
+      );
+    },
   );
 
   List<Widget> _groupChildren(_MyGroup group) {

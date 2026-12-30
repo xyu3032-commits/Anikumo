@@ -16,6 +16,8 @@ class TimedShutdownService {
   AnikumoDialogHandle<void>? _expiryDialog;
   int _lastSetMinutes = 0;
   VoidCallback? _onExpiredCallback;
+  // B380 (#4): per-second tick for sleep volume fade.
+  void Function(int remainingSeconds)? _onTickCallback;
 
   final ValueNotifier<int> remainingSecondsNotifier = ValueNotifier<int>(0);
 
@@ -27,7 +29,11 @@ class TimedShutdownService {
   bool get isActive => _shutdownTimer != null && _shutdownTimer!.isActive;
   int get setMinutes => setMinutesNotifier.value;
 
-  void start(int minutes, {VoidCallback? onExpired}) {
+  void start(
+    int minutes, {
+    VoidCallback? onExpired,
+    void Function(int remainingSeconds)? onTick,
+  }) {
     cancel();
     if (minutes <= 0) return;
 
@@ -36,10 +42,14 @@ class TimedShutdownService {
     remainingSecondsNotifier.value = _remainingSeconds;
     setMinutesNotifier.value = minutes;
     _onExpiredCallback = onExpired;
+    _onTickCallback = onTick;
     _shutdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
       if (_remainingSeconds > 0) {
         _remainingSeconds--;
         remainingSecondsNotifier.value = _remainingSeconds;
+        try {
+          _onTickCallback?.call(_remainingSeconds);
+        } catch (_) {}
       }
 
       if (_remainingSeconds <= 0) {
@@ -55,6 +65,7 @@ class TimedShutdownService {
     _shutdownTimer = null;
     _remainingSeconds = 0;
     _onExpiredCallback = null;
+    _onTickCallback = null;
     if (remainingSecondsNotifier.value != 0) {
       remainingSecondsNotifier.value = 0;
     }
@@ -83,6 +94,7 @@ class TimedShutdownService {
     final dialog = _expiryDialog = AnikumoDialogHandle<void>();
 
     AnikumoDialog.show<void>(
+      immersive: true,
       handle: dialog,
       clickMaskDismiss: false,
       onDismiss: () {
@@ -95,7 +107,9 @@ class TimedShutdownService {
           actions: [
             TextButton(
               onPressed: () {
-                start(_lastSetMinutes, onExpired: _onExpiredCallback);
+                start(_lastSetMinutes,
+                    onExpired: _onExpiredCallback,
+                    onTick: _onTickCallback);
                 AnikumoDialog.showToast(message: S.f('已重新开始 {} 分钟定时', [_lastSetMinutes]));
               },
               child: Text(S.t('重复')),
@@ -137,10 +151,13 @@ class TimedShutdownService {
 
   static void showCustomTimerDialog({
     VoidCallback? onExpired,
+    void Function(int remainingSeconds)? onTick,
   }) {
     AnikumoDialog.show(
+      immersive: true,
       builder: (context) => _CustomTimerDialog(
         onExpired: onExpired,
+        onTick: onTick,
       ),
     );
   }
@@ -149,9 +166,11 @@ class TimedShutdownService {
 class _CustomTimerDialog extends StatefulWidget {
   const _CustomTimerDialog({
     required this.onExpired,
+    this.onTick,
   });
 
   final VoidCallback? onExpired;
+  final void Function(int remainingSeconds)? onTick;
 
   @override
   State<_CustomTimerDialog> createState() => _CustomTimerDialogState();
@@ -185,7 +204,8 @@ class _CustomTimerDialogState extends State<_CustomTimerDialog> {
       return;
     }
     AnikumoDialog.dismiss(context: context);
-    TimedShutdownService().start(totalMinutes, onExpired: widget.onExpired);
+    TimedShutdownService().start(totalMinutes,
+        onExpired: widget.onExpired, onTick: widget.onTick);
     AnikumoDialog.showToast(
       message:
           S.f('已设置 {} 后定时关闭', [TimedShutdownService().formatMinutesToDisplay(totalMinutes)]),

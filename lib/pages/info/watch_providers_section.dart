@@ -90,10 +90,12 @@ class _WatchProvidersSectionState extends State<WatchProvidersSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             Text(S.t('正版观看'), style: const TextStyle(fontSize: 18)),
-            const Spacer(),
             for (final region in _regions)
               Padding(
                 padding: const EdgeInsets.only(left: 4),
@@ -165,6 +167,8 @@ class _WatchProvidersSectionState extends State<WatchProvidersSection> {
                         ),
                   label: Text(
                     '${provider.name} · ${_kindLabel(provider.kind)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                   onPressed: result.link.isEmpty
                       ? null

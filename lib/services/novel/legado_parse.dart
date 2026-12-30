@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import '../../utils/json_object_salvage.dart';
+
 /// Parsing helpers for Legado book-source definitions.
 ///
 /// Legado sources are permissive: headers and URL options are
@@ -72,10 +74,7 @@ class LegadoParse {
     // first, then a JSONC pass (comments / trailing commas),
     // then the JS-literal pass, then JSONL (one source per
     // line). Wrapper objects ({"sources": [...]}) unwrap.
-    for (final candidate in <String>[
-      decoded,
-      _stripJsonComments(decoded),
-    ]) {
+    for (final candidate in <String>[decoded, _stripJsonComments(decoded)]) {
       try {
         final out = _sourcesFromDecoded(jsonDecode(candidate));
         if (out != null) return out;
@@ -87,6 +86,32 @@ class LegadoParse {
       );
       if (out != null) return out;
     } catch (_) {}
+    // B379: per-entry isolation — one syntactically broken
+    // entry in an array used to sink the whole file (every
+    // whole-file pass above throws on it). Salvage the
+    // balanced top-level objects and decode each on its
+    // own, with the same loose passes per entry; only the
+    // broken entry is dropped.
+    final salvaged = <Map<String, dynamic>>[];
+    for (final entry in salvageJsonObjects(decoded)) {
+      var map = entry.map;
+      if (map == null) {
+        for (final candidate in <String>[
+          _stripJsonComments(entry.text),
+          _literalToJson(entry.text),
+        ]) {
+          try {
+            final v = jsonDecode(candidate);
+            if (v is Map) {
+              map = v.cast<String, dynamic>();
+              break;
+            }
+          } catch (_) {}
+        }
+      }
+      if (map != null) salvaged.add(map);
+    }
+    if (salvaged.isNotEmpty) return salvaged;
     final lines = <Map<String, dynamic>>[];
     for (final line in decoded.split('\n')) {
       final t = line.trim();
@@ -166,7 +191,8 @@ class LegadoParse {
       if (ch == '/' && i + 1 < input.length && input[i + 1] == '*') {
         i += 2;
         while (i + 1 < input.length &&
-            !(input[i] == '*' && input[i + 1] == '/')) i++;
+            !(input[i] == '*' && input[i + 1] == '/'))
+          i++;
         i += 2;
         continue;
       }
@@ -282,7 +308,8 @@ class LegadoParse {
       } else if (RegExp(r'[A-Za-z_$]').hasMatch(ch) && expectKey) {
         // Bare key.
         final start = i;
-        while (i < input.length && RegExp(r'[A-Za-z0-9_$]').hasMatch(input[i])) {
+        while (i < input.length &&
+            RegExp(r'[A-Za-z0-9_$]').hasMatch(input[i])) {
           i++;
         }
         out.write('"${input.substring(start, i)}"');
@@ -374,8 +401,11 @@ class LegadoParse {
 
   /// Fill `{{key}}`, `{{page}}` and simple `{{page±n}}` /
   /// `{{(page-1)*20}}` arithmetic templates in a URL.
-  static String fillTemplate(String template,
-      {required String key, required int page}) {
+  static String fillTemplate(
+    String template, {
+    required String key,
+    required int page,
+  }) {
     return template.replaceAllMapped(RegExp(r'\{\{(.*?)\}\}'), (m) {
       final expr = (m.group(1) ?? '').trim();
       if (expr == 'key') return Uri.encodeComponent(key);
@@ -389,10 +419,9 @@ class LegadoParse {
   static int? _evalPageExpr(String expr, int page) {
     if (!RegExp(r'^[0-9page\s+\-*/()]+$').hasMatch(expr)) return null;
     try {
-      final tokens = RegExp(r'\d+|page|[+\-*/()]')
-          .allMatches(expr.replaceAll(' ', ''))
-          .map((m) => m.group(0)!)
-          .toList();
+      final tokens = RegExp(
+        r'\d+|page|[+\-*/()]',
+      ).allMatches(expr.replaceAll(' ', '')).map((m) => m.group(0)!).toList();
       final parser = _PageExprParser(tokens, page);
       final value = parser.parseExpr();
       return parser.atEnd ? value : null;
@@ -461,8 +490,7 @@ class LegadoParse {
 
   /// Apply Legado `##` replacements: regex replace where the
   /// replacement may reference $1..$9 capture groups.
-  static String applyReplacements(
-      String value, List<(String, String)> pairs) {
+  static String applyReplacements(String value, List<(String, String)> pairs) {
     var out = value;
     for (final (pattern, replacement) in pairs) {
       try {

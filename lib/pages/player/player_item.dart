@@ -657,6 +657,8 @@ class _PlayerItemState extends State<PlayerItem>
         setState(() => playerController.panel.touchLocked = true);
       case PlayerGestureAction.nextEpisode:
         handlePreNextEpisode('next');
+      case PlayerGestureAction.prevEpisode:
+        handlePreNextEpisode('prev');
       case PlayerGestureAction.danmakuToggle:
         handleDanmaku();
       case PlayerGestureAction.fullscreen:
@@ -1231,6 +1233,7 @@ class _PlayerItemState extends State<PlayerItem>
 
       if (androidVideoRenderer == 'mediacodec_embed') {
         await AnikumoDialog.show(
+          immersive: true,
           builder: (context) {
             return AlertDialog(
               title: Text(S.t('兼容性提示')),
@@ -1263,6 +1266,7 @@ class _PlayerItemState extends State<PlayerItem>
       bool confirmed = false;
 
       await AnikumoDialog.show(
+        immersive: true,
         builder: (context) {
           bool dontAskAgain = false;
 
@@ -1530,36 +1534,40 @@ class _PlayerItemState extends State<PlayerItem>
     final minutes = tick.playingMinutes;
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(S.t('休息一下吧')),
-        content: Text(S.f('已经连续观看 {} 分钟了。看看远处、活动一下眼睛，20 秒后再回来。', [minutes])),
-        actions: [
-          TextButton(
-            onPressed: () {
-              RestReminder.logic().snooze();
-              Navigator.pop(dialogContext);
-            },
-            child: Text(S.t('稍后提醒')),
-          ),
-          TextButton(
-            onPressed: () async {
-              await GStorage.putSetting(
-                SettingsKeys.restReminderEnabled,
-                false,
-              );
-              if (dialogContext.mounted) Navigator.pop(dialogContext);
-            },
-            child: Text(S.t('关闭提醒')),
-          ),
-          FilledButton(
-            onPressed: () {
-              RestReminder.resetSession();
-              playerController.pause();
-              Navigator.pop(dialogContext);
-            },
-            child: Text(S.t('休息一下')),
-          ),
-        ],
+      // B378: immersive dark dialog over the player.
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(dialogContext)),
+        child: AlertDialog(
+          title: Text(S.t('休息一下吧')),
+          content: Text(S.f('已经连续观看 {} 分钟了。看看远处、活动一下眼睛，20 秒后再回来。', [minutes])),
+          actions: [
+            TextButton(
+              onPressed: () {
+                RestReminder.logic().snooze();
+                Navigator.pop(dialogContext);
+              },
+              child: Text(S.t('稍后提醒')),
+            ),
+            TextButton(
+              onPressed: () async {
+                await GStorage.putSetting(
+                  SettingsKeys.restReminderEnabled,
+                  false,
+                );
+                if (dialogContext.mounted) Navigator.pop(dialogContext);
+              },
+              child: Text(S.t('关闭提醒')),
+            ),
+            FilledButton(
+              onPressed: () {
+                RestReminder.resetSession();
+                playerController.pause();
+                Navigator.pop(dialogContext);
+              },
+              child: Text(S.t('休息一下')),
+            ),
+          ],
+        ),
       ),
     ).whenComplete(() => _restDialogShowing = false);
   }
@@ -2007,8 +2015,7 @@ class _PlayerItemState extends State<PlayerItem>
         // exact position.
         final lastSave = _lastProgressSaveAt;
         if (lastSave == null ||
-            DateTime.now().difference(lastSave) >=
-                const Duration(seconds: 5)) {
+            DateTime.now().difference(lastSave) >= const Duration(seconds: 5)) {
           _savePlaybackProgressNow();
         }
       }
@@ -2832,6 +2839,59 @@ class _PlayerItemState extends State<PlayerItem>
                         child: (isDesktop() || playerController.panel.lockPanel)
                             ? Container()
                             : PlayerGestureDetector(
+                                // B386 (#40): opt-in edge swipe
+                                // switches episodes; read live so
+                                // toggling applies immediately.
+                                edgeSwipeEnabled: GStorage.getSetting(
+                                  SettingsKeys.edgeSwipeEpisodeEnabled,
+                                ),
+                                edgeSwipeSensitivity: GStorage.getSetting(
+                                  SettingsKeys.edgeSwipeSensitivity,
+                                ),
+                                onEdgeSwipe: (direction) =>
+                                    handlePreNextEpisode(
+                                      direction > 0 ? 'next' : 'prev',
+                                    ),
+                                // B389: fast 左滑 / 右滑 run
+                                // their mapped action; unmapped
+                                // (default) keeps the seek drag.
+                                isHorizontalSwipeMapped: (direction) {
+                                  final action = PlayerGestures.customMap()
+                                      ?.actionFor(
+                                        direction < 0
+                                            ? PlayerGesture
+                                                  .horizontalSwipeLeft
+                                            : PlayerGesture
+                                                  .horizontalSwipeRight,
+                                      );
+                                  return action != null &&
+                                      action != PlayerGestureAction.none;
+                                },
+                                onHorizontalSwipe: (direction) async {
+                                  final action = PlayerGestures.customMap()
+                                      ?.actionFor(
+                                        direction < 0
+                                            ? PlayerGesture
+                                                  .horizontalSwipeLeft
+                                            : PlayerGesture
+                                                  .horizontalSwipeRight,
+                                      );
+                                  if (action == null ||
+                                      action == PlayerGestureAction.none) {
+                                    return;
+                                  }
+                                  // The detector already ended
+                                  // the seek as cancelled; wait
+                                  // for the preview rollback /
+                                  // resume so e.g. playPause and
+                                  // seek actions act on the real
+                                  // position, not the preview.
+                                  await _finishInteractiveSeek(
+                                    cancelled: true,
+                                  );
+                                  if (!mounted) return;
+                                  _runGestureAction(action);
+                                },
                                 onSeekStart: () {
                                   playerController.panel.seekDirection = 0;
                                   playerController.panel.seekCancelPending =

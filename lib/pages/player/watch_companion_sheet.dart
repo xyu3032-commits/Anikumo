@@ -11,6 +11,7 @@ import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/ai/episode_summary.dart';
 import 'package:anikumo/services/ai/watch_companion.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/subtitle/subtitle_document.dart';
 
 /// B359 (#44): ask the AI about the current episode while
@@ -45,14 +46,20 @@ class WatchCompanionSheet extends StatefulWidget {
     String positionLabel = '',
   }) => showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     isScrollControlled: true,
-    builder: (_) => WatchCompanionSheet(
-      title: title,
-      episodeLabel: episodeLabel,
-      summary: summary,
-      danmakuEntries: danmakuEntries,
-      subtitleFilePath: subtitleFilePath,
-      positionLabel: positionLabel,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: WatchCompanionSheet(
+        title: title,
+        episodeLabel: episodeLabel,
+        summary: summary,
+        danmakuEntries: danmakuEntries,
+        subtitleFilePath: subtitleFilePath,
+        positionLabel: positionLabel,
+      ),
     ),
   );
 

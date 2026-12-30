@@ -13,8 +13,10 @@ import 'package:anikumo/utils/file_system.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/download/download_directory_service.dart';
 import 'package:anikumo/services/download/download_gate.dart';
+import 'package:anikumo/services/download/download_organizer.dart';
 import 'package:anikumo/services/download/download_queue_order.dart';
 import 'package:anikumo/services/download/download_scheduler.dart';
+import 'package:anikumo/services/download/download_transcode.dart';
 import 'package:anikumo/services/download/rate_limiter.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/notifications/download_notification_service.dart';
@@ -83,17 +85,8 @@ Future<int> calculateM3u8VideoBytes(String episodeDir) async {
 /// must not be able to climb out of the download root.
 /// Other characters — spaces, dots, CJK — are kept, so
 /// existing folders keep matching.
-String sanitizePluginName(String pluginName) {
-  var safe = pluginName
-      .replaceAll('/', '_')
-      .replaceAll(r'\', '_')
-      .replaceAll('\x00', '_');
-  while (safe.contains('..')) {
-    safe = safe.replaceAll('..', '__');
-  }
-  safe = safe.trim();
-  return safe.isEmpty ? '_' : safe;
-}
+String sanitizePluginName(String pluginName) =>
+    sanitizePluginNameSegment(pluginName);
 
 /// B367: whether [dir] may be recursively deleted as a
 /// download directory: strictly inside one of the
@@ -180,6 +173,50 @@ class DownloadManager implements IDownloadManager {
     // Batch 282 (#25): when the network turns
     // unmetered, Wi-Fi-gated queue entries may start.
     MeteredNetworkService.listenable.addListener(_onNetworkChanged);
+    // B382 (#14): minute tick for the download window.
+    Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => _checkDownloadWindow(),
+    );
+  }
+
+  void _checkDownloadWindow() {
+    try {
+      if (!GStorage.getSetting(SettingsKeys.downloadWindowPauseOutside)) {
+        return;
+      }
+      final inside = inDownloadWindow(
+        DateTime.now(),
+        GStorage.getSetting(SettingsKeys.downloadWindowStartMinute),
+        GStorage.getSetting(SettingsKeys.downloadWindowEndMinute),
+      );
+      if (!inside) {
+        for (final task in _activeTasks.values.toList()) {
+          if (task.isPaused) continue;
+          final key = _taskKey(task.recordKey, task.episodeNumber);
+          final record = GStorage.downloads.get(task.recordKey);
+          final episode = record?.episodes[task.episodeNumber];
+          if (record == null || episode == null) continue;
+          _windowPausedKeys.add(key);
+          _queue.add(DownloadRequest(
+            recordKey: task.recordKey,
+            bangumiId: record.bangumiId,
+            pluginName: record.pluginName,
+            episodeNumber: task.episodeNumber,
+            m3u8Url: episode.networkM3u8Url,
+            httpHeaders: const {},
+            adBlockerEnabled: false,
+            episode: episode,
+          ));
+          episode.status = DownloadStatus.pending;
+          pause(task.recordKey, task.episodeNumber);
+        }
+      } else if (_windowPausedKeys.isNotEmpty) {
+        _processQueue();
+      }
+    } catch (_) {
+      // Window enforcement is best-effort.
+    }
   }
 
   void _onNetworkChanged() {
@@ -190,6 +227,9 @@ class DownloadManager implements IDownloadManager {
   final DownloadDirectoryService _directoryService = DownloadDirectoryService();
 
   final Map<String, DownloadTask> _activeTasks = {};
+  // B382 (#14): requests paused by the download window,
+  // re-queued so they resume when the window opens.
+  final Set<String> _windowPausedKeys = {};
   final List<DownloadRequest> _queue = [];
   final Map<String, _SpeedTracker> _speedTrackers = {};
 
@@ -535,7 +575,19 @@ class DownloadManager implements IDownloadManager {
     while (_runningCount < maxParallelEpisodes && _queue.isNotEmpty) {
       final request = _queue.removeAt(0);
       final key = _taskKey(request.recordKey, request.episodeNumber);
-      final existingTask = _activeTasks[key];
+      var existingTask = _activeTasks[key];
+      if (existingTask != null &&
+          (existingTask.isPaused ||
+              existingTask.cancelToken.isCancelled) &&
+          _windowPausedKeys.remove(key)) {
+        // B382 (#14): window-paused work resumes with a
+        // fresh task once the window opens.
+        existingTask = DownloadTask(
+          recordKey: request.recordKey,
+          episodeNumber: request.episodeNumber,
+        );
+        _activeTasks[key] = existingTask;
+      }
       if (existingTask == null ||
           existingTask.isPaused ||
           existingTask.cancelToken.isCancelled) {
@@ -599,7 +651,15 @@ class DownloadManager implements IDownloadManager {
 
       if (type == M3u8Type.master) {
         final master = M3u8Parser.parseMasterPlaylist(m3u8Content, m3u8Url);
-        final bestVariant = master.bestVariant;
+        final bestVariant = master.bestVariantOrNull;
+        if (bestVariant == null) {
+          // B379: master playlist without any variant is a
+          // clean failure, not a reduce-on-empty crash.
+          episode.status = DownloadStatus.failed;
+          episode.errorMessage = S.t('M3U8 中未找到可下载的分片');
+          _notifyProgress(task, episode);
+          return;
+        }
         mediaM3u8Url = bestVariant.uri;
         mediaM3u8Content =
             await _fetchM3u8(mediaM3u8Url, httpHeaders, task.cancelToken);
@@ -781,6 +841,15 @@ class DownloadManager implements IDownloadManager {
       episode.totalBytes =
           finalVideoBytes > 0 ? finalVideoBytes : existingBytes + sessionBytes;
       _notifyProgress(task, episode);
+      // B391 (#12): queue the transcode plan (explicit
+      // no-transcoder status; file untouched).
+      unawaited(
+        DownloadTranscode.onDownloadCompleted(
+          title: task.recordKey,
+          path: episodeDir,
+          sourceBytes: episode.totalBytes,
+        ).catchError((_) => false),
+      );
 
       AnikumoLogger().i(
         'DownloadManager: episode ${task.episodeNumber} completed. '
@@ -929,6 +998,13 @@ class DownloadManager implements IDownloadManager {
       episode.completedAt = DateTime.now();
       episode.totalBytes = await File(filePath).length();
       _notifyProgress(task, episode);
+      unawaited(
+        DownloadTranscode.onDownloadCompleted(
+          title: task.recordKey,
+          path: filePath,
+          sourceBytes: episode.totalBytes,
+        ).catchError((_) => false),
+      );
 
       AnikumoLogger().i(
         'DownloadManager: episode ${task.episodeNumber} completed (direct download). '
@@ -1005,7 +1081,43 @@ class DownloadManager implements IDownloadManager {
     // download the user has already watched (opt-in).
     if (noticeKind != null &&
         episode.status == DownloadStatus.completed) {
+      unawaited(_maybeOrganize(task, episode));
       unawaited(_maybeCleanWatched(task, episode));
+    }
+  }
+
+  /// B382 (#11): rename the finished episode folder by
+  /// the user's template (opt-in). Failure keeps the
+  /// original path; playback paths are rewritten only
+  /// after a successful rename.
+  Future<void> _maybeOrganize(
+    DownloadTask task,
+    DownloadEpisode episode,
+  ) async {
+    try {
+      if (!GStorage.getSetting(SettingsKeys.downloadOrganizeEnabled)) {
+        return;
+      }
+      final record = GStorage.downloads.get(task.recordKey);
+      if (record == null || episode.downloadDirectory.isEmpty) return;
+      final renamed = await applyOrganize(
+        episodeDir: episode.downloadDirectory,
+        template:
+            GStorage.getSetting(SettingsKeys.downloadOrganizeTemplate),
+        title: record.bangumiName,
+        episode: task.episodeNumber,
+        source: record.pluginName,
+      );
+      if (renamed == null) return;
+      final oldDir = episode.downloadDirectory;
+      episode.downloadDirectory = renamed;
+      if (episode.localM3u8Path.startsWith(oldDir)) {
+        episode.localM3u8Path =
+            renamed + episode.localM3u8Path.substring(oldDir.length);
+      }
+      await GStorage.downloads.put(task.recordKey, record);
+    } catch (_) {
+      // Organisation is cosmetic; never break downloads.
     }
   }
 

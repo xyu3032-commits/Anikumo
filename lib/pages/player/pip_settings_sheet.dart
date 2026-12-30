@@ -22,6 +22,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 /// controls, gestures) for the in-app mini player.
 Future<void> showPipSettingsSheet(BuildContext context) {
   return showAdaptiveBottomSheet<void>(
+    immersive: true,
     context: context,
     builder: (context) => const PipSettingsSheet(),
   );

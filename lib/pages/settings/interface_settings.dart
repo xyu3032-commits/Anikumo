@@ -8,6 +8,7 @@ import 'package:anikumo/pages/settings/language_setting_tile.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/platform/app_icon.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/ui/startup_page.dart';
 import 'package:anikumo/utils/device.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
@@ -20,7 +21,6 @@ class InterfaceSettingsPage extends StatefulWidget {
 
 class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
   late bool showRating;
-  late String defaultPage;
   late CollectLayout _defaultCollectLayout;
   bool _savingCollectLayout = false;
   static const _exitBehaviorTitles = ['退出 Anikumo', '最小化至托盘', '每次都询问'];
@@ -29,20 +29,10 @@ class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
   String _appIconVariant = AppIcon.storedVariantId;
   bool _switchingAppIcon = false;
 
-  static const Map<String, String> defaultPageMap = {
-    '/tab/popular/': '推荐',
-    '/tab/featured/': '精选',
-    '/tab/discover/': '发现',
-    '/tab/timeline/': '时间表',
-    '/tab/collect/': '追番',
-    '/tab/my/': '我的',
-  };
-
   @override
   void initState() {
     super.initState();
     showRating = GStorage.getSetting(SettingsKeys.showRating);
-    defaultPage = GStorage.getSetting(SettingsKeys.defaultStartupPage);
     _defaultCollectLayout = CollectLayout.fromValue(
       GStorage.getSetting(SettingsKeys.defaultCollectLayout),
     );
@@ -55,11 +45,12 @@ class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
     }
   }
 
-  void updateDefaultPage(String page) {
-    GStorage.putSetting(SettingsKeys.defaultStartupPage, page);
-    setState(() {
-      defaultPage = page;
-    });
+  // B379 （高5): shared with Anikumo 增强 — one stored
+  // choice, read fresh in build so both pages always
+  // display the same value.
+  Future<void> updateDefaultPage(String page) async {
+    await StartupPage.set(page);
+    if (mounted) setState(() {});
   }
 
   Future<void> _updateDefaultCollectLayout(CollectLayout layout) async {
@@ -91,9 +82,9 @@ class _InterfaceSettingsPageState extends State<InterfaceSettingsPage> {
               leading: AnikumoIcons.home_rounded,
               title: Text(S.t('启动界面设置')),
               description: Text(S.t('设置应用开启时的默认页面')),
-              value: defaultPage,
+              value: StartupPage.resolve(),
               options: {
-                for (final entry in defaultPageMap.entries)
+                for (final entry in StartupPage.options.entries)
                   entry.key: S.t(entry.value),
               },
               fallbackLabel: S.t('推荐'),

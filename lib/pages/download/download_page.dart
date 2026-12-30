@@ -18,7 +18,9 @@ import 'package:anikumo/utils/format.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/download/download_gate.dart';
 import 'package:anikumo/services/download/download_directory_service.dart';
+import 'package:anikumo/pages/download/offline_pack_update_sheet.dart';
 import 'package:anikumo/services/download/offline_pack.dart';
+import 'package:anikumo/services/download/offline_pack_update.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
@@ -48,6 +50,25 @@ class _DownloadPageState extends State<DownloadPage> {
   void initState() {
     super.initState();
     downloadController.refreshRecords();
+    // B395 (#37): throttled automatic update check;
+    // read-only, result is a toast pointing at the sheet.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!OfflinePackUpdateCheck.shouldAutoCheck(
+        enabled: OfflinePackUpdateCheck.autoCheck,
+        url: OfflinePackUpdateCheck.url,
+        lastCheckMs: OfflinePackUpdateCheck.lastCheckMs,
+        nowMs: DateTime.now().millisecondsSinceEpoch,
+      )) {
+        return;
+      }
+      final updates = await OfflinePackUpdateCheck.check(
+        localCompletedEpisodes(downloadController.records),
+      );
+      if (!mounted || updates == null || updates.isEmpty) return;
+      AnikumoDialog.showToast(
+        message: S.f('离线包有 {} 部作品可更新，点右上角检查', [updates.length]),
+      );
+    });
   }
 
   bool _isExpanded(String recordKey, DownloadRecord record) {
@@ -105,6 +126,16 @@ class _DownloadPageState extends State<DownloadPage> {
             icon: const Icon(Icons.archive_outlined),
             tooltip: S.t('导入离线包'),
             onPressed: _packBusy ? null : _importPack,
+          ),
+          // B395 (#37): update check sheet.
+          IconButton(
+            icon: const Icon(Icons.system_update_alt_rounded),
+            tooltip: S.t('离线包更新检查'),
+            onPressed: () => showOfflinePackUpdateSheet(
+              context,
+              records: downloadController.records,
+              onImported: downloadController.refreshRecords,
+            ),
           ),
           // Batch 300 (#21): pending queue reorder/priority.
           IconButton(
@@ -220,10 +251,23 @@ class _DownloadPageState extends State<DownloadPage> {
             ),
             Align(
               alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: _packBusy ? null : () => _exportPack(record),
-                icon: const Icon(Icons.ios_share_rounded, size: 18),
-                label: Text(S.t('导出离线包')),
+              child: Wrap(
+                spacing: 4,
+                children: [
+                  // B386 (#39): only new/changed episodes.
+                  TextButton.icon(
+                    onPressed: _packBusy
+                        ? null
+                        : () => _exportPack(record, incremental: true),
+                    icon: const Icon(Icons.update_rounded, size: 18),
+                    label: Text(S.t('增量导出')),
+                  ),
+                  TextButton.icon(
+                    onPressed: _packBusy ? null : () => _exportPack(record),
+                    icon: const Icon(Icons.ios_share_rounded, size: 18),
+                    label: Text(S.t('导出离线包')),
+                  ),
+                ],
               ),
             ),
           ],
@@ -234,17 +278,23 @@ class _DownloadPageState extends State<DownloadPage> {
 
   /// Batch 312 (#19): export this work's completed
   /// episodes as one offline pack zip.
-  Future<void> _exportPack(DownloadRecord record) async {
+  Future<void> _exportPack(
+    DownloadRecord record, {
+    bool incremental = false,
+  }) async {
     if (_packBusy) return;
     setState(() => _packBusy = true);
     try {
-      await _exportPackOnce(record);
+      await _exportPackOnce(record, incremental: incremental);
     } finally {
       if (mounted) setState(() => _packBusy = false);
     }
   }
 
-  Future<void> _exportPackOnce(DownloadRecord record) async {
+  Future<void> _exportPackOnce(
+    DownloadRecord record, {
+    bool incremental = false,
+  }) async {
     final resume = <int, int>{};
     for (final history in GStorage.histories.values) {
       if (history.bangumiItem.id != record.bangumiId) continue;
@@ -277,16 +327,31 @@ class _DownloadPageState extends State<DownloadPage> {
       ),
     );
     try {
-      final manifest = await OfflinePack.export(
-        record,
-        File(path),
-        resumeEpisodes: resume,
-        cancelled: () => cancelled,
-      );
+      final manifest = incremental
+          ? await OfflinePackIncremental.exportIncremental(
+              record,
+              File(path),
+              resumeEpisodes: resume,
+              cancelled: () => cancelled,
+            )
+          : await OfflinePack.export(
+              record,
+              File(path),
+              resumeEpisodes: resume,
+              cancelled: () => cancelled,
+            );
+      if (manifest != null && !incremental) {
+        await OfflinePackIncremental.rememberExported(
+          record,
+          onlyEpisodes: manifest.episodes.keys,
+        );
+      }
       if (!mounted) return;
       if (!cancelled) Navigator.of(context, rootNavigator: true).pop();
       AnikumoDialog.showToast(
-        message: manifest == null ? S.t('没有可打包的已完成下载') : S.t('离线包已导出'),
+        message: manifest == null
+            ? S.t(incremental ? '自上次导出后没有新增或变化的集' : '没有可打包的已完成下载')
+            : S.f('离线包已导出，共 {} 集', [manifest.episodes.length]),
       );
     } catch (e) {
       if (!mounted) return;
@@ -530,6 +595,7 @@ class _DownloadPageState extends State<DownloadPage> {
 
   void _confirmDeleteEpisode(DownloadRecord record, DownloadEpisode episode) {
     AnikumoDialog.show(
+      immersive: true,
       builder: (context) => AlertDialog(
         title: Text(S.t('删除下载')),
         content: Text(
@@ -570,6 +636,7 @@ class _DownloadPageState extends State<DownloadPage> {
 
   void _confirmDeleteRecord(DownloadRecord record) {
     AnikumoDialog.show(
+      immersive: true,
       builder: (context) => AlertDialog(
         title: Text(S.t('删除全部下载')),
         content: Text(S.f('确定要删除「{}」的所有下载文件吗？', [record.bangumiName])),
@@ -608,6 +675,7 @@ class _DownloadPageState extends State<DownloadPage> {
       AnikumoLogger().w('DownloadPage: failed to delete download', error: e);
       if (!mounted) return;
       AnikumoDialog.show(
+        immersive: true,
         context: context,
         builder: (context) => AlertDialog(
           title: Text(S.t('删除失败')),

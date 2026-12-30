@@ -67,6 +67,7 @@ class _ReportPageState extends State<ReportPage> {
 
   Future<void> _editGoal(int currentGoal, int weekEpisodes) async {
     final picked = await AnikumoDialog.show<int>(
+      immersive: true,
       builder: (dialogContext) => SimpleDialog(
         title: Text(S.t('每周观看目标')),
         children: [
@@ -90,6 +91,7 @@ class _ReportPageState extends State<ReportPage> {
   Future<void> _editMinutesGoal(int current) async {
     const options = [0, 120, 300, 600, 900, 1500];
     final picked = await AnikumoDialog.show<int>(
+      immersive: true,
       builder: (dialogContext) => SimpleDialog(
         title: Text(S.t('每周时长目标')),
         children: [

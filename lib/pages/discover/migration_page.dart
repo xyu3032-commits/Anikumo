@@ -323,14 +323,15 @@ class _MigrationPageState extends State<MigrationPage> {
               ),
             ),
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 FilledButton.icon(
                   onPressed: _busy ? null : _preview,
                   icon: const Icon(Icons.search_rounded),
                   label: Text(S.t('解析并预览匹配')),
                 ),
-                const SizedBox(width: 8),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : _pickFile,
                   icon: const Icon(Icons.folder_open_rounded),

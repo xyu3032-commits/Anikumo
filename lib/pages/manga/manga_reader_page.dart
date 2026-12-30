@@ -22,6 +22,7 @@ import 'package:anikumo/pages/manga/manga_translation_overlay.dart';
 import 'package:anikumo/pages/reader/eye_care_widgets.dart';
 import 'package:anikumo/services/manga/manga_colorize.dart';
 import 'package:anikumo/services/manga/manga_page_translation.dart';
+import 'package:anikumo/services/manga/remote_ocr.dart';
 import 'package:anikumo/services/manga/reader_spread.dart';
 import 'package:anikumo/services/subtitle/subtitle_translator.dart';
 import 'package:anikumo/pages/manga/manga_panel_view.dart';
@@ -180,14 +181,18 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   bool get _isRtl => _mode == MangaReaderModes.galleryRtl;
 
   /// Landscape paged reading shows two-page spreads (batch 14).
+  /// B393 (#25): fit mode off/auto/always — auto keeps
+  /// the landscape/wide rule, always spreads in
+  /// portrait too.
   bool _landscape = false;
-  bool _doublePage = false;
-  bool get _spreadActive =>
-      _doublePage &&
-      !_panelMode &&
-      !_isContinuous &&
-      _landscape &&
-      _pages.length > 1;
+  String _doublePageMode = MangaDoublePageMode.off;
+  bool get _spreadActive => mangaSpreadActive(
+    mode: _doublePageMode,
+    continuous: _isContinuous,
+    panelMode: _panelMode,
+    wideOrLandscape: _landscape,
+    pageCount: _pages.length,
+  );
 
   // Batch 315 (#34): panel-by-panel reading. Mutually
   // exclusive with spreads and the continuous strip;
@@ -304,7 +309,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   }
 
   void _applySettings() {
-    _doublePage = readSettingOrDefault(SettingsKeys.mangaDoublePage);
+    _doublePageMode = MangaDoublePageMode.resolve(
+      readSettingOrDefault(SettingsKeys.mangaDoublePageMode),
+      legacyEnabled: readSettingOrDefault(SettingsKeys.mangaDoublePage),
+    );
     _panelMode = readSettingOrDefault(SettingsKeys.mangaPanelMode);
     // Batch 271: a mode remembered for this work wins
     // over the global mode.
@@ -680,10 +688,18 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   /// resolution (multi-megapixel) — the reader's biggest memory
   /// and jank cost. Decode at display width instead (capped;
   /// tighter under SmoothMode).
+  bool get _saverQuality =>
+      GStorage.getSetting(SettingsKeys.mangaImageQuality) == 'saver';
+
   int get _decodeWidth {
     final mq = MediaQuery.of(context);
     var width = (mq.size.width * mq.devicePixelRatio).round();
-    if (SmoothMode.notifier.value) width = width.clamp(320, 900);
+    // B379 （高4): 省流 quality also caps decode width
+    // (the fetch layer rewrites MangaDex pages to the
+    // data-saver rendition; this is the generic half).
+    if (SmoothMode.notifier.value || _saverQuality) {
+      width = width.clamp(320, 900);
+    }
     return width.clamp(320, 1600);
   }
 
@@ -696,7 +712,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   int get _stripDecodeWidth {
     final mq = MediaQuery.of(context);
     var width = (mq.size.width * mq.devicePixelRatio).round();
-    if (SmoothMode.notifier.value) width = width.clamp(320, 900);
+    if (SmoothMode.notifier.value || _saverQuality) {
+      width = width.clamp(320, 900);
+    }
     return width.clamp(320, 1200);
   }
 
@@ -1304,6 +1322,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   /// range as the settings page, applied live.
   Future<void> _showAutoScrollSpeedSheet() async {
     await showModalBottomSheet<void>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       // B346: black reader — sheet must not inherit a light app theme.
       builder: (sheetContext) => Theme(
@@ -1409,6 +1428,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     final workKey = _manga.storageKey;
     final remembered = MangaReaderModeMemory.modeForWork(workKey);
     final picked = await showModalBottomSheet<String>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       isScrollControlled: true,
       // B346: black reader — sheet must not inherit a light app theme;
@@ -1492,8 +1512,14 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         page: page,
       );
       final bytes = await _loadPageBytes(page, spec);
+      // B384 (#26): a configured user OCR endpoint
+      // replaces on-device OCR; failure surfaces as
+      // the existing ocrFailed toast, never silent.
+      final remoteOcr = RemoteOcrConfig.load();
       final service = MangaPageTranslationService(
-        ocr: _ownedOcr ??= MlKitMangaPageOcr(),
+        ocr: remoteOcr.configured
+            ? RemoteMangaPageOcr(remoteOcr)
+            : (_ownedOcr ??= MlKitMangaPageOcr()),
         translator: _ownedTranslator ??= MlKitSubtitleTranslator(),
       );
       final result = await service.translatePage(bytes);

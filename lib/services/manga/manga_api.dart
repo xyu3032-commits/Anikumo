@@ -5,6 +5,7 @@ import 'package:anikumo/services/cross_search_trio.dart';
 import 'package:anikumo/services/manga/js/mangakit_source.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_source_health.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
@@ -75,6 +76,89 @@ class MangaApi {
     _updatedCache.clear();
   }
 
+  // ---- B379 （高4): the two dead manga settings ----
+  //
+  // mangaAllowSuggestive and mangaImageQuality were
+  // stored by the settings page and read nowhere. The
+  // filter and the data-saver rewrite live here, at the
+  // facade every listing / chapter fetch goes through,
+  // so all sources (JS / Legado / local) are covered.
+  // Cache keys carry the setting value, so toggling
+  // never serves the other mode's memoized list.
+
+  // B388: read through readSettingOrDefault (try/catch →
+  // key default) like every other pre-init-safe reader —
+  // a direct getSetting throws LateInitializationError
+  // when storage was never initialized (bare tests /
+  // bootstrap), taking the whole listing fetch down.
+  static bool get _allowSuggestive =>
+      readSettingOrDefault(SettingsKeys.mangaAllowSuggestive);
+
+  static bool get _saverQuality =>
+      readSettingOrDefault(SettingsKeys.mangaImageQuality) == 'saver';
+
+  /// Ratings above 'safe', plus the tag spellings sources
+  /// that report no rating field use for the same thing.
+  static const _suggestiveMarkers = [
+    'suggestive',
+    'erotica',
+    'pornographic',
+    'nsfw',
+    'r18',
+    '18+',
+    '成人',
+    '限制级',
+  ];
+
+  static bool isSuggestiveItem(MangaItem item) {
+    final rating = item.contentRating.trim().toLowerCase();
+    if (rating.isNotEmpty && rating != 'safe') return true;
+    for (final tag in item.tags) {
+      final lower = tag.trim().toLowerCase();
+      if (_suggestiveMarkers.any(lower.contains)) return true;
+    }
+    return false;
+  }
+
+  static List<MangaItem> filterSuggestive(List<MangaItem> items) {
+    if (_allowSuggestive) return items;
+    return [
+      for (final item in items)
+        if (!isSuggestiveItem(item)) item,
+    ];
+  }
+
+  /// Data-saver rendition of a chapter page URL: the
+  /// MangaDex at-home `/data/` segment becomes
+  /// `/data-saver/` (the compressed rendition the
+  /// quality setting always promised). Other CDNs keep
+  /// their URL; the reader's decode-width cap is the
+  /// generic half of saver mode.
+  static String saverPageUrl(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final segments = uri.pathSegments;
+    final index = segments.indexOf('data');
+    if (index < 0 || index + 2 >= segments.length) return url;
+    final next = [...segments];
+    next[index] = 'data-saver';
+    return uri.replace(pathSegments: next).toString();
+  }
+
+  static List<MangaPage> _applyQuality(List<MangaPage> pages) {
+    if (!_saverQuality) return pages;
+    return [
+      for (final page in pages)
+        MangaPage(
+          saverPageUrl(page.url),
+          headers: page.headers,
+          transformOf: page.transformOf,
+          modifyCode: page.modifyCode,
+          fallbackOf: page.fallbackOf,
+        ),
+    ];
+  }
+
   static Future<List<MangaItem>> searchManga(
     String keyword, {
     int limit = 30,
@@ -91,7 +175,7 @@ class MangaApi {
     int limit = 30,
     int page = 1,
   }) async {
-    final key = '${source.id}|$keyword|$limit|$page';
+    final key = '${source.id}|$keyword|$limit|$page|$_allowSuggestive';
     final cached = _searchCache.get(key);
     if (cached != null) return cached;
     // Batch 95: hard cap. This await used to be unbounded:
@@ -112,8 +196,9 @@ class MangaApi {
         ok: true,
         elapsedMs: watch.elapsedMilliseconds,
       );
-      if (result.isNotEmpty) _searchCache.put(key, result);
-      return result;
+      final filtered = filterSuggestive(result);
+      if (filtered.isNotEmpty) _searchCache.put(key, filtered);
+      return filtered;
     } catch (error) {
       MangaSourceHealth.record(
         source.id,
@@ -269,7 +354,8 @@ class MangaApi {
             .catchError((_) => const <MangaItem>[]),
     ];
     final perLeg = List<List<MangaItem>>.filled(legs.length, const []);
-    List<MangaItem> merge() => mergeSearchLegs(perLeg, keyword, limit: limit);
+    List<MangaItem> merge() =>
+        filterSuggestive(mergeSearchLegs(perLeg, keyword, limit: limit));
 
     var settled = 0;
     await Future.wait([
@@ -308,7 +394,7 @@ class MangaApi {
     // missed the snapshot the home section had just written.
     // One fetch now serves every caller. (Old limit-keyed
     // snapshots simply age out of the store.)
-    final key = '${source.id}|P|$page';
+    final key = '${source.id}|P|$page|$_allowSuggestive';
     // Batch 90: [fresh] (manual pull-refresh) bypasses the
     // memo — a refresh that silently returns the 10-minute
     // cache reads as "refresh does nothing / is broken".
@@ -337,15 +423,21 @@ class MangaApi {
           ? source.popularWithSections(
               page: page,
               fresh: fresh,
-              onSection: onSectionItems,
+              // Sections stream straight to the UI, so
+              // they need the same filter as the result.
+              onSection: onSectionItems == null
+                  ? null
+                  : (items) =>
+                        onSectionItems(filterSuggestive(items)),
             )
           : source.popular(limit: limit, page: page),
     ).timeout(const Duration(seconds: 30));
-    if (result.isNotEmpty) {
-      _popularCache.put(key, result);
-      _writePopularSnapshot(key, result);
+    final filtered = filterSuggestive(result);
+    if (filtered.isNotEmpty) {
+      _popularCache.put(key, filtered);
+      _writePopularSnapshot(key, filtered);
     }
-    return result;
+    return filtered;
   }
 
   // ---- Batch 25: disk snapshots (stale-while-revalidate) --
@@ -424,7 +516,9 @@ class MangaApi {
       // Batch 96: same unified key as fetchPopularFor —
       // [limit] is accepted for call-site compatibility but
       // no longer fragments the store.
-      final entry = _snapshotStore()['${source.id}|P|$page'];
+      final entry =
+          _snapshotStore()['${source.id}|P|$page|$_allowSuggestive'] ??
+              _snapshotStore()['${source.id}|P|$page'];
       if (entry is! Map) return null;
       final ts = entry['ts'] as int? ?? 0;
       final age = DateTime.now().millisecondsSinceEpoch - ts;
@@ -436,9 +530,10 @@ class MangaApi {
           .map((e) => MangaItem.fromSnapshot(e.cast<String, dynamic>()))
           .where((e) => e.id.isNotEmpty)
           .toList();
-      if (items.isEmpty) return null;
+      final filtered = filterSuggestive(items);
+      if (filtered.isEmpty) return null;
       return (
-        items: items,
+        items: filtered,
         fresh: age <= const Duration(minutes: 10).inMilliseconds,
       );
     } catch (_) {
@@ -466,7 +561,7 @@ class MangaApi {
     // "updated" is a different feed than "popular", so the
     // two must not share entries — but [limit] no longer
     // fragments this cache either (see fetchPopularFor).
-    final key = '${source.id}|U|$page';
+    final key = '${source.id}|U|$page|$_allowSuggestive';
     if (!fresh) {
       final cached = _updatedCache.get(key);
       if (cached != null) return cached;
@@ -483,8 +578,9 @@ class MangaApi {
           ? source.popularWithSections(page: page, fresh: fresh)
           : source.updated(limit: limit, page: page),
     ).timeout(const Duration(seconds: 30));
-    if (result.isNotEmpty) _updatedCache.put(key, result);
-    return result;
+    final filtered = filterSuggestive(result);
+    if (filtered.isNotEmpty) _updatedCache.put(key, filtered);
+    return filtered;
   }
 
   static Future<List<MangaTag>> fetchTags() => fetchTagsFor(active);
@@ -509,7 +605,8 @@ class MangaApi {
       // B348: same 30 s budget as the other facade calls.
       active
           .byTag(tagId, limit: limit, page: page)
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 30))
+          .then(filterSuggestive);
 
   /// [fresh] bypasses (and refreshes) the memo — the favorites
   /// new-chapter check uses it so badges never lag the cache.
@@ -645,7 +742,8 @@ class MangaApi {
   ) async {
     final source = MangaSources.byId(manga.source);
     if (source == null) return const [];
-    final key = '${manga.source}|${manga.id}|${chapter.id}';
+    final key =
+        '${manga.source}|${manga.id}|${chapter.id}|$_saverQuality';
     final cached = _pagesCache.get(key);
     if (cached != null) return cached;
     // Batch 40: same aggregate timeout as chapters — a
@@ -660,8 +758,9 @@ class MangaApi {
         ok: true,
         elapsedMs: watch.elapsedMilliseconds,
       );
-      if (result.isNotEmpty) _pagesCache.put(key, result);
-      return result;
+      final quality = _applyQuality(result);
+      if (quality.isNotEmpty) _pagesCache.put(key, quality);
+      return quality;
     } catch (error) {
       MangaSourceHealth.record(
         source.id,

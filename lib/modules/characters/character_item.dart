@@ -15,12 +15,17 @@ class CharacterAvator {
 
   factory CharacterAvator.fromJson(Map<String, dynamic> json) {
     return CharacterAvator(
-      small: json['small'] ?? '',
-      medium: json['medium'] ?? '',
-      grid: json['grid'] ?? '',
-      large: json['large'] ?? '',
+      small: (json['small'] ?? '').toString(),
+      medium: (json['medium'] ?? '').toString(),
+      grid: (json['grid'] ?? '').toString(),
+      large: (json['large'] ?? '').toString(),
     );
   }
+
+  /// B379: images may be null / not a map at all.
+  static CharacterAvator fromRaw(Object? raw) => raw is Map
+      ? CharacterAvator.fromJson(Map<String, dynamic>.from(raw))
+      : CharacterAvator(small: '', medium: '', grid: '', large: '');
 
   Map<String, dynamic> toJson() {
     return {
@@ -39,12 +44,22 @@ class CharacterExtraInfo {
   CharacterExtraInfo({required this.nameCn, required this.summary});
 
   factory CharacterExtraInfo.fromJson(Map<String, dynamic> json) {
+    // B379: infobox may be missing/empty/not a list —
+    // `infobox[0]` used to crash on all three.
     String nameCn = '';
-    final String hasNameCn = json['infobox'][0]['key'];
-    if (hasNameCn == '简体中文名') {
-      nameCn = json['infobox'][0]['value'];
+    final infobox = json['infobox'];
+    if (infobox is List) {
+      for (final field in infobox) {
+        if (field is Map && field['key'] == '简体中文名') {
+          nameCn = (field['value'] ?? '').toString();
+          break;
+        }
+      }
     }
-    return CharacterExtraInfo(nameCn: nameCn, summary: json['summary']);
+    return CharacterExtraInfo(
+      nameCn: nameCn,
+      summary: (json['summary'] ?? '').toString(),
+    );
   }
 }
 
@@ -67,16 +82,28 @@ class CharacterItem {
       required this.info});
 
   factory CharacterItem.fromJson(Map<String, dynamic> json) {
-    var list = json['actors'] as List;
-    List<ActorItem> resActorList =
-        list.map((i) => ActorItem.fromJson(i)).toList();
+    // B379: actors may be missing/null; one bad actor is
+    // skipped without losing the character.
+    final rawActors = json['actors'];
+    final resActorList = <ActorItem>[];
+    if (rawActors is List) {
+      for (final actor in rawActors) {
+        if (actor is! Map) continue;
+        try {
+          resActorList.add(
+            ActorItem.fromJson(Map<String, dynamic>.from(actor)),
+          );
+        } catch (_) {}
+      }
+    }
+    int asInt(Object? v) =>
+        v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
     return CharacterItem(
-        id: json['id'] ?? 0,
-        type: json['type'] ?? 0,
-        name: json['name'] ?? '',
-        relation: json['relation'] ?? '未知',
-        avator:
-            CharacterAvator.fromJson(json['images'] as Map<String, dynamic>),
+        id: asInt(json['id']),
+        type: asInt(json['type']),
+        name: (json['name'] ?? '').toString(),
+        relation: (json['relation'] ?? '未知').toString(),
+        avator: CharacterAvator.fromRaw(json['images']),
         actorList: resActorList,
         info: CharacterExtraInfo(nameCn: '', summary: ''));
   }

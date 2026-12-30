@@ -1,7 +1,9 @@
 import 'package:anikumo/services/i18n/app_strings.dart';
+
 String formatTimestampToRelativeTime(int timeStamp) {
-  final difference = DateTime.now()
-      .difference(DateTime.fromMillisecondsSinceEpoch(timeStamp * 1000));
+  final difference = DateTime.now().difference(
+    DateTime.fromMillisecondsSinceEpoch(timeStamp * 1000),
+  );
 
   if (difference.inDays > 365) {
     return S.f('{}年前', [difference.inDays ~/ 365]);
@@ -62,8 +64,9 @@ String _customTimestampString({
   String? formatType,
 }) {
   timestamp ??= (DateTime.now().millisecondsSinceEpoch / 1000).round();
-  final timeStr =
-      DateTime.fromMillisecondsSinceEpoch(timestamp * 1000).toString();
+  final timeStr = DateTime.fromMillisecondsSinceEpoch(
+    timestamp * 1000,
+  ).toString();
   final dateArr = timeStr.split(' ')[0];
   final timeArr = timeStr.split(' ')[1];
 
@@ -121,4 +124,47 @@ String formatDateTime(DateTime date) {
   return '${date.year.toString().padLeft(4, '0')}-'
       '${date.month.toString().padLeft(2, '0')}-'
       '${date.day.toString().padLeft(2, '0')}';
+}
+
+/// B387 (low): a stored "last sync/backup" timestamp
+/// can be dirty — forged by a restored backup, written
+/// in seconds instead of milliseconds, or far in the
+/// future after a clock change. Such a value must
+/// neither crash the UI (`fromMillisecondsSinceEpoch`
+/// throws out of range, `substring(0, 16)` throws on a
+/// short string) nor make a schedule "never due".
+/// Returns the value when it is a plausible past
+/// instant (2000-01-01 .. now + 1 day of clock skew),
+/// else null = "never / unknown".
+int? saneLastSyncMs(int rawMs, {int? nowMs, bool requirePlausibleEra = false}) {
+  const earliestMs = 946684800000; // 2000-01-01 UTC
+  final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+  if (rawMs <= 0) return null;
+  // Display additionally rejects pre-2000 values (e.g.
+  // seconds stored as milliseconds); schedule checks
+  // only need the future guard, an old stamp is due.
+  if (requirePlausibleEra && rawMs < earliestMs) return null;
+  if (rawMs > now + Duration.millisecondsPerDay) return null;
+  return rawMs;
+}
+
+/// `yyyy-MM-dd HH:mm` for a stored ms timestamp, or
+/// null when [saneLastSyncMs] rejects it.
+String? formatLastSyncMs(int rawMs) {
+  final sane = saneLastSyncMs(rawMs, requirePlausibleEra: true);
+  if (sane == null) return null;
+  try {
+    return DateTime.fromMillisecondsSinceEpoch(
+      sane,
+    ).toString().substring(0, 16);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Same for a stored ISO-8601 string (GitHub sync).
+String? formatLastSyncIso(String raw) {
+  final parsed = DateTime.tryParse(raw.trim());
+  if (parsed == null) return null;
+  return formatLastSyncMs(parsed.millisecondsSinceEpoch);
 }

@@ -103,6 +103,7 @@ class _LibraryHealthPageState extends State<LibraryHealthPage> {
     final item = _itemsById[issue.entryId];
     if (item == null) return;
     final confirmed = await AnikumoDialog.show<bool>(
+      immersive: true,
       builder: (context) => AlertDialog(
         title: Text(S.t('删除这条收藏？')),
         content: Text(S.f('「{}」将从收藏中删除，此操作不可撤销。', [issue.title])),

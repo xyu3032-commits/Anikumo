@@ -18,6 +18,7 @@ void showVideoDetailsSheet(
   required PlayerController playerController,
 }) {
   showAdaptiveBottomSheet<void>(
+      immersive: true,
     context: context,
     maxHeightFactor: 0.86,
     compactLandscapeMaxHeightFactor: 0.95,

@@ -5,11 +5,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/loading_indicator.dart';
+import 'package:anikumo/pages/plugin_editor/rule_import_validation_dialog.dart';
 import 'package:anikumo/pages/plugin_editor/rule_management_widgets.dart';
 import 'package:anikumo/pages/plugin_editor/rule_sandbox_dialog.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/plugin/plugin_import_parser.dart';
+import 'package:anikumo/services/plugin/rule_import_validation.dart';
 import 'package:anikumo/services/plugin/rule_repository.dart';
 import 'package:anikumo/utils/encoding.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -264,20 +266,27 @@ class _RuleImportDialogState extends State<_RuleImportDialog> {
       );
       return;
     }
+    // B394 (#32): dedup/validation against installed
+    // rules before saving; issues need confirmation.
+    final validation = validateRuleImportBatch(
+      result.plugins,
+      installed: widget.controller.pluginList,
+    );
+    if (!await confirmRuleImportValidation(context, validation)) return;
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.controller.updatePlugins(result.plugins);
+      await widget.controller.updatePlugins(validation.accepted);
       if (!mounted) return;
       AnikumoDialog.dismiss(context: context);
-      AnikumoDialog.showToast(
-        message: S.f('已导入 {} 条规则，跳过重复 {} 条，失败 {} 条', [
-          result.plugins.length,
-          result.duplicateCount,
-          result.failureCount,
-        ]),
+      showRuleImportSummary(
+        context,
+        imported: validation.accepted.length,
+        duplicates: result.duplicateCount + validation.skippedCount,
+        failures: result.failureCount,
       );
     } catch (_) {
       if (mounted) {
@@ -301,16 +310,24 @@ class _RuleImportDialogState extends State<_RuleImportDialog> {
       },
     );
     if (selected == null || selected.isEmpty || !mounted) return;
+    // B396 (#13): the sandbox door goes through the same
+    // import validation as paste/file — no bypass.
+    final validation = validateRuleImportBatch(
+      selected,
+      installed: widget.controller.pluginList,
+    );
+    if (!await confirmRuleImportValidation(context, validation)) return;
+    if (!mounted) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
-      await widget.controller.updatePlugins(selected);
+      await widget.controller.updatePlugins(validation.accepted);
       if (!mounted) return;
       AnikumoDialog.dismiss(context: context);
       AnikumoDialog.showToast(
-        message: S.f('沙盒通过，已导入 {} 条规则', [selected.length]),
+        message: S.f('沙盒通过，已导入 {} 条规则', [validation.accepted.length]),
       );
     } catch (_) {
       if (mounted) {

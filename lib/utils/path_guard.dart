@@ -50,8 +50,27 @@ String sanitizePathSegment(String segment) {
   return safe;
 }
 
-String _normalized(String path) =>
-    p.normalize(path.replaceAll(r'\', '/'));
+/// B387 (#3): plugin names become one directory segment
+/// (`<bangumiId>_<pluginName>`). Separators, NUL and any
+/// `..` run are flattened so a forged name (restored
+/// backup, offline-pack manifest) can never climb out
+/// of the download root; other characters — spaces,
+/// dots, CJK — are kept so existing folders keep
+/// matching. Shared by the download manager and the
+/// offline pack so both derive the same folder.
+String sanitizePluginNameSegment(String pluginName) {
+  var safe = pluginName
+      .replaceAll('/', '_')
+      .replaceAll(r'\', '_')
+      .replaceAll('\x00', '_');
+  while (safe.contains('..')) {
+    safe = safe.replaceAll('..', '__');
+  }
+  safe = safe.trim();
+  return safe.isEmpty || safe == '.' ? '_' : safe;
+}
+
+String _normalized(String path) => p.normalize(path.replaceAll(r'\', '/'));
 
 bool _looksAbsolute(String path) {
   final slashed = path.replaceAll(r'\', '/');
@@ -62,11 +81,7 @@ bool _looksAbsolute(String path) {
 /// normalization (so `root/../etc` is refused). The root
 /// itself only counts when [allowRoot] is true. Relative
 /// paths never count as inside an absolute root.
-bool isPathWithinRoot(
-  String root,
-  String target, {
-  bool allowRoot = false,
-}) {
+bool isPathWithinRoot(String root, String target, {bool allowRoot = false}) {
   if (root.isEmpty || target.isEmpty) return false;
   if (!_looksAbsolute(root) || !_looksAbsolute(target)) return false;
   final normalizedRoot = _normalized(root);
@@ -94,8 +109,7 @@ Future<bool> isPathWithinRootResolved(
     return false;
   }
   try {
-    final resolvedRoot =
-        await Directory(root).resolveSymbolicLinks();
+    final resolvedRoot = await Directory(root).resolveSymbolicLinks();
     var probe = _normalized(target);
     while (true) {
       final type = await FileSystemEntity.type(probe, followLinks: false);
@@ -156,8 +170,7 @@ Future<void> atomicWriteString(File file, String contents) =>
 /// Renames [tmp] over [target]; on platforms where
 /// rename refuses to replace an existing file
 /// (Windows), falls back to delete-then-rename.
-Future<void> renameFileOver(File tmp, File target) =>
-    _renameOver(tmp, target);
+Future<void> renameFileOver(File tmp, File target) => _renameOver(tmp, target);
 
 Future<void> _renameOver(File tmp, File target) async {
   try {

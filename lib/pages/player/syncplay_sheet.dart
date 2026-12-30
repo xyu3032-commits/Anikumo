@@ -50,6 +50,7 @@ Future<void> showSyncPlaySheet(
 
 Future<T?> _showStep<T>(BuildContext context, WidgetBuilder builder) {
   return showAdaptiveBottomSheet<T>(
+      immersive: true,
     context: context,
     maxHeightFactor: 0.8,
     compactLandscapeMaxHeightFactor: 0.95,

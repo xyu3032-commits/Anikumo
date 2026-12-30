@@ -245,28 +245,40 @@ class _NovelCabinetsTabState extends State<NovelCabinetsTab> {
     final current = NovelCabinets.cabinetIdOf(book.storageKey);
     final target = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: Text(
-                S.f('把《{}》移动到', [book.title]),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            for (final cabinet in NovelCabinets.cabinets())
-              ListTile(
-                leading: Icon(
-                  cabinet.id == current
-                      ? AnikumoIcons.check_circle_rounded
-                      : AnikumoIcons.library_books_outlined,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(
+                  title: Text(
+                    S.f('把《{}》移动到', [book.title]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-                title: Text(cabinet.name),
-                onTap: () => Navigator.pop(sheetContext, cabinet.id),
-              ),
-          ],
+                for (final cabinet in NovelCabinets.cabinets())
+                  ListTile(
+                    leading: Icon(
+                      cabinet.id == current
+                          ? AnikumoIcons.check_circle_rounded
+                          : AnikumoIcons.library_books_outlined,
+                    ),
+                    title: Text(
+                      cabinet.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => Navigator.pop(sheetContext, cabinet.id),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -291,17 +303,18 @@ class _NovelCabinetsTabState extends State<NovelCabinetsTab> {
           OfflineModeBanner(onChanged: () => setState(() {})),
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 16, 16, 8),
-            child: Row(
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 Text(S.t('书柜'), style: theme.textTheme.headlineSmall),
-                const SizedBox(width: 10),
                 Text(
                   S.t('我的小说'),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
-                const Spacer(),
                 if (allBooks.isNotEmpty)
                   TextButton(
                     onPressed: () => setState(() {
@@ -337,10 +350,12 @@ class _NovelCabinetsTabState extends State<NovelCabinetsTab> {
               top: false,
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                child: Row(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(S.f('已选 {} 本', [_selected.length])),
-                    const Spacer(),
                     TextButton(
                       onPressed: _selected.isEmpty
                           ? null
@@ -461,10 +476,14 @@ class _NovelCabinetsTabState extends State<NovelCabinetsTab> {
                 color: theme.colorScheme.primary,
               ),
               const SizedBox(width: 8),
-              Text(
-                cabinet.name,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
+              Flexible(
+                child: Text(
+                  cabinet.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),

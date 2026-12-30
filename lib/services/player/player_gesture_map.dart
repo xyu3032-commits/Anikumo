@@ -25,6 +25,13 @@ enum PlayerGesture {
   longPress('longPress'),
   verticalLeft('verticalLeft'),
   verticalRight('verticalRight'),
+
+  /// B389: fast horizontal swipes (finger moves left /
+  /// right). Default none — the ordinary horizontal
+  /// drag stays a seek drag; see PlayerGestureDetector
+  /// for the fast-swipe threshold and its degradation.
+  horizontalSwipeLeft('horizontalSwipeLeft'),
+  horizontalSwipeRight('horizontalSwipeRight'),
   twoFingerTap('twoFingerTap');
 
   const PlayerGesture(this.id);
@@ -53,6 +60,7 @@ enum PlayerGestureAction {
   screenshot('screenshot'),
   lock('lock'),
   nextEpisode('nextEpisode'),
+  prevEpisode('prevEpisode'),
   danmakuToggle('danmakuToggle'),
   fullscreen('fullscreen');
 
@@ -89,6 +97,7 @@ List<PlayerGestureAction> gestureActionsFor(PlayerGesture gesture) {
     PlayerGestureAction.screenshot,
     PlayerGestureAction.lock,
     PlayerGestureAction.nextEpisode,
+    PlayerGestureAction.prevEpisode,
     PlayerGestureAction.danmakuToggle,
     PlayerGestureAction.fullscreen,
   ];
@@ -135,6 +144,10 @@ class PlayerGestureMap {
       PlayerGesture.longPress: PlayerGestureAction.speedBoost,
       PlayerGesture.verticalLeft: PlayerGestureAction.brightness,
       PlayerGesture.verticalRight: PlayerGestureAction.volume,
+      // B389: unmapped by default, so the legacy
+      // horizontal seek drag is untouched.
+      PlayerGesture.horizontalSwipeLeft: PlayerGestureAction.none,
+      PlayerGesture.horizontalSwipeRight: PlayerGestureAction.none,
       PlayerGesture.twoFingerTap: PlayerGestureAction.none,
     });
   }

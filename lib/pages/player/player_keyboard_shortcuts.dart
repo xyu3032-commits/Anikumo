@@ -111,7 +111,10 @@ class _PlayerKeyboardShortcutsState extends State<PlayerKeyboardShortcuts> {
     if (actionName == null && event is KeyDownEvent) {
       try {
         if (GStorage.getSetting(SettingsKeys.gamepadEnabled)) {
-          actionName = switch (gamepadActionFor(event.logicalKey)) {
+          actionName = switch (resolveGamepadAction(
+            event.logicalKey,
+            GamepadBindings.load(),
+          )) {
             GamepadAction.confirm ||
             GamepadAction.playPause =>
               'playorpause',

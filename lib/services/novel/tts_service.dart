@@ -1,8 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:media_kit/media_kit.dart' as mk;
+import 'package:path_provider/path_provider.dart';
+import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/novel/remote_tts.dart';
 import 'package:anikumo/services/novel/tts_presets.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -195,6 +200,12 @@ class TtsPlayer extends ChangeNotifier {
 
   bool speaking = false;
   bool paused = false;
+
+  /// B384 (#24): last remote-TTS failure, surfaced by
+  /// the reader instead of a silent stop. '' = none.
+  String remoteError = '';
+  mk.Player? _remotePlayer;
+  StreamSubscription<bool>? _remoteDoneSub;
   double rate = 1.0;
 
   /// Batch 270: pitch (0.5–2.0) and voice, persisted like
@@ -238,8 +249,7 @@ class TtsPlayer extends ChangeNotifier {
   }
 
   Future<dynamic> _onPlatformCall(MethodCall call) async {
-    if (call.method == 'onUtteranceDone' ||
-        call.method == 'onUtteranceError') {
+    if (call.method == 'onUtteranceDone' || call.method == 'onUtteranceError') {
       final id = call.arguments?.toString() ?? '';
       if (!speaking || paused) return null;
       if (id != _liveId) return null;
@@ -301,6 +311,41 @@ class TtsPlayer extends ChangeNotifier {
     if (currentChunk >= _queue.length) return;
     _liveId = 'u$_session-$currentChunk-${++_gen}';
     final utterance = _queue[currentChunk];
+    // B384 (#24): a configured user endpoint takes over
+    // synthesis (narration/dialogue voices); failure is
+    // recorded in [remoteError] and stops the session
+    // visibly rather than silently switching engines.
+    final remote = RemoteTtsConfig.load();
+    if (remote.configured) {
+      final id = _liveId;
+      try {
+        final bytes = await fetchRemoteTtsAudio(
+          remote,
+          text: utterance.text,
+          dialogue: utterance.dialogue,
+        );
+        if (id != _liveId || !speaking || paused) return;
+        final dir = await getTemporaryDirectory();
+        final file = File('${dir.path}/anikumo_remote_tts.mp3');
+        await file.writeAsBytes(bytes, flush: true);
+        _remotePlayer ??= mk.Player();
+        await _remoteDoneSub?.cancel();
+        _remoteDoneSub = _remotePlayer!.stream.completed.listen((done) {
+          if (done) {
+            unawaited(_onPlatformCall(MethodCall('onUtteranceDone', id)));
+          }
+        });
+        await _remotePlayer!.setRate(rate);
+        await _remotePlayer!.open(mk.Media(file.path));
+        remoteError = '';
+      } catch (e) {
+        remoteError = e is RemoteTtsException ? e.message : 'network';
+        AnikumoLogger().w('RemoteTts: utterance failed', error: e);
+        _reset();
+        notifyListeners();
+      }
+      return;
+    }
     try {
       await _channel.invokeMethod<void>('speak', {
         'text': utterance.text,
@@ -323,6 +368,9 @@ class TtsPlayer extends ChangeNotifier {
     if (!speaking || paused) return;
     paused = true;
     try {
+      await _remotePlayer?.stop();
+    } catch (_) {}
+    try {
       await _channel.invokeMethod<void>('stop');
     } catch (_) {}
     notifyListeners();
@@ -339,6 +387,9 @@ class TtsPlayer extends ChangeNotifier {
     if (!speaking && !paused) return;
     _session++;
     _reset();
+    try {
+      await _remotePlayer?.stop();
+    } catch (_) {}
     try {
       await _channel.invokeMethod<void>('stop');
     } catch (_) {}
@@ -512,8 +563,7 @@ class TtsPlayer extends ChangeNotifier {
   /// chunk, like resume does.
   Future<void> skipBy(int delta) async {
     if (!speaking || _queue.isEmpty) return;
-    final target =
-        (currentChunk + delta).clamp(0, _queue.length - 1).toInt();
+    final target = (currentChunk + delta).clamp(0, _queue.length - 1).toInt();
     if (target == currentChunk && !paused) return;
     currentChunk = target;
     paused = false;

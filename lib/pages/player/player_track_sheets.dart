@@ -12,6 +12,7 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/pages/player/online_subtitle_sheet.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/audio_eq.dart';
 import 'package:anikumo/services/player/eq_presets.dart';
@@ -48,9 +49,14 @@ Future<void> showSubtitleSheet(
   }
   await showModalBottomSheet<void>(
     context: context,
+    // B378: immersive dark sheet (colours/theme only;
+    // scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
-    builder: (sheetContext) =>
-        _SubtitleSheet(player: player, playerController: playerController),
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _SubtitleSheet(player: player, playerController: playerController),
+    ),
   );
 }
 
@@ -747,7 +753,9 @@ class _SubtitleSheetState extends State<_SubtitleSheet> {
             ListTile(
               leading: const Icon(Icons.info_outline_rounded),
               title: Text(S.t('在线字幕需要服务密钥或自填字幕源')),
-              subtitle: Text(S.t('在「设置 → 播放设置 → 字幕」中填写字幕服务密钥或自己的字幕源地址后，即可在线搜索字幕')),
+              subtitle: Text(
+                S.t('在「设置 → 播放设置 → 字幕」中填写字幕服务密钥或自己的字幕源地址后，即可在线搜索字幕'),
+              ),
             ),
         ],
       ),
@@ -764,10 +772,15 @@ Future<void> showAudioEqSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: immersive dark sheet (colours/theme only;
+    // scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetContext) =>
-        _AudioEqSheet(playerController: playerController),
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _AudioEqSheet(playerController: playerController),
+    ),
   );
 }
 
@@ -1031,9 +1044,18 @@ Future<void> showVideoQualitySheet(
   }
   await showModalBottomSheet<void>(
     context: context,
+    // B378: immersive dark sheet (colours/theme only;
+    // scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
-    builder: (sheetContext) =>
-        _VideoQualitySheet(player: player, playerController: playerController),
+    isScrollControlled: true,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _VideoQualitySheet(
+        player: player,
+        playerController: playerController,
+      ),
+    ),
   );
 }
 
@@ -1176,56 +1198,68 @@ class _VideoQualitySheetState extends State<_VideoQualitySheet> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(S.t('清晰度'), style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 8),
-            if (options == null)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else if (options.length <= 1)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.info_outline_rounded),
-                title: Text(S.t('当前线路仅一种清晰度')),
-                subtitle: options.isEmpty || options.first.label.isEmpty
-                    ? null
-                    : Text(options.first.label),
-              )
-            else
-              RadioGroup<String>(
-                groupValue: current?.id,
-                onChanged: (id) {
-                  if (_busy || id == null) return;
-                  for (final option in options) {
-                    if (option.id == id) {
-                      _select(option);
-                      break;
-                    }
-                  }
-                },
-                child: Column(
-                  children: [
-                    for (final option in options)
-                      RadioListTile<String>(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          option.label.isEmpty ? S.t('未知清晰度') : option.label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        value: option.id,
-                        enabled: !_busy,
-                      ),
-                  ],
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  S.t('清晰度'),
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-              ),
-          ],
+                const SizedBox(height: 8),
+                if (options == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (options.length <= 1)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.info_outline_rounded),
+                    title: Text(S.t('当前线路仅一种清晰度')),
+                    subtitle: options.isEmpty || options.first.label.isEmpty
+                        ? null
+                        : Text(options.first.label),
+                  )
+                else
+                  RadioGroup<String>(
+                    groupValue: current?.id,
+                    onChanged: (id) {
+                      if (_busy || id == null) return;
+                      for (final option in options) {
+                        if (option.id == id) {
+                          _select(option);
+                          break;
+                        }
+                      }
+                    },
+                    child: Column(
+                      children: [
+                        for (final option in options)
+                          RadioListTile<String>(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            title: Text(
+                              option.label.isEmpty
+                                  ? S.t('未知清晰度')
+                                  : option.label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            value: option.id,
+                            enabled: !_busy,
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -1243,11 +1277,18 @@ Future<void> showVideoBookmarksSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: immersive dark sheet (colours/theme only;
+    // scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
-    builder: (sheetContext) => _VideoBookmarksSheet(
-      playerController: playerController,
-      episodeKey: episodeKey,
-      episodeLabel: episodeLabel,
+    isScrollControlled: true,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _VideoBookmarksSheet(
+        playerController: playerController,
+        episodeKey: episodeKey,
+        episodeLabel: episodeLabel,
+      ),
     ),
   );
 }
@@ -1303,81 +1344,95 @@ class _VideoBookmarksSheetState extends State<_VideoBookmarksSheet> {
           16,
           12 + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              S.f('时间点书签 · {}', [widget.episodeLabel]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Row(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight:
+                MediaQuery.sizeOf(context).height * 0.92 -
+                        MediaQuery.viewInsetsOf(context).bottom <
+                    80
+                ? 80
+                : MediaQuery.sizeOf(context).height * 0.92 -
+                      MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: _noteController,
-                    decoration: InputDecoration(
-                      hintText: S.t('给当前位置加个备注（可空）'),
-                      isDense: true,
-                    ),
-                  ),
+                Text(
+                  S.f('时间点书签 · {}', [widget.episodeLabel]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
-                const SizedBox(width: 8),
-                FilledButton(onPressed: _add, child: Text(S.t('添加书签'))),
-              ],
-            ),
-            if (_bookmarks.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: Text(
-                  S.t('这一集还没有书签'),
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.outline,
-                  ),
-                ),
-              )
-            else
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
+                const SizedBox(height: 8),
+                Row(
                   children: [
-                    for (final bookmark in _bookmarks)
-                      ListTile(
-                        dense: true,
-                        leading: const Icon(Icons.bookmark_outline),
-                        title: Text(
-                          durationToString(Duration(seconds: bookmark.seconds)),
+                    Expanded(
+                      child: TextField(
+                        controller: _noteController,
+                        decoration: InputDecoration(
+                          hintText: S.t('给当前位置加个备注（可空）'),
+                          isDense: true,
                         ),
-                        subtitle: bookmark.note.isEmpty
-                            ? null
-                            : Text(bookmark.note),
-                        trailing: IconButton(
-                          tooltip: S.t('删除'),
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () async {
-                            final next = await VideoBookmarks.remove(
-                              widget.episodeKey,
-                              bookmark.seconds,
-                            );
-                            if (mounted) {
-                              setState(() => _bookmarks = next);
-                            }
-                          },
-                        ),
-                        onTap: () {
-                          widget.playerController.seek(
-                            Duration(seconds: bookmark.seconds),
-                          );
-                          Navigator.of(context).pop();
-                        },
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(onPressed: _add, child: Text(S.t('添加书签'))),
                   ],
                 ),
-              ),
-          ],
+                if (_bookmarks.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(
+                      S.t('这一集还没有书签'),
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
+                    ),
+                  )
+                else
+                  ListView(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final bookmark in _bookmarks)
+                        ListTile(
+                          dense: true,
+                          leading: const Icon(Icons.bookmark_outline),
+                          title: Text(
+                            durationToString(
+                              Duration(seconds: bookmark.seconds),
+                            ),
+                          ),
+                          subtitle: bookmark.note.isEmpty
+                              ? null
+                              : Text(bookmark.note),
+                          trailing: IconButton(
+                            tooltip: S.t('删除'),
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () async {
+                              final next = await VideoBookmarks.remove(
+                                widget.episodeKey,
+                                bookmark.seconds,
+                              );
+                              if (mounted) {
+                                setState(() => _bookmarks = next);
+                              }
+                            },
+                          ),
+                          onTap: () {
+                            widget.playerController.seek(
+                              Duration(seconds: bookmark.seconds),
+                            );
+                            Navigator.of(context).pop();
+                          },
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

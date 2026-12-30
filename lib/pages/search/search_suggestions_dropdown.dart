@@ -45,27 +45,57 @@ class SearchSuggestionsDropdown extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           for (final suggestion in suggestions)
-            ListTile(
-              dense: true,
-              leading: Icon(
-                _zoneIcon(suggestion.zone),
-                size: 18,
-                color: ImmersivePalette.accent,
-              ),
-              title: Text(
-                suggestion.text,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: ImmersivePalette.ink),
-              ),
-              trailing: Text(
-                _zoneLabel(suggestion.zone),
-                style: const TextStyle(
-                  color: ImmersivePalette.muted,
-                  fontSize: 12,
+            Semantics(
+              button: true,
+              label: suggestion.text,
+              child: ListTile(
+                dense: true,
+                leading: Icon(
+                  _zoneIcon(suggestion.zone),
+                  size: 18,
+                  color: ImmersivePalette.accent,
                 ),
+                // B395 (#35): typed part plain, completion
+                // suffix accented.
+                title: suggestion.completion.isEmpty
+                    ? Text(
+                        suggestion.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: ImmersivePalette.ink),
+                      )
+                    : Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: suggestion.text.substring(
+                                0,
+                                suggestion.text.length -
+                                    suggestion.completion.length,
+                              ),
+                            ),
+                            TextSpan(
+                              text: suggestion.completion,
+                              style: const TextStyle(
+                                color: ImmersivePalette.accent,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: ImmersivePalette.ink),
+                      ),
+                trailing: Text(
+                  _zoneLabel(suggestion.zone),
+                  style: const TextStyle(
+                    color: ImmersivePalette.muted,
+                    fontSize: 12,
+                  ),
+                ),
+                onTap: () => onPick(suggestion.text),
               ),
-              onTap: () => onPick(suggestion.text),
             ),
         ],
       ),

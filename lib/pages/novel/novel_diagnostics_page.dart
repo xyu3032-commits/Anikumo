@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -74,8 +75,7 @@ String debugSearchExcerpt(
   int limit = 1500,
 }) {
   if (bodies.isEmpty) return '';
-  final flat =
-      bodies.entries.last.value.replaceAll(RegExp(r'\s+'), ' ').trim();
+  final flat = bodies.entries.last.value.replaceAll(RegExp(r'\s+'), ' ').trim();
   if (flat.length <= limit) return flat;
   final at = keyword.isEmpty ? -1 : flat.indexOf(keyword);
   if (at > limit ~/ 2) {
@@ -209,6 +209,13 @@ class NovelDiagnosticsPage extends StatefulWidget {
 class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
   bool _running = false;
   String _report = '';
+  // B379: per-step timeout + cancel + live progress (twin
+  // of the manga diagnostics page).
+  bool _cancelRequested = false;
+  String _progress = '';
+  int _doneSources = 0;
+  int _totalSources = 0;
+  static const _stepTimeout = Duration(seconds: 30);
 
   Future<String> _step(
     String label,
@@ -218,7 +225,11 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
   }) async {
     final watch = Stopwatch()..start();
     try {
-      final value = await run();
+      final value = await run().timeout(
+        _stepTimeout,
+        onTimeout: () =>
+            throw TimeoutException('步骤超时（${_stepTimeout.inSeconds} 秒）'),
+      );
       watch.stop();
       return '  [$label] 成功 · ${describe(value)} · '
           '${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s';
@@ -230,18 +241,42 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
     }
   }
 
+  void _publish(List<String> lines) {
+    if (!mounted) return;
+    setState(() => _report = lines.join('\n'));
+  }
+
   Future<void> _run() async {
     setState(() {
       _running = true;
+      _cancelRequested = false;
       _report = '';
+      _progress = '';
+      _doneSources = 0;
+      _totalSources = 0;
     });
     MoyuanHost.instance.recentBodies.clear();
-    final lines = <String>[
-      'anikumo 小说源诊断 · 构建 $kAnikumoBuildStamp',
-    ];
+    final lines = <String>['anikumo 小说源诊断 · 构建 $kAnikumoBuildStamp'];
     final sources = NovelSources.all();
+    _totalSources = sources.length;
     lines.add('已装源 ${sources.length} 个');
-    for (final source in sources) {
+    _publish(lines);
+    var cancelled = false;
+    for (var sourceIndex = 0; sourceIndex < sources.length; sourceIndex++) {
+      if (_cancelRequested) {
+        cancelled = true;
+        break;
+      }
+      final source = sources[sourceIndex];
+      if (mounted) {
+        setState(() {
+          _progress = S.f('正在诊断 {}（{}/{}）', [
+            source.name,
+            sourceIndex + 1,
+            sources.length,
+          ]);
+        });
+      }
       lines.add('');
       lines.add('== ${source.name}（类型 ${source.type}）==');
       final digest = novelSourceDefDigest(source);
@@ -273,14 +308,25 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
       var contentBlocks = -1;
       var searchBody = '';
       NovelItem? first;
-      lines.add(await _step('搜索「斗罗大陆」', () async {
-        final items = await NovelApi.searchOn(source, '斗罗大陆');
-        if (items.isNotEmpty) first = items.first;
-        return items;
-      },
+      lines.add(
+        await _step(
+          '搜索「斗罗大陆」',
+          () async {
+            final items = await NovelApi.searchOn(source, '斗罗大陆');
+            if (items.isNotEmpty) first = items.first;
+            return items;
+          },
           (v) =>
               '${(v as List).length} 条${first == null ? '' : ' · 首条《${first!.title}》'}',
-          onError: (e) => searchError = '$e'));
+          onError: (e) => searchError = '$e',
+        ),
+      );
+      _doneSources = sourceIndex + 1;
+      _publish(lines);
+      if (_cancelRequested) {
+        cancelled = true;
+        break;
+      }
       final bodiesAfterSearch = MoyuanHost.instance.recentBodies;
       if (bodiesAfterSearch.isNotEmpty) {
         searchBody = bodiesAfterSearch.values.last;
@@ -291,28 +337,25 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
       // them into an empty list). Calling the engine directly
       // keeps the real error text in the report.
       if (source is LegadoNovelSource && source.hasDynamicExplore) {
-        lines.add(await _step(
-          '分类生成',
-          () => source.engine.exploreKinds(),
-          (v) {
+        lines.add(
+          await _step('分类生成', () => source.engine.exploreKinds(), (v) {
             final kinds = (v as List).cast<NovelExploreCategory>();
             return kinds.isEmpty
                 ? '0 个'
                 : '${kinds.length} 个 · 首个「${kinds.first.title}」';
-          },
-        ));
+          }),
+        );
       } else {
         lines.add('  [分类] 静态 · ${source.exploreCategories.length} 个');
       }
       if (first == null) {
         flushUnsupported();
-        lines.add('  [结论] ${novelDiagVerdict(
-          searchError: searchError,
-          searchCount: 0,
-          searchBody: searchBody,
-        )}');
-        final searchExcerpt =
-            debugSearchExcerpt(MoyuanHost.instance.recentBodies);
+        lines.add(
+          '  [结论] ${novelDiagVerdict(searchError: searchError, searchCount: 0, searchBody: searchBody)}',
+        );
+        final searchExcerpt = debugSearchExcerpt(
+          MoyuanHost.instance.recentBodies,
+        );
         if (searchExcerpt.isNotEmpty) {
           lines.add('  [搜索原文] $searchExcerpt');
         }
@@ -320,11 +363,17 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
         continue;
       }
       List<NovelChapter>? chapters;
-      lines.add(await _step('章节列表', () async {
-        chapters = await NovelApi.chapters(first!, fresh: true);
-        return chapters;
-      }, (v) => '${(v as List).length} 章',
-          onError: (e) => chaptersError = '$e'));
+      lines.add(
+        await _step(
+          '章节列表',
+          () async {
+            chapters = await NovelApi.chapters(first!, fresh: true);
+            return chapters;
+          },
+          (v) => '${(v as List).length} 章',
+          onError: (e) => chaptersError = '$e',
+        ),
+      );
       // Batch 171: a suspiciously short (or failed) chapter
       // list cannot be diagnosed from the count alone —
       // quote the raw directory response so the actual
@@ -337,11 +386,9 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
       }
       if (chapters == null || chapters!.isEmpty) {
         flushUnsupported();
-        lines.add('  [结论] ${novelDiagVerdict(
-          searchCount: 1,
-          chaptersError: chaptersError,
-          chaptersCount: chapters?.length ?? -1,
-        )}');
+        lines.add(
+          '  [结论] ${novelDiagVerdict(searchCount: 1, chaptersError: chaptersError, chaptersCount: chapters?.length ?? -1)}',
+        );
         lines.add('  （无章节，后续步骤跳过）');
         continue;
       }
@@ -351,28 +398,39 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
         lines.add('  [第一章内容] 网页模式章节（webView），不走内容提取');
         continue;
       }
-      lines.add(await _step('第一章内容', () async {
-        return NovelApi.content(first!, chapter);
-      }, (v) {
-        final blocks = v as List<NovelBlock>;
-        contentBlocks = blocks.length;
-        final texts = blocks.whereType<NovelTextBlock>().length;
-        final images = blocks.whereType<NovelImageBlock>().length;
-        return '文本 $texts 段 · 图片 $images 张';
-      }, onError: (e) => contentError = '$e'));
+      _publish(lines);
+      if (_cancelRequested) {
+        cancelled = true;
+        break;
+      }
+      lines.add(
+        await _step(
+          '第一章内容',
+          () async {
+            return NovelApi.content(first!, chapter);
+          },
+          (v) {
+            final blocks = v as List<NovelBlock>;
+            contentBlocks = blocks.length;
+            final texts = blocks.whereType<NovelTextBlock>().length;
+            final images = blocks.whereType<NovelImageBlock>().length;
+            return '文本 $texts 段 · 图片 $images 张';
+          },
+          onError: (e) => contentError = '$e',
+        ),
+      );
       flushUnsupported();
-      lines.add('  [结论] ${novelDiagVerdict(
-        searchCount: 1,
-        chaptersCount: chapters!.length,
-        contentError: contentError,
-        contentBlocks: contentBlocks,
-      )}');
+      lines.add(
+        '  [结论] ${novelDiagVerdict(searchCount: 1, chaptersCount: chapters!.length, contentError: contentError, contentBlocks: contentBlocks)}',
+      );
+      _publish(lines);
     }
     lines.add('');
-    lines.add('（完）');
+    lines.add(cancelled ? '（已取消，以上为已完成部分）' : '（完）');
     if (!mounted) return;
     setState(() {
       _running = false;
+      _progress = '';
       _report = lines.join('\n');
     });
   }
@@ -390,9 +448,11 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
           ),
           const SizedBox(height: 8),
           Text(
-            S.t('逐个源跑阅读链（搜索 → 章节 → 第一章内容），'
-                '每步显示真实结果或真实错误。跑完可点「复制报告」，'
-                '把报告发给开发者协助排查。'),
+            S.t(
+              '逐个源跑阅读链（搜索 → 章节 → 第一章内容），'
+              '每步显示真实结果或真实错误。跑完可点「复制报告」，'
+              '把报告发给开发者协助排查。',
+            ),
           ),
           const SizedBox(height: 16),
           Row(
@@ -413,16 +473,36 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
                 onPressed: _report.isEmpty
                     ? null
                     : () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: _report),
-                        );
+                        await Clipboard.setData(ClipboardData(text: _report));
                         AnikumoDialog.showToast(message: S.t('报告已复制'));
                       },
                 icon: const Icon(AnikumoIcons.copy_rounded),
                 label: Text(S.t('复制报告')),
               ),
+              if (_running) ...[
+                const SizedBox(width: 12),
+                OutlinedButton(
+                  onPressed: _cancelRequested
+                      ? null
+                      : () => setState(() => _cancelRequested = true),
+                  child: Text(S.t('取消诊断')),
+                ),
+              ],
             ],
           ),
+          if (_running) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: _totalSources == 0 ? null : _doneSources / _totalSources,
+            ),
+            if (_progress.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                _cancelRequested ? S.t('正在取消…') : _progress,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
           const SizedBox(height: 16),
           if (_report.isNotEmpty)
             Container(
@@ -434,9 +514,9 @@ class _NovelDiagnosticsPageState extends State<NovelDiagnosticsPage> {
               child: SelectableText(
                 _report,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
-                      height: 1.5,
-                    ),
+                  fontFamily: 'monospace',
+                  height: 1.5,
+                ),
               ),
             ),
         ],

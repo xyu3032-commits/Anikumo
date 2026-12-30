@@ -220,6 +220,7 @@ Future<void> _fetchAndPlay(
   if (!context.mounted) return;
 
   final confirmed = await AnikumoDialog.show<bool>(
+      immersive: true,
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(S.t('接力播放')),

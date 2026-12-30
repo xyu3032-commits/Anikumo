@@ -61,11 +61,8 @@ class LocalDanmakuStore {
     if (key.isEmpty) return const [];
     final items = _readAll()[key];
     if (items == null) return const [];
-    return [
-      for (final item in items)
-        if (item['m'] is String && item['p'] is String)
-          DanmakuEntry.fromJson(item),
-    ];
+    // B379: skip stored entries that no longer parse.
+    return DanmakuEntry.listFromJson(items);
   }
 
   static void add(String key, DanmakuEntry entry) {

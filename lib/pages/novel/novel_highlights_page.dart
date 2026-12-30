@@ -6,7 +6,12 @@ import 'package:flutter/services.dart';
 
 import '../../bean/dialog/dialog.dart';
 import '../../services/i18n/app_strings.dart';
+import '../../services/novel/anki_export.dart';
+import '../../services/novel/markdown_notebook.dart';
+import '../../services/privacy/hidden_titles.dart';
 import '../../services/novel/novel_highlights.dart';
+import '../../services/novel/novel_vocabulary.dart';
+import '../../services/ui/immersive_home.dart';
 
 /// With no book key this page groups every saved excerpt by source-scoped book.
 class NovelHighlightsPage extends StatefulWidget {
@@ -51,24 +56,28 @@ class _NovelHighlightsPageState extends State<NovelHighlightsPage> {
     final controller = TextEditingController(text: h.note);
     final saved = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(S.t('编辑笔记')),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 4,
-          decoration: InputDecoration(hintText: S.t('写下你的想法…')),
+      // B378: dialog from the State context — immersive.
+      builder: (context) => Theme(
+        data: immersiveHomeTheme(Theme.of(context)),
+        child: AlertDialog(
+          title: Text(S.t('编辑笔记')),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            maxLines: 4,
+            decoration: InputDecoration(hintText: S.t('写下你的想法…')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(S.t('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(S.t('保存')),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(S.t('取消')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(S.t('保存')),
-          ),
-        ],
       ),
     );
     if (saved != true || !mounted) return;
@@ -84,84 +93,167 @@ class _NovelHighlightsPageState extends State<NovelHighlightsPage> {
         NovelHighlights.exportText(_title(e.key, e.value), e.value),
     ].join('\n\n');
     final hasEntries = groups.values.any((list) => list.isNotEmpty);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(S.t('划线摘抄')),
-        actions: [
-          IconButton(
-            tooltip: S.t('复制全部摘抄'),
-            icon: const Icon(Icons.copy),
-            onPressed: !hasEntries || _busy
-                ? null
-                : () =>
-                      _run(() => Clipboard.setData(ClipboardData(text: text))),
+    // B378: direct push — immersive shell (B377 shape);
+    // Builder so the group-title style reads inner theme.
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Builder(
+        builder: (context) => Scaffold(
+          backgroundColor: ImmersivePalette.background,
+          appBar: AppBar(
+            backgroundColor: ImmersivePalette.background,
+            foregroundColor: ImmersivePalette.ink,
+            title: Text(S.t('划线摘抄')),
+            actions: [
+              IconButton(
+                tooltip: S.t('复制全部摘抄'),
+                icon: const Icon(Icons.copy),
+                onPressed: !hasEntries || _busy
+                    ? null
+                    : () => _run(
+                        () => Clipboard.setData(ClipboardData(text: text)),
+                      ),
+              ),
+              // B384 (#25): highlights + vocabulary as
+              // an Anki-importable TSV.
+              IconButton(
+                tooltip: S.t('导出 Anki 卡片'),
+                icon: const Icon(Icons.style_outlined),
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        final tsv = NovelAnkiExport.build(
+                          highlightsByBook: groups,
+                          vocabulary: NovelVocabulary.all(),
+                        );
+                        if (NovelAnkiExport.cardCount(tsv) == 0) {
+                          AnikumoDialog.showToast(message: S.t('还没有可导出的划线或生词'));
+                          return;
+                        }
+                        await FilePicker.platform.saveFile(
+                          dialogTitle: S.t('导出 Anki 卡片'),
+                          fileName: 'anikumo_anki.tsv',
+                          bytes: utf8.encode(tsv),
+                        );
+                      }),
+              ),
+              // B393 (#24): Markdown notebook export.
+              // Locked-hidden works are filtered out by
+              // title so an export never leaks them.
+              IconButton(
+                tooltip: S.t('导出 Markdown 笔记本'),
+                icon: const Icon(Icons.menu_book_outlined),
+                onPressed: _busy
+                    ? null
+                    : () => _run(() async {
+                        final hidden = hiddenWorkTitles();
+                        final visible = <String, List<NovelHighlight>>{
+                          for (final e in groups.entries)
+                            if (!mentionsHiddenTitle(
+                              _title(e.key, e.value),
+                              hidden,
+                            ))
+                              e.key: e.value,
+                        };
+                        final markdown = NovelMarkdownNotebook.build(
+                          highlightsByBook: visible,
+                          bookTitles: {
+                            for (final e in visible.entries)
+                              e.key: _title(e.key, e.value),
+                          },
+                          vocabulary: [
+                            for (final v in NovelVocabulary.all())
+                              if (!mentionsHiddenTitle(v.bookTitle, hidden))
+                                v,
+                          ],
+                          exportedAt: DateTime.now(),
+                        );
+                        if (NovelMarkdownNotebook.isEmpty(markdown)) {
+                          AnikumoDialog.showToast(
+                            message: S.t('还没有可导出的划线或生词'),
+                          );
+                          return;
+                        }
+                        await FilePicker.platform.saveFile(
+                          dialogTitle: S.t('导出 Markdown 笔记本'),
+                          fileName: 'anikumo_notebook.md',
+                          bytes: utf8.encode(markdown),
+                        );
+                      }),
+              ),
+              IconButton(
+                tooltip: S.t('导出摘抄文本'),
+                icon: const Icon(Icons.file_download_outlined),
+                onPressed: !hasEntries || _busy
+                    ? null
+                    : () => _run(() async {
+                        await FilePicker.platform.saveFile(
+                          dialogTitle: S.t('导出摘抄文本'),
+                          fileName: 'notes.txt',
+                          bytes: utf8.encode(text),
+                        );
+                      }),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: S.t('导出摘抄文本'),
-            icon: const Icon(Icons.file_download_outlined),
-            onPressed: !hasEntries || _busy
-                ? null
-                : () => _run(() async {
-                    await FilePicker.platform.saveFile(
-                      dialogTitle: S.t('导出摘抄文本'),
-                      fileName: 'notes.txt',
-                      bytes: utf8.encode(text),
-                    );
-                  }),
+          body: SafeArea(
+            child: !hasEntries
+                ? Center(child: Text(S.t('还没有划线摘抄')))
+                : ListView(
+                    children: [
+                      for (final e in groups.entries) ...[
+                        if (e.value.isNotEmpty)
+                          ListTile(
+                            title: Text(
+                              _title(e.key, e.value),
+                              style: Theme.of(context).textTheme.titleLarge,
+                            ),
+                          ),
+                        for (final h in e.value)
+                          ListTile(
+                            title: Text(h.excerpt),
+                            subtitle: Text(
+                              h.note.isEmpty
+                                  ? h.chapterTitle
+                                  : '${h.chapterTitle}\n${S.f('笔记：{}', [h.note])}',
+                            ),
+                            isThreeLine: h.note.isNotEmpty,
+                            onTap: _busy ? null : () => _editNote(e.key, h),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: S.t('复制'),
+                                  icon: const Icon(Icons.copy),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _run(
+                                          () => Clipboard.setData(
+                                            ClipboardData(text: h.excerpt),
+                                          ),
+                                        ),
+                                ),
+                                IconButton(
+                                  tooltip: S.t('删除'),
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _run(
+                                          () => NovelHighlights.remove(
+                                            e.key,
+                                            h.id,
+                                          ),
+                                        ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ],
+                  ),
           ),
-        ],
+        ),
       ),
-      body: !hasEntries
-          ? Center(child: Text(S.t('还没有划线摘抄')))
-          : ListView(
-              children: [
-                for (final e in groups.entries) ...[
-                  if (e.value.isNotEmpty)
-                    ListTile(
-                      title: Text(
-                        _title(e.key, e.value),
-                        style: Theme.of(context).textTheme.titleLarge,
-                      ),
-                    ),
-                  for (final h in e.value)
-                    ListTile(
-                      title: Text(h.excerpt),
-                      subtitle: Text(
-                        h.note.isEmpty
-                            ? h.chapterTitle
-                            : '${h.chapterTitle}\n${S.f('笔记：{}', [h.note])}',
-                      ),
-                      isThreeLine: h.note.isNotEmpty,
-                      onTap: _busy ? null : () => _editNote(e.key, h),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: S.t('复制'),
-                            icon: const Icon(Icons.copy),
-                            onPressed: _busy
-                                ? null
-                                : () => _run(
-                                    () => Clipboard.setData(
-                                      ClipboardData(text: h.excerpt),
-                                    ),
-                                  ),
-                          ),
-                          IconButton(
-                            tooltip: S.t('删除'),
-                            icon: const Icon(Icons.delete_outline),
-                            onPressed: _busy
-                                ? null
-                                : () => _run(
-                                    () => NovelHighlights.remove(e.key, h.id),
-                                  ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ],
-            ),
     );
   }
 }

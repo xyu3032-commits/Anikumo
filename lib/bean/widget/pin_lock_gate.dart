@@ -96,6 +96,8 @@ class _PinLockGateState extends State<PinLockGate>
             graceMinutes: PrivacyGate.graceMinutes,
           )) {
         PinLock.unlockedThisSession = false;
+        // B387 (#14): relock clears widget/shortcut residue.
+        PrivacySpace.notifyVisibilityChanged();
         setState(() => _entered = '');
         if (_biometricOffered) _tryBiometric();
       }
@@ -106,6 +108,7 @@ class _PinLockGateState extends State<PinLockGate>
   Future<void> _tryBiometric() async {
     if (await PrivacyGate.authenticate() && mounted) {
       PinLock.unlockedThisSession = true;
+      PrivacySpace.notifyVisibilityChanged();
       setState(() => _entered = '');
     }
   }
@@ -123,6 +126,7 @@ class _PinLockGateState extends State<PinLockGate>
     if (next.length >= 4 && PinLock.verify(next)) {
       PinLock.registerSuccess();
       PinLock.unlockedThisSession = true;
+      PrivacySpace.notifyVisibilityChanged();
       setState(() => _entered = '');
     } else if (next.length >= 6) {
       // Definitive wrong entry: count it toward lockout.

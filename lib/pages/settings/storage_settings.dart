@@ -12,6 +12,7 @@ import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/pages/liuguang/film_widgets.dart';
 import 'package:anikumo/pages/manga/manga_downloads_page.dart';
 import 'package:anikumo/pages/settings/large_files_page.dart';
+import 'package:anikumo/pages/settings/work_storage_page.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
@@ -310,6 +311,19 @@ class _StorageSettingsPageState extends State<StorageSettingsPage> {
                       onPressed: (_) => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => const LargeFilesPage(),
+                        ),
+                      ),
+                    ),
+                    // B391 (#13): per-work ranking + suggestions.
+                    SettingsTile(
+                      leading: AnikumoIcons.pie_chart_rounded,
+                      title: Text(S.t('按作品占用排行')),
+                      description: Text(
+                        S.t('动漫、漫画、影视下载按作品排行，标出建议清理的大占用'),
+                      ),
+                      onPressed: (_) => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const WorkStoragePage(),
                         ),
                       ),
                     ),

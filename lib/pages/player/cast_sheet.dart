@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/cast_dlna.dart';
 import 'package:anikumo/utils/format.dart';
@@ -35,17 +36,23 @@ Future<void> showCastSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetContext) => _CastSheet(
-      videoUrl: videoUrl,
-      title: title,
-      startPosition: startPosition,
-      episodeCount: episodeCount,
-      currentEpisode: currentEpisode,
-      onSelectEpisode: onSelectEpisode,
-      danmakuOn: danmakuOn,
-      onToggleDanmaku: onToggleDanmaku,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _CastSheet(
+        videoUrl: videoUrl,
+        title: title,
+        startPosition: startPosition,
+        episodeCount: episodeCount,
+        currentEpisode: currentEpisode,
+        onSelectEpisode: onSelectEpisode,
+        danmakuOn: danmakuOn,
+        onToggleDanmaku: onToggleDanmaku,
+      ),
     ),
   );
 }
@@ -309,62 +316,70 @@ class _CastSheetState extends State<_CastSheet> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(S.t('远程投屏'), style: theme.textTheme.titleMedium),
-                const Spacer(),
-                if (active == null)
-                  IconButton(
-                    tooltip: S.t('重新搜索'),
-                    onPressed: _startSearch,
-                    icon: const Icon(AnikumoIcons.refresh_rounded),
-                  ),
-              ],
-            ),
-            Text(
-              S.t('仅支持 DLNA 设备，电视与手机需在同一局域网'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (active != null)
-              _controlView(context, active)
-            else if (_devices.isEmpty)
-              _emptyView(context)
-            else
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
+                Row(
                   children: [
-                    for (final device in _devices)
-                      ListTile(
-                        leading: const Icon(AnikumoIcons.cast_connected),
-                        title: Text(
-                          device.info.friendlyName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        subtitle: Text(_deviceTypeName(device.info.deviceType)),
-                        trailing: _busy
-                            ? const SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : null,
-                        onTap: _busy ? null : () => _castTo(device),
+                    Text(S.t('远程投屏'), style: theme.textTheme.titleMedium),
+                    const Spacer(),
+                    if (active == null)
+                      IconButton(
+                        tooltip: S.t('重新搜索'),
+                        onPressed: _startSearch,
+                        icon: const Icon(AnikumoIcons.refresh_rounded),
                       ),
                   ],
                 ),
-              ),
-          ],
+                Text(
+                  S.t('仅支持 DLNA 设备，电视与手机需在同一局域网'),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (active != null)
+                  _controlView(context, active)
+                else if (_devices.isEmpty)
+                  _emptyView(context)
+                else
+                  ListView(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    children: [
+                      for (final device in _devices)
+                        ListTile(
+                          leading: const Icon(AnikumoIcons.cast_connected),
+                          title: Text(
+                            device.info.friendlyName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          subtitle: Text(
+                            _deviceTypeName(device.info.deviceType),
+                          ),
+                          trailing: _busy
+                              ? const SizedBox(
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : null,
+                          onTap: _busy ? null : () => _castTo(device),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

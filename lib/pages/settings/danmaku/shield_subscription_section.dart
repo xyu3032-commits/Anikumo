@@ -5,6 +5,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/content_section.dart';
 import 'package:anikumo/services/danmaku/shield_word_subscription.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/utils/user_url_guard.dart';
 
 /// B325 #12: manage user-pasted shield word list subscriptions.
 /// No preset sources are offered; the user supplies every URL.
@@ -41,6 +42,12 @@ class _ShieldSubscriptionSectionState extends State<ShieldSubscriptionSection> {
   Future<void> _add() async {
     final url = _urlController.text.trim();
     if (url.isEmpty) return;
+    // B389: name the credential case explicitly; the
+    // store refuses user:pass@ URLs (see add()).
+    if ((Uri.tryParse(url)?.userInfo ?? '').isNotEmpty) {
+      AnikumoDialog.showToast(message: S.t('地址不能包含账号密码，请去掉 @ 前的部分'));
+      return;
+    }
     final added = await _store.add(url);
     if (!mounted) return;
     if (!added) {
@@ -48,7 +55,9 @@ class _ShieldSubscriptionSectionState extends State<ShieldSubscriptionSection> {
       return;
     }
     _urlController.clear();
-    await _refresh(url);
+    // B396 (#10): refresh the normalized address the
+    // store actually saved, not the raw typing.
+    await _refresh(normalizeUserHttpUrl(url) ?? url);
   }
 
   Future<void> _refresh(String url) async {
@@ -81,7 +90,9 @@ class _ShieldSubscriptionSectionState extends State<ShieldSubscriptionSection> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            S.t('粘贴你自己的词库地址（每行一词或 JSON 数组），订阅的词会合并进屏蔽过滤。应用不内置任何订阅源。'),
+            S.t(
+              '粘贴你自己的词库地址（每行一词或 JSON 数组），订阅的词会合并进屏蔽过滤。词库里也可以用 /正则/ 格式，写错的正则会被跳过。地址不能带账号密码。应用不内置任何订阅源。',
+            ),
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),

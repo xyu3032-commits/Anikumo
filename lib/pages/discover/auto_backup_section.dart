@@ -8,6 +8,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
+import 'package:anikumo/utils/date_time.dart';
 
 /// B354 (#22): scheduled-backup settings + version list.
 class AutoBackupSection extends StatefulWidget {
@@ -36,6 +37,7 @@ class _AutoBackupSectionState extends State<AutoBackupSection> {
     widget.onBusyChanged?.call(busy);
   }
   List<File> _versions = const [];
+  List<File> _manualVersions = const [];
 
   @override
   void initState() {
@@ -44,7 +46,26 @@ class _AutoBackupSectionState extends State<AutoBackupSection> {
   }
   Future<void> _reload() async {
     final versions = await AutoBackupService.listBackups();
-    if (mounted) setState(() => _versions = versions);
+    final manual = await AutoBackupService.listManualBackups();
+    if (mounted) {
+      setState(() {
+        _versions = versions;
+        _manualVersions = manual;
+      });
+    }
+  }
+
+  Future<void> _saveManual() async {
+    if (_effectiveBusy) return;
+    _setBusy(true);
+    final done = await AutoBackupService.saveManualBackup();
+    await _reload();
+    _setBusy(false);
+    if (!mounted) return;
+    AnikumoDialog.showToast(
+      context: context,
+      message: done ? S.t('备份已保存') : S.t('导出失败，请稍后重试'),
+    );
   }
   Future<void> _setPassword() async {
     final first = TextEditingController();
@@ -124,6 +145,7 @@ class _AutoBackupSectionState extends State<AutoBackupSection> {
     final name = file.uri.pathSegments.last;
     final stamp = name
         .replaceFirst('auto-backup-', '')
+        .replaceFirst('manual-backup-', '')
         .replaceAll('.json.enc', '')
         .replaceAll('.json', '');
     final encrypted = name.endsWith('.enc');
@@ -232,6 +254,20 @@ class _AutoBackupSectionState extends State<AutoBackupSection> {
                 onPressed: _effectiveBusy ? null : _runNow,
                 child: Text(S.t('立即备份一次')),
               ),
+              _intDropdown(
+                S.t('手动备份保留'),
+                AutoBackupService.effectiveKeepCount(
+                  readSettingOrDefault(SettingsKeys.backupRotationKeepCount),
+                ),
+                {
+                  for (final n in [1, 3, 5, 10, 20]) n: S.f('{} 份', [n]),
+                },
+                SettingsKeys.backupRotationKeepCount,
+              ),
+              TextButton(
+                onPressed: _effectiveBusy ? null : _saveManual,
+                child: Text(S.t('保存手动备份（自动轮换）')),
+              ),
             ],
           ),
           Row(
@@ -255,12 +291,15 @@ class _AutoBackupSectionState extends State<AutoBackupSection> {
             ),
           if (encrypted && !hasPassword)
             Text(S.t('未设置密码时自动备份会跳过，不会存明文。'), style: small),
-          if (readSettingOrDefault(SettingsKeys.lastAutoBackupMs) > 0)
+          if (formatLastSyncMs(
+                readSettingOrDefault(SettingsKeys.lastAutoBackupMs),
+              ) !=
+              null)
             Text(
               S.f('上次自动备份：{}', [
-                DateTime.fromMillisecondsSinceEpoch(
+                formatLastSyncMs(
                   readSettingOrDefault(SettingsKeys.lastAutoBackupMs),
-                ).toString().substring(0, 16),
+                ),
               ]),
               style: theme.textTheme.bodySmall,
             ),
@@ -268,6 +307,52 @@ class _AutoBackupSectionState extends State<AutoBackupSection> {
             const SizedBox(height: 8),
             Text(S.t('备份版本'), style: theme.textTheme.titleSmall),
             for (final file in _versions)
+              Row(
+                children: [
+                  Expanded(child: Text(_versionLabel(file), style: small)),
+                  TextButton(
+                    onPressed: _effectiveBusy
+                        ? null
+                        : () async {
+                            final ctx = context;
+                            _setBusy(true);
+                            try {
+                              await widget.onRestoreBytes(
+                                await file.readAsBytes(),
+                              );
+                            } catch (_) {
+                              if (ctx.mounted) {
+                                AnikumoDialog.showToast(
+                                  context: ctx,
+                                  message: S.t('导入失败，请稍后重试'),
+                                );
+                              }
+                            } finally {
+                              _setBusy(false);
+                            }
+                          },
+                    child: Text(S.t('恢复')),
+                  ),
+                  TextButton(
+                    onPressed: _effectiveBusy
+                        ? null
+                        : () async {
+                            _setBusy(true);
+                            try {
+                              await file.delete();
+                            } catch (_) {}
+                            await _reload();
+                            _setBusy(false);
+                          },
+                    child: Text(S.t('删除')),
+                  ),
+                ],
+              ),
+          ],
+          if (_manualVersions.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(S.t('手动备份（轮换）'), style: theme.textTheme.titleSmall),
+            for (final file in _manualVersions)
               Row(
                 children: [
                   Expanded(child: Text(_versionLabel(file), style: small)),

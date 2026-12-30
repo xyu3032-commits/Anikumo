@@ -9,6 +9,7 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/notifications/notification_inbox.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/sync/webdav.dart';
+import 'package:anikumo/utils/date_time.dart';
 
 /// Batch 287 (#3): scheduled encrypted cloud backups.
 ///
@@ -58,7 +59,10 @@ abstract final class CloudBackupService {
     if (!hasPassword) return CloudBackupDecision.passwordMissing;
     // B348: zero/corrupt interval = upload on every launch.
     final days = intervalDays < 1 ? 1 : intervalDays;
-    if (lastMs > 0 && nowMs - lastMs < days * Duration.millisecondsPerDay) {
+    // B387 (low): dirty/future stamp = never uploaded.
+    final saneLastMs = saneLastSyncMs(lastMs, nowMs: nowMs);
+    if (saneLastMs != null &&
+        nowMs - saneLastMs < days * Duration.millisecondsPerDay) {
       return CloudBackupDecision.notDue;
     }
     return CloudBackupDecision.run;

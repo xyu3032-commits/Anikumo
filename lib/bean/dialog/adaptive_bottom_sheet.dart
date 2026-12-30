@@ -5,6 +5,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 
+import 'package:anikumo/services/ui/immersive_home.dart';
+
 BoxConstraints _adaptiveBottomSheetConstraints(
   BuildContext context, {
   required double maxHeightFactor,
@@ -13,18 +15,17 @@ BoxConstraints _adaptiveBottomSheetConstraints(
   final size = MediaQuery.sizeOf(context);
   final isLandscape = size.width > size.height;
   final useFullWidth = !isLandscape && size.width < 600;
-  final maxWidth =
-      useFullWidth ? size.width : math.min(size.width * 0.72, 640.0);
+  final maxWidth = useFullWidth
+      ? size.width
+      : math.min(size.width * 0.72, 640.0);
   final useExpandedLandscapeHeight = isLandscape && size.height < 600;
-  final maxHeight = size.height *
+  final maxHeight =
+      size.height *
       (useExpandedLandscapeHeight
           ? compactLandscapeMaxHeightFactor
           : maxHeightFactor);
 
-  return BoxConstraints(
-    maxWidth: maxWidth,
-    maxHeight: maxHeight,
-  );
+  return BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight);
 }
 
 const ShapeBorder _materialSheetShape = RoundedRectangleBorder(
@@ -46,6 +47,7 @@ Future<T?> showAdaptiveBottomSheet<T>({
   double compactLandscapeMaxHeightFactor = 0.9,
   bool useRootNavigator = false,
   RouteSettings? routeSettings,
+  bool immersive = false,
 }) {
   return showModalBottomSheet<T>(
     context: context,
@@ -68,15 +70,22 @@ Future<T?> showAdaptiveBottomSheet<T>({
         ? AnimationStyle.noAnimation
         : _materialSheetAnimationStyle,
     builder: (context) => _MaterialSheetSurface(
-      child: Builder(builder: builder),
+      immersive: immersive,
+      child: immersive
+          ? Theme(
+              data: immersiveHomeTheme(Theme.of(context)),
+              child: Builder(builder: builder),
+            )
+          : Builder(builder: builder),
     ),
   );
 }
 
 class _MaterialSheetSurface extends StatefulWidget {
-  const _MaterialSheetSurface({required this.child});
+  const _MaterialSheetSurface({required this.child, this.immersive = false});
 
   final Widget child;
+  final bool immersive;
 
   @override
   State<_MaterialSheetSurface> createState() => _MaterialSheetSurfaceState();
@@ -97,17 +106,19 @@ class _MaterialSheetSurfaceState extends State<_MaterialSheetSurface>
       _started = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || MediaQuery.disableAnimationsOf(context)) return;
-        _entrance.animateWith(SpringSimulation(
-          SpringDescription.withDampingRatio(
-            mass: 1,
-            stiffness: 380,
-            ratio: 0.8,
+        _entrance.animateWith(
+          SpringSimulation(
+            SpringDescription.withDampingRatio(
+              mass: 1,
+              stiffness: 380,
+              ratio: 0.8,
+            ),
+            0,
+            1,
+            0,
+            snapToEnd: false,
           ),
-          0,
-          1,
-          0,
-          snapToEnd: false,
-        ));
+        );
       });
     }
   }
@@ -123,16 +134,16 @@ class _MaterialSheetSurfaceState extends State<_MaterialSheetSurface>
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
 
-    final background = colors.surface;
+    final background = widget.immersive
+        ? ImmersivePalette.soft
+        : colors.surface;
     final surface = Material(
       color: background,
       elevation: 0,
       shape: _materialSheetShape,
       clipBehavior: Clip.antiAlias,
       child: Theme(
-        data: theme.copyWith(
-          scaffoldBackgroundColor: Colors.transparent,
-        ),
+        data: theme.copyWith(scaffoldBackgroundColor: Colors.transparent),
         child: SafeArea(
           top: false,
           child: Column(
@@ -140,8 +151,9 @@ class _MaterialSheetSurfaceState extends State<_MaterialSheetSurface>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Semantics(
-                label:
-                    MaterialLocalizations.of(context).modalBarrierDismissLabel,
+                label: MaterialLocalizations.of(
+                  context,
+                ).modalBarrierDismissLabel,
                 onDismiss: () => Navigator.of(context).maybePop(),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(vertical: 16),

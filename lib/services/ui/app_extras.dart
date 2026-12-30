@@ -21,6 +21,17 @@ import 'package:anikumo/services/storage/storage.dart';
 /// Night window for the scheduled dark mode: 21:00 → 06:00.
 bool isScheduledDark(DateTime now) => now.hour >= 21 || now.hour < 6;
 
+/// B379 （中）: when the scheduled-dark window next flips
+/// (06:00 or 21:00), so the app can re-theme at the
+/// boundary instead of whenever it next rebuilds.
+DateTime nextScheduledDarkBoundary(DateTime now) {
+  final today6 = DateTime(now.year, now.month, now.day, 6);
+  final today21 = DateTime(now.year, now.month, now.day, 21);
+  if (now.isBefore(today6)) return today6;
+  if (now.isBefore(today21)) return today21;
+  return DateTime(now.year, now.month, now.day + 1, 6);
+}
+
 // ── Per-anime playback speed (G6) ────────────────────────────
 
 class PerAnimePlayStore {

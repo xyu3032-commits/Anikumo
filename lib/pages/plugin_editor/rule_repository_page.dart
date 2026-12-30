@@ -2,8 +2,10 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
+import 'package:anikumo/pages/plugin_editor/rule_import_validation_dialog.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
+import 'package:anikumo/services/plugin/rule_import_validation.dart';
 import 'package:anikumo/services/plugin/rule_repository.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/error_message.dart';
@@ -148,8 +150,25 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
       if (!mounted) return;
       setState(() => _progress = S.f('已下载 {}/{}', [done, names.length]));
     }
-    if (plugins.isNotEmpty) {
-      await widget.controller.updatePlugins(plugins);
+    // B396 (#13): repository batch import goes through
+    // the same validation as paste/file — no bypass.
+    final validation = validateRuleImportBatch(
+      plugins,
+      installed: widget.controller.pluginList,
+    );
+    if (plugins.isNotEmpty &&
+        (!mounted ||
+            !await confirmRuleImportValidation(context, validation))) {
+      if (mounted) {
+        setState(() {
+          _importing = false;
+          _progress = '';
+        });
+      }
+      return;
+    }
+    if (validation.accepted.isNotEmpty) {
+      await widget.controller.updatePlugins(validation.accepted);
     }
     if (!mounted) return;
     setState(() {
@@ -157,15 +176,22 @@ class _RuleRepositoryPageState extends State<RuleRepositoryPage> {
       _progress = '';
       _selected.clear();
     });
-    AnikumoDialog.showToast(
-      message: failures.isEmpty
-          ? S.f('已导入 {} 条规则', [plugins.length])
-          : S.f('已导入 {} 条，失败 {} 条（{}）', [
-              plugins.length,
-              failures.length,
-              failures.take(3).join('、'),
-            ]),
-    );
+    if (failures.isEmpty) {
+      showRuleImportSummary(
+        context,
+        imported: validation.accepted.length,
+        duplicates: validation.skippedCount,
+        failures: 0,
+      );
+    } else {
+      AnikumoDialog.showToast(
+        message: S.f('已导入 {} 条，失败 {} 条（{}）', [
+          validation.accepted.length,
+          failures.length + validation.skippedCount,
+          failures.take(3).join('、'),
+        ]),
+      );
+    }
   }
 
   @override

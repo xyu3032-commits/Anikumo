@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:flutter/material.dart';
+import 'package:anikumo/navigation.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/bean/theme/violet_glass.dart';
 import 'package:anikumo/services/ui/capsule_dock.dart';
@@ -127,7 +128,7 @@ class MangaMainPage extends StatefulWidget {
 final mangaTabSwitchRequest = ValueNotifier<int>(-1);
 
 class _MangaMainPageState extends State<MangaMainPage>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, RouteAware {
   int _index = 0;
 
   /// Batch 22: tabs mount lazily — building all five tabs on
@@ -189,8 +190,26 @@ class _MangaMainPageState extends State<MangaMainPage>
     );
   }
 
+  // B379 （中）: returning from a detail / reader route
+  // rebuilds the shell so the home tab re-reads the
+  // continue-reading progress it loads in build.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<void>) {
+      rootRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPopNext() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    rootRouteObserver.unsubscribe(this);
     _updatePromptTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     mangaTabSwitchRequest.removeListener(_onTabSwitchRequest);

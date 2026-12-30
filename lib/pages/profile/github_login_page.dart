@@ -8,6 +8,7 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/profile/github_sync.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 258: GitHub sign-in lives on ONE in-app page —
 /// the device code sits in a banner over GitHub's own
@@ -113,67 +114,85 @@ class _GithubLoginPageState extends State<GithubLoginPage>
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    // B378: pushed full-screen — immersive shell (B377
+    // shape); captured theme is the immersive one. The
+    // embedded GitHub page keeps its own colours.
+    final theme = immersiveHomeTheme(Theme.of(context));
     final code = _code;
-    return Scaffold(
-      appBar: AppBar(title: Text(S.t('GitHub 登录'))),
-      body: Column(
-        children: [
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  Text(_error!),
-                  const SizedBox(height: 12),
-                  FilledButton(onPressed: _start, child: Text(S.t('重新获取登录码'))),
-                ],
-              ),
-            )
-          else if (code == null)
-            const Expanded(child: Center(child: CircularProgressIndicator()))
-          else ...[
-            Container(
-              width: double.infinity,
-              color: theme.colorScheme.surfaceContainerHighest,
-              padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          S.t('在下方 GitHub 页面输入这串码并授权，完成后自动登录：'),
-                          style: theme.textTheme.bodySmall,
-                        ),
-                        SelectableText(
-                          code.userCode,
-                          style: theme.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 3,
-                          ),
-                        ),
-                      ],
-                    ),
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: ImmersivePalette.background,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(S.t('GitHub 登录')),
+        ),
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    children: [
+                      Text(_error!),
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        onPressed: _start,
+                        child: Text(S.t('重新获取登录码')),
+                      ),
+                    ],
                   ),
-                  IconButton(
-                    tooltip: S.t('复制登录码'),
-                    icon: const Icon(AnikumoIcons.content_copy_rounded),
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: code.userCode));
-                      AnikumoDialog.showToast(
-                        context: context,
-                        message: S.t('登录码已复制'),
-                      );
-                    },
+                )
+              else if (code == null)
+                const Expanded(
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else ...[
+                Container(
+                  width: double.infinity,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              S.t('在下方 GitHub 页面输入这串码并授权，完成后自动登录：'),
+                              style: theme.textTheme.bodySmall,
+                            ),
+                            SelectableText(
+                              code.userCode,
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                fontWeight: FontWeight.w900,
+                                letterSpacing: 3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: S.t('复制登录码'),
+                        icon: const Icon(AnikumoIcons.content_copy_rounded),
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: code.userCode));
+                          AnikumoDialog.showToast(
+                            context: context,
+                            message: S.t('登录码已复制'),
+                          );
+                        },
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            Expanded(child: _webView!.build(context)),
-          ],
-        ],
+                ),
+                Expanded(child: _webView!.build(context)),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

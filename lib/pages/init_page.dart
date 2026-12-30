@@ -7,6 +7,7 @@ import 'package:anikumo/services/sync/bangumi_sync_service.dart';
 import 'package:anikumo/services/sync/danmaku_shield_sync_service.dart';
 import 'package:anikumo/services/sync/webdav.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/ui/startup_page.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/pages/collect/collect_controller.dart';
@@ -32,6 +33,7 @@ import 'package:anikumo/services/social/person_follows.dart';
 import 'package:anikumo/services/anime/finale_reminder.dart';
 import 'package:anikumo/services/social/birthday_reminders.dart';
 import 'package:anikumo/services/anime/season_review.dart';
+import 'package:anikumo/services/stats/watch_goal_weekly.dart';
 import 'package:anikumo/services/stats/weekly_digest.dart';
 import 'package:anikumo/services/collect/auto_archive.dart';
 import 'package:anikumo/services/player/resume_prompt.dart';
@@ -39,6 +41,7 @@ import 'package:anikumo/services/storage/library_housekeeping.dart';
 import 'package:anikumo/services/update/startup_update_check.dart';
 import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 
 class InitPage extends StatefulWidget {
   const InitPage({
@@ -141,6 +144,11 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
     // through one merged scheduler instead of ~17 timers.
     // Each service still self-gates on its toggle and its
     // own throttle stamp, as before.
+    // B387 (#7/#14): guest/lock flips republish widgets
+    // and shortcuts immediately, clearing residue.
+    PrivacySpace.onVisibilityChanged = () {
+      unawaited(HomeWidgetPublisher.refreshForPrivacyChange());
+    };
     _scheduleDeferredHooks([
       // Batch 285 (#12): resume prompt, once the shell is up.
       (8, ResumePromptService.maybeShow),
@@ -154,6 +162,8 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
       (15, () => AutoBackupService.runIfDue()),
       // B355 (#25/#27): weekly digest + birthday checks.
       (16, () => WeeklyDigestService.checkAndNotify()),
+      // B394 (#30): weekly watch-goal report push.
+      (17, () => WatchGoalWeeklyReport.checkAndNotify()),
       (17, () => BirthdayReminderStore.checkAndNotify()),
       // B364 (#63): season-review prompt.
       (18, () => SeasonReviewStore.checkAndPrompt()),
@@ -171,12 +181,17 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
       (24, LibraryHousekeeping.runStartupChecks),
       // Batch 284 (#32): home-screen calendar widget.
       (26, HomeWidgetPublisher.publishCalendar),
+      // B384 (#21): today-updates widget.
+      (27, HomeWidgetPublisher.publishUpdates),
+      // B392 (#20): favorites shortcut widget.
+      (29, HomeWidgetPublisher.publishFavorites),
       // Batch 287 (#3): scheduled encrypted cloud backup.
       (28, () => CloudBackupService.runIfDue()),
       // B374 (#35): daily update digest.
       (30, () => DailyDigest.checkAndNotify()),
     ]);
-    context.navigate(GStorage.getSetting(SettingsKeys.defaultStartupPage));
+    // B379 （高5): single startup-page source.
+    context.navigate(StartupPage.resolve());
   }
 
   /// B376: merged deferred-hook scheduler. One timer chain
@@ -455,6 +470,7 @@ class _InitPageState extends State<InitPage> with WidgetsBindingObserver {
     // dedupes unchanged state.
     if (state == AppLifecycleState.resumed) {
       unawaited(HomeWidgetPublisher.publishContinue());
+      unawaited(HomeWidgetPublisher.publishFavorites());
     }
   }
 

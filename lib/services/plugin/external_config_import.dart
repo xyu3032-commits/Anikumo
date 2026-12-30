@@ -53,47 +53,54 @@ bool isExternalSiteConfig(Object? json) {
   return json is Map && json['sites'] is List;
 }
 
-ExternalSiteConversion convertExternalSiteConfig(
-  Map<dynamic, dynamic> config,
-) {
+ExternalSiteConversion convertExternalSiteConfig(Map<dynamic, dynamic> config) {
   final plugins = <Plugin>[];
   final skipped = <String>[];
   final sites = config['sites'];
   if (sites is! List) {
-    return ExternalSiteConversion(
-      plugins: [],
-      skipped: [S.t('配置缺少源列表')],
-    );
+    return ExternalSiteConversion(plugins: [], skipped: [S.t('配置缺少源列表')]);
   }
   for (final raw in sites) {
-    if (raw is! Map) {
-      skipped.add(S.t('一条源记录格式不对（不是 JSON 对象），已跳过'));
-      continue;
-    }
-    final site = raw.map((key, value) => MapEntry(key.toString(), value));
-    final name = (site['name'] as String? ?? '').trim();
-    final api = (site['api'] as String? ?? '').trim();
-    final label = name.isEmpty ? S.t('（未命名）') : name;
-    if (name.isEmpty || api.isEmpty) {
-      skipped.add(S.f('源「{}」缺少名称或接口地址，已跳过', [label]));
-      continue;
-    }
-    final type = site['type'];
-    final typeValue = type is num ? type.toInt() : int.tryParse('$type');
-    switch (typeValue) {
-      case 1:
-        plugins.add(_jsonApiPlugin(name: name, api: api, site: site));
-      case 0:
-        skipped.add(S.f('源「{}」是 XML 接口，暂只支持 JSON 接口，已跳过', [name]));
-      case 3:
-        skipped.add(S.f('源「{}」是脚本类源，需要专门的运行环境，暂不支持，已跳过', [name]));
-      case 4:
-        skipped.add(S.f('源「{}」是远程源，暂不支持，已跳过', [name]));
-      default:
-        skipped.add(S.f('源「{}」的类型（{}）无法识别，已跳过', [name, type]));
+    // B379: per-entry isolation — a site whose fields have
+    // unexpected types (name as a number, header as a list…)
+    // is skipped with a note instead of throwing out of the
+    // whole conversion and losing every other site.
+    try {
+      _convertSite(raw, plugins, skipped);
+    } catch (_) {
+      skipped.add(S.t('一条源记录格式不对，已跳过，其余源不受影响'));
     }
   }
   return ExternalSiteConversion(plugins: plugins, skipped: skipped);
+}
+
+void _convertSite(Object? raw, List<Plugin> plugins, List<String> skipped) {
+  if (raw is! Map) {
+    skipped.add(S.t('一条源记录格式不对（不是 JSON 对象），已跳过'));
+    return;
+  }
+  final site = raw.map((key, value) => MapEntry(key.toString(), value));
+  final name = (site['name']?.toString() ?? '').trim();
+  final api = (site['api']?.toString() ?? '').trim();
+  final label = name.isEmpty ? S.t('（未命名）') : name;
+  if (name.isEmpty || api.isEmpty) {
+    skipped.add(S.f('源「{}」缺少名称或接口地址，已跳过', [label]));
+    return;
+  }
+  final type = site['type'];
+  final typeValue = type is num ? type.toInt() : int.tryParse('$type');
+  switch (typeValue) {
+    case 1:
+      plugins.add(_jsonApiPlugin(name: name, api: api, site: site));
+    case 0:
+      skipped.add(S.f('源「{}」是 XML 接口，暂只支持 JSON 接口，已跳过', [name]));
+    case 3:
+      skipped.add(S.f('源「{}」是脚本类源，需要专门的运行环境，暂不支持，已跳过', [name]));
+    case 4:
+      skipped.add(S.f('源「{}」是远程源，暂不支持，已跳过', [name]));
+    default:
+      skipped.add(S.f('源「{}」的类型（{}）无法识别，已跳过', [name, type]));
+  }
 }
 
 Plugin _jsonApiPlugin({

@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/liuguang/tmdb_enrich.dart';
+import 'package:anikumo/services/local_media/custom_poster_source.dart';
 import 'package:anikumo/services/local_media/local_video_library.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/async_serial_queue.dart';
@@ -223,7 +224,7 @@ List<LocalPosterGroup> groupLocalPosters(Iterable<LocalVideoEntry> entries) {
   ]..sort((a, b) => compareNaturalNames(a.title, b.title));
 }
 
-enum LocalPosterSource { bangumi, tmdb }
+enum LocalPosterSource { bangumi, tmdb, custom }
 
 class LocalPosterMatch {
   const LocalPosterMatch({
@@ -353,7 +354,7 @@ LocalPosterMatch? chooseLocalPoster(
 }
 
 Future<List<LocalPosterMatch>> searchLocalPosters(String query) async {
-  final (bangumi, tmdb) = await (
+  final (bangumi, tmdb, custom) = await (
     BangumiApi.bangumiSearch(
       query,
       limit: 12,
@@ -361,8 +362,12 @@ Future<List<LocalPosterMatch>> searchLocalPosters(String query) async {
     TmdbEnrichService.instance
         .searchWorks(query)
         .timeout(const Duration(seconds: 10), onTimeout: () => const []),
+    // B391 (#11): user-filled scrape source, empty when unset.
+    CustomPosterSource.search(query)
+        .timeout(const Duration(seconds: 10), onTimeout: () => const []),
   ).wait;
   return [
+    ...custom,
     for (final work in bangumi?.items ?? [])
       LocalPosterMatch(
         source: LocalPosterSource.bangumi,

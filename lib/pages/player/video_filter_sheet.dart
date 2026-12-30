@@ -5,6 +5,7 @@ import 'package:anikumo/bean/settings/settings_dropdown_tile.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/player/player_enhance.dart';
 import 'package:anikumo/services/player/video_filters.dart';
 
@@ -17,9 +18,14 @@ Future<void> showVideoFilterSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
-    builder: (sheetContext) =>
-        _VideoFilterSheet(playerController: playerController),
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _VideoFilterSheet(playerController: playerController),
+    ),
   );
 }
 

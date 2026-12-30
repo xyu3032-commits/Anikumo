@@ -12,6 +12,7 @@ import 'package:anikumo/pages/settings/low_memory_mode_settings.dart';
 import 'package:anikumo/pages/settings/player_extras_settings.dart';
 import 'package:anikumo/pages/settings/watch_env_settings_section.dart';
 import 'package:anikumo/pages/settings/voice_battery_settings_section.dart';
+import 'package:anikumo/pages/settings/voice_phrases_section.dart';
 import 'package:anikumo/pages/settings/display_enhance_settings_section.dart';
 import 'package:anikumo/pages/player/video_filter_sheet.dart';
 import 'package:anikumo/pages/settings/tv_dlna_settings.dart';
@@ -138,9 +139,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
     playbackStallFailover = GStorage.getSetting<bool>(
       SettingsKeys.playbackStallFailover,
     );
-    focusModeEnabled = GStorage.getSetting<bool>(
-      SettingsKeys.focusModeEnabled,
-    );
+    focusModeEnabled = GStorage.getSetting<bool>(SettingsKeys.focusModeEnabled);
     focusModeGoalMinutes = GStorage.getSetting<int>(
       SettingsKeys.focusModeGoalMinutes,
     );
@@ -613,6 +612,50 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                   description: Text(S.t('竖向滑动调节音量和亮度')),
                   initialValue: brightnessVolumeGesture,
                 ),
+              if (!isDesktop())
+                SettingsTile.switchTile(
+                  leading: AnikumoIcons.swipe_vertical_rounded,
+                  onToggle: (value) async {
+                    await GStorage.putSetting<bool>(
+                      SettingsKeys.edgeSwipeEpisodeEnabled,
+                      value ??
+                          !GStorage.getSetting(
+                            SettingsKeys.edgeSwipeEpisodeEnabled,
+                          ),
+                    );
+                    setState(() {});
+                  },
+                  title: Text(S.t('边缘滑动切集')),
+                  description: Text(S.t('从屏幕左右边缘内侧向内滑动切换上下集，不影响系统返回手势')),
+                  initialValue: GStorage.getSetting(
+                    SettingsKeys.edgeSwipeEpisodeEnabled,
+                  ),
+                ),
+              // B395 (#38): edge-swipe sensitivity.
+              if (!isDesktop() &&
+                  GStorage.getSetting(
+                    SettingsKeys.edgeSwipeEpisodeEnabled,
+                  ))
+                SettingsSliderTile(
+                  leading: AnikumoIcons.swipe_vertical_rounded,
+                  title: Text(S.t('边缘滑动灵敏度')),
+                  description: Text(S.t('越大触发区越宽、需要的滑动距离越短')),
+                  value: GStorage.getSetting(
+                    SettingsKeys.edgeSwipeSensitivity,
+                  ).clamp(0.5, 2.0),
+                  min: 0.5,
+                  max: 2.0,
+                  divisions: 6,
+                  valueLabel:
+                      '${GStorage.getSetting(SettingsKeys.edgeSwipeSensitivity).toStringAsFixed(2)}x',
+                  onChanged: (value) async {
+                    await GStorage.putSetting<double>(
+                      SettingsKeys.edgeSwipeSensitivity,
+                      double.parse(value.toStringAsFixed(2)),
+                    );
+                    setState(() {});
+                  },
+                ),
               // Batch 273 (#54): double-tap action choice.
               SettingsDropdownTile<String>(
                 leading: AnikumoIcons.swipe_vertical_rounded,
@@ -650,6 +693,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
             ],
           ),
           const VoiceBatterySettingsSection(),
+          const VoicePhrasesSection(),
           SettingsSection(
             title: Text(S.t('播放增强')),
             tiles: [
@@ -727,9 +771,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
               SettingsDropdownTile<String>(
                 leading: AnikumoIcons.auto_awesome_rounded,
                 title: Text(S.t('跳过点学习')),
-                description: Text(
-                  S.t('手动快进跳过片头/片尾时记住该作品的跳过点，下集按此处理；可在时间点库清除'),
-                ),
+                description: Text(S.t('手动快进跳过片头/片尾时记住该作品的跳过点，下集按此处理；可在时间点库清除')),
                 value: readSettingOrDefault(SettingsKeys.skipLearnMode),
                 options: {
                   'off': S.t('关闭'),
@@ -750,9 +792,7 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                 title: Text(S.t('片头片尾时间点库')),
                 description: Text(S.t('查看/编辑你标记的每部作品跳过时间点，可导出导入')),
                 onPressed: (_) => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => const SkipLibraryPage(),
-                  ),
+                  MaterialPageRoute(builder: (_) => const SkipLibraryPage()),
                 ),
               ),
               SettingsTile.switchTile(
@@ -1084,12 +1124,12 @@ class _PlayerSettingsPageState extends State<PlayerSettingsPage> {
                   SubtitleFonts.selected.isEmpty
                       ? S.t('系统字体')
                       : SubtitleFonts.list()
-                            .where(
-                              (f) => f.family == SubtitleFonts.selected,
-                            )
-                            .map((f) => f.name)
-                            .firstOrNull ??
-                        S.t('系统字体'),
+                                .where(
+                                  (f) => f.family == SubtitleFonts.selected,
+                                )
+                                .map((f) => f.name)
+                                .firstOrNull ??
+                            S.t('系统字体'),
                 ),
                 onPressed: (_) async {
                   await showSubtitleFontDialog(context);

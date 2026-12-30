@@ -10,6 +10,7 @@ import 'package:anikumo/services/novel/novel_library.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/privacy/privacy_space.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
@@ -168,6 +169,40 @@ class _PrivacySpacePageState extends State<PrivacySpacePage> {
     ];
   }
 
+  /// B387 (#13): while disguised and locked, the landing
+  /// page itself wears the disguise name — opening the
+  /// plain-looking entry must not announce 隐私空间.
+  String get _pageTitle {
+    if (PrivacySpace.disguiseEnabled && !PrivacySpace.unlocked) {
+      final name = PrivacySpace.disguiseName;
+      return name.isEmpty ? S.t('数据管理') : name;
+    }
+    return S.t('隐私空间');
+  }
+
+  /// B387 (#13): turning the disguise OFF reveals the
+  /// entry, so it requires the space PIN (attempt-limited)
+  /// unless the space is already unlocked or no PIN is
+  /// set (nothing can be hidden yet then).
+  Future<bool> _confirmUndisguise() async {
+    if (!_state.hasPin || PrivacySpace.unlocked) return true;
+    final wait = PrivacySpace.pinLockRemainingSeconds();
+    if (wait > 0) {
+      _toast(S.f('PIN 输入错误次数过多，请 {} 秒后再试', [wait]));
+      return false;
+    }
+    final pin = await _askPin(S.t('输入 PIN 解锁'));
+    if (pin == null) return false;
+    if (await PrivacySpace.verifyPin(pin, unlock: false)) return true;
+    final waitAfter = PrivacySpace.pinLockRemainingSeconds();
+    _toast(
+      waitAfter > 0
+          ? S.f('PIN 输入错误次数过多，请 {} 秒后再试', [waitAfter])
+          : S.t('PIN 不正确'),
+    );
+    return false;
+  }
+
   @override
   Widget build(BuildContext context) {
     // B375: no privacy entry at all in guest mode.
@@ -179,9 +214,15 @@ class _PrivacySpacePageState extends State<PrivacySpacePage> {
           appBar: AppBar(
             backgroundColor: ImmersivePalette.background,
             foregroundColor: ImmersivePalette.ink,
-            title: Text(S.t('隐私空间')),
+            title: Text(_pageTitle),
           ),
-          body: Center(child: Text(S.t('访客模式下隐私空间已隐藏'))),
+          body: Center(
+            child: Text(
+              PrivacySpace.disguiseEnabled
+                  ? S.t('访客模式下此页面已隐藏')
+                  : S.t('访客模式下隐私空间已隐藏'),
+            ),
+          ),
         ),
       );
     }
@@ -197,17 +238,90 @@ class _PrivacySpacePageState extends State<PrivacySpacePage> {
           appBar: AppBar(
             backgroundColor: ImmersivePalette.background,
             foregroundColor: ImmersivePalette.ink,
-            title: Text(S.t('隐私空间')),
+            title: Text(_pageTitle),
           ),
           body: SafeArea(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
               children: [
                 Text(
-                  S.t('隐藏的作品与收藏夹不会出现在收藏、历史、继续观看、首页推荐、搜索建议、热力图、分组与导出里，智能分组也不会把隐藏标题发给 AI；解锁后恢复显示。只隐藏显示，不删数据。解锁可用设备指纹/面容/密码（平台支持时），否则用空间 PIN。PIN 连续输错 5 次会锁定一段时间，解锁后切到后台超时会自动重锁。'),
+                  // B387 (#13): disguised + locked shows only
+                  // the plain caption, not the privacy brief.
+                  PrivacySpace.disguiseEnabled && !unlocked
+                      ? S.t('管理本机数据与显示选项')
+                      : S.t('隐藏的作品与收藏夹不会出现在收藏、历史、继续观看、首页推荐、搜索建议、热力图、分组与导出里，智能分组也不会把隐藏标题发给 AI；解锁后恢复显示。只隐藏显示，不删数据。解锁可用设备指纹/面容/密码（平台支持时），否则用空间 PIN。PIN 连续输错 5 次会锁定一段时间，解锁后切到后台超时会自动重锁。'),
                   style: theme.textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 16),
+                // B383 (#18): disguise the My-page entry as a
+                // plain settings item with a chosen name.
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(S.t('伪装入口')),
+                  subtitle: Text(
+                    S.t('「我的」页入口改成普通设置项的名字与图标，命令搜索里也不出现'),
+                  ),
+                  value: readSettingOrDefault(
+                    SettingsKeys.privacyDisguiseEnabled,
+                  ),
+                  onChanged: (on) async {
+                    // B387 (#13): undisguising needs the PIN.
+                    if (!on && !await _confirmUndisguise()) {
+                      if (mounted) setState(() {});
+                      return;
+                    }
+                    await GStorage.putSetting(
+                      SettingsKeys.privacyDisguiseEnabled,
+                      on,
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
+                if (readSettingOrDefault(
+                  SettingsKeys.privacyDisguiseEnabled,
+                )) ...[
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      for (final preset in const ['数据管理', '存储空间', '缓存清理'])
+                        ChoiceChip(
+                          label: Text(S.t(preset)),
+                          selected:
+                              readSettingOrDefault(
+                                SettingsKeys.privacyDisguiseName,
+                              ) ==
+                              preset,
+                          onSelected: (_) async {
+                            await GStorage.putSetting(
+                              SettingsKeys.privacyDisguiseName,
+                              preset,
+                            );
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: TextEditingController(
+                      text: readSettingOrDefault(
+                        SettingsKeys.privacyDisguiseName,
+                      ),
+                    ),
+                    maxLength: 12,
+                    decoration: InputDecoration(
+                      labelText: S.t('自定义伪装名（留空用「数据管理」）'),
+                    ),
+                    onSubmitted: (value) async {
+                      await GStorage.putSetting(
+                        SettingsKeys.privacyDisguiseName,
+                        value.trim(),
+                      );
+                      if (mounted) setState(() {});
+                    },
+                  ),
+                ],
+                const SizedBox(height: 8),
                 if (!_state.hasPin)
                   FilledButton(
                     onPressed: _setPin,

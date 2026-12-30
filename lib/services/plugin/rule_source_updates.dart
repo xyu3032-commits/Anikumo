@@ -1,5 +1,6 @@
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
+import 'package:anikumo/services/plugin/rule_import_validation.dart';
 import 'package:anikumo/services/plugin/rule_repository.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
@@ -158,13 +159,23 @@ abstract final class RuleSourceUpdates {
         failed++;
       }
     }
-    if (plugins.isNotEmpty) {
+    // B396 (#13): updates go through the same import
+    // validation as every other door. No context here
+    // for a confirm dialog, so blocked rules (unusable
+    // base URL / in-batch site duplicate) are skipped
+    // and counted as failed instead of installed.
+    final validation = validateRuleImportBatch(
+      plugins,
+      installed: controller.pluginList,
+    );
+    failed += validation.skippedCount;
+    if (validation.accepted.isNotEmpty) {
       try {
-        await controller.updatePlugins(plugins);
+        await controller.updatePlugins(validation.accepted);
       } catch (_) {
         return (updated: 0, failed: updates.length);
       }
     }
-    return (updated: plugins.length, failed: failed);
+    return (updated: validation.accepted.length, failed: failed);
   }
 }

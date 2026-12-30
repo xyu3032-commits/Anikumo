@@ -6,6 +6,7 @@ import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/novel/novel_library.dart';
+import 'package:anikumo/services/privacy/guest_temp_favorites.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
@@ -54,13 +55,9 @@ ZoneSyncDecision decideZoneSync({
   if (localChanged && remoteChanged) {
     // A fresh device whose local side is still empty
     // has nothing to lose: take the remote bundle.
-    return localIsEmpty
-        ? ZoneSyncDecision.download
-        : ZoneSyncDecision.conflict;
+    return localIsEmpty ? ZoneSyncDecision.download : ZoneSyncDecision.conflict;
   }
-  return localChanged
-      ? ZoneSyncDecision.upload
-      : ZoneSyncDecision.download;
+  return localChanged ? ZoneSyncDecision.upload : ZoneSyncDecision.download;
 }
 
 /// Batch 297 (#25): the sync decision honouring a
@@ -104,10 +101,10 @@ class ZoneBundle {
   String get hash => zonePayloadHash(payloadText);
 
   String encode() => jsonEncode({
-        'zone': zone,
-        'updatedAtMs': updatedAtMs,
-        'payload': payload,
-      });
+    'zone': zone,
+    'updatedAtMs': updatedAtMs,
+    'payload': payload,
+  });
 
   static ZoneBundle? decode(String raw) {
     try {
@@ -142,11 +139,11 @@ class SyncConflict {
   });
 
   Map<String, dynamic> toJson() => {
-        'zone': zone,
-        'at': detectedAtMs,
-        'remoteAt': remoteUpdatedAtMs,
-        'payload': remotePayload,
-      };
+    'zone': zone,
+    'at': detectedAtMs,
+    'remoteAt': remoteUpdatedAtMs,
+    'payload': remotePayload,
+  };
 
   static SyncConflict? fromJson(dynamic json) {
     if (json is! Map || json['payload'] is! Map) return null;
@@ -165,8 +162,9 @@ class SyncConflict {
 abstract final class SyncConflicts {
   static List<SyncConflict> load() {
     try {
-      final decoded =
-          jsonDecode(GStorage.getSetting(SettingsKeys.syncConflictsJson));
+      final decoded = jsonDecode(
+        GStorage.getSetting(SettingsKeys.syncConflictsJson),
+      );
       if (decoded is List) {
         return [
           for (final raw in decoded)
@@ -195,20 +193,91 @@ abstract final class SyncConflicts {
   }
 
   static Future<void> drop(String zone) async {
-    await _save([for (final c in load()) if (c.zone != zone) c]);
+    await _save([
+      for (final c in load())
+        if (c.zone != zone) c,
+    ]);
   }
+}
+
+/// B393 (#26): cloud-bookmark merge for manga
+/// progress — union by work key, the entry with the
+/// newer updatedAtMs wins, so two devices reading
+/// different works (or the same work at different
+/// times) never clobber each other's place. Pure.
+String mergeMangaProgressJson(String localRaw, String remoteRaw) {
+  final local = MangaLibraryCodec.decodeProgress(localRaw);
+  final remote = MangaLibraryCodec.decodeProgress(remoteRaw);
+  final merged = Map<String, MangaProgress>.of(local);
+  for (final entry in remote.entries) {
+    final existing = merged[entry.key];
+    if (existing == null || entry.value.updatedAtMs > existing.updatedAtMs) {
+      merged[entry.key] = entry.value;
+    }
+  }
+  return MangaLibraryCodec.encodeProgress(merged);
+}
+
+/// B396 (#3): the payload the sync DECISION is made
+/// on. With the manga cloud bookmark off, manga
+/// progress does not participate at all: it is
+/// stripped from both sides before hashing, so local
+/// reading never triggers an upload and a remote
+/// progress change never parks a conflict. Pure.
+Map<String, String> zoneDecisionPayload(
+  String zone,
+  Map<String, String> payload, {
+  required bool mangaProgressParticipates,
+}) {
+  if (zone != 'manga' || mangaProgressParticipates) {
+    return Map.of(payload);
+  }
+  return Map.of(payload)..remove('mangaProgressJson');
+}
+
+/// B396 (#3): the payload actually uploaded. When
+/// the local side carries no manga progress (cloud
+/// bookmark off), the server's existing progress is
+/// spliced back in verbatim — turning the bookmark
+/// off stops local sync, it must never write an
+/// empty progress map over the server copy. Pure.
+Map<String, String> withPreservedRemoteMangaProgress(
+  Map<String, String> local,
+  Map<String, String>? remote,
+) {
+  if (local.containsKey('mangaProgressJson') ||
+      remote == null ||
+      !remote.containsKey('mangaProgressJson')) {
+    return Map.of(local);
+  }
+  return {...local, 'mangaProgressJson': remote['mangaProgressJson']!};
 }
 
 /// Per-zone payload adapters + the sync state ledger.
 abstract final class ZoneSyncService {
   static const List<String> zones = ['manga', 'novel', 'film'];
 
+  /// B396 (#3): whether manga progress rides sync.
+  static bool get mangaCloudBookmarkEnabled =>
+      GStorage.getSetting(SettingsKeys.mangaCloudBookmarkEnabled);
+
+  /// B396 (#3): [zoneDecisionPayload] with the live
+  /// cloud-bookmark setting applied.
+  static Map<String, String> decisionPayload(
+    String zone,
+    Map<String, String> payload,
+  ) => zoneDecisionPayload(
+    zone,
+    payload,
+    mangaProgressParticipates: mangaCloudBookmarkEnabled,
+  );
+
   static String zoneLabel(String zone) => switch (zone) {
-        'manga' => '漫画区',
-        'novel' => '小说区',
-        'film' => '影视区',
-        _ => zone,
-      };
+    'manga' => '漫画区',
+    'novel' => '小说区',
+    'film' => '影视区',
+    _ => zone,
+  };
 
   // ------------------------------------------------------------
   // Payload build / apply
@@ -218,19 +287,32 @@ abstract final class ZoneSyncService {
     switch (zone) {
       case 'manga':
         return {
-          'mangaFavoritesJson':
-              GStorage.getSetting(SettingsKeys.mangaFavoritesJson),
-          'mangaProgressJson':
-              GStorage.getSetting(SettingsKeys.mangaProgressJson),
+          'mangaFavoritesJson': GStorage.getSetting(
+            SettingsKeys.mangaFavoritesJson,
+          ),
+          // B396 (#3): cloud bookmark off = the key is
+          // OMITTED, not sent empty. An empty string
+          // here used to upload over (and wipe) the
+          // server's progress; omission plus
+          // withPreservedRemoteMangaProgress at upload
+          // time keeps the server copy intact while
+          // local progress simply stops syncing.
+          if (mangaCloudBookmarkEnabled)
+            'mangaProgressJson': GStorage.getSetting(
+              SettingsKeys.mangaProgressJson,
+            ),
         };
       case 'novel':
         return {
-          'novelFavoritesJson':
-              GStorage.getSetting(SettingsKeys.novelFavoritesJson),
-          'novelProgressJson':
-              GStorage.getSetting(SettingsKeys.novelProgressJson),
-          'novelBookmarksJson':
-              GStorage.getSetting(SettingsKeys.novelBookmarksJson),
+          'novelFavoritesJson': GStorage.getSetting(
+            SettingsKeys.novelFavoritesJson,
+          ),
+          'novelProgressJson': GStorage.getSetting(
+            SettingsKeys.novelProgressJson,
+          ),
+          'novelBookmarksJson': GStorage.getSetting(
+            SettingsKeys.novelBookmarksJson,
+          ),
         };
       case 'film':
         final engine = await VideoEngineService.instance.engine();
@@ -255,10 +337,10 @@ abstract final class ZoneSyncService {
         return _jsonListIsEmpty(payload['novelFavoritesJson']) &&
             _jsonListIsEmpty(payload['novelProgressJson']);
       case 'film':
-        final parsed =
-            parseFilmFavoritesImport(payload['favoritesExport'] ?? '');
-        return parsed is! FilmFavoritesSnapshots ||
-            parsed.snapshots.isEmpty;
+        final parsed = parseFilmFavoritesImport(
+          payload['favoritesExport'] ?? '',
+        );
+        return parsed is! FilmFavoritesSnapshots || parsed.snapshots.isEmpty;
       default:
         return true;
     }
@@ -288,16 +370,28 @@ abstract final class ZoneSyncService {
     String zone,
     Map<String, String> payload,
   ) async {
+    // B387 (#2): sync downloads never overwrite the
+    // owner's zone favorites in guest mode.
+    if (GuestTempFavorites.guestActive) return;
     switch (zone) {
       case 'manga':
         await GStorage.putSetting(
           SettingsKeys.mangaFavoritesJson,
           payload['mangaFavoritesJson'] ?? '',
         );
-        await GStorage.putSetting(
-          SettingsKeys.mangaProgressJson,
-          payload['mangaProgressJson'] ?? '',
-        );
+        // B393 (#26): progress merges per work (newer
+        // wins) instead of whole-map overwrite; with
+        // the cloud bookmark off, local progress is
+        // left untouched.
+        if (mangaCloudBookmarkEnabled) {
+          await GStorage.putSetting(
+            SettingsKeys.mangaProgressJson,
+            mergeMangaProgressJson(
+              GStorage.getSetting(SettingsKeys.mangaProgressJson),
+              payload['mangaProgressJson'] ?? '',
+            ),
+          );
+        }
         MangaLibraryStore.bumpRevisionForSync();
       case 'novel':
         await GStorage.putSetting(
@@ -317,8 +411,9 @@ abstract final class ZoneSyncService {
         // Union semantics (same as the file import):
         // remote favorites are added, local ones are
         // never removed by a sync.
-        final parsed =
-            parseFilmFavoritesImport(payload['favoritesExport'] ?? '');
+        final parsed = parseFilmFavoritesImport(
+          payload['favoritesExport'] ?? '',
+        );
         if (parsed is FilmFavoritesSnapshots) {
           final engine = await VideoEngineService.instance.engine();
           for (final snapshot in parsed.snapshots) {
@@ -327,10 +422,7 @@ abstract final class ZoneSyncService {
               if (await engine.favorites.isFavorite(item.id)) continue;
               await engine.favorites.add(item);
             } catch (e) {
-              AnikumoLogger().w(
-                'ZoneSync: film apply skipped one',
-                error: e,
-              );
+              AnikumoLogger().w('ZoneSync: film apply skipped one', error: e);
             }
           }
         }
@@ -346,12 +438,34 @@ abstract final class ZoneSyncService {
     String zone,
     Map<String, String> payload,
   ) async {
+    if (GuestTempFavorites.guestActive) return;
+    if (zone == 'manga') {
+      await GStorage.putSetting(
+        SettingsKeys.mangaFavoritesJson,
+        payload['mangaFavoritesJson'] ?? '',
+      );
+      // B396 (#11): exact means exact for progress
+      // too. The merge-apply (newer-wins) used to
+      // silently override a per-item local/remote
+      // choice whenever the other side was newer, so
+      // the choice never took effect. A payload with
+      // no progress key (cloud bookmark off, #3)
+      // leaves local progress untouched instead of
+      // wiping it.
+      if (payload.containsKey('mangaProgressJson')) {
+        await GStorage.putSetting(
+          SettingsKeys.mangaProgressJson,
+          payload['mangaProgressJson'] ?? '',
+        );
+      }
+      MangaLibraryStore.bumpRevisionForSync();
+      return;
+    }
     if (zone != 'film') {
       await applyPayload(zone, payload);
       return;
     }
-    final parsed =
-        parseFilmFavoritesImport(payload['favoritesExport'] ?? '');
+    final parsed = parseFilmFavoritesImport(payload['favoritesExport'] ?? '');
     final wanted = <String, Map<String, dynamic>>{};
     if (parsed is FilmFavoritesSnapshots) {
       for (final snapshot in parsed.snapshots) {
@@ -384,8 +498,9 @@ abstract final class ZoneSyncService {
 
   static Map<String, dynamic> _state() {
     try {
-      final decoded =
-          jsonDecode(GStorage.getSetting(SettingsKeys.zoneSyncStateJson));
+      final decoded = jsonDecode(
+        GStorage.getSetting(SettingsKeys.zoneSyncStateJson),
+      );
       if (decoded is Map) return decoded.cast<String, dynamic>();
     } catch (_) {}
     return {};
@@ -397,10 +512,57 @@ abstract final class ZoneSyncService {
   static String lastSyncedHash(String zone) =>
       _state()[zone]?['syncedHash']?.toString() ?? '';
 
-  static Future<void> markSynced(String zone, String hash) async {
+  /// B396 (#3): hash of the decision payload (see
+  /// [zoneDecisionPayload]) both sides agreed on,
+  /// for the CURRENT participation setting — the
+  /// ledger stores both the full-bundle hash and the
+  /// progress-stripped hash, so toggling the cloud
+  /// bookmark either way does not manufacture a
+  /// conflict. Falls back to the full hash for
+  /// ledgers written before these fields existed.
+  static String lastSyncedDecisionHash(String zone) {
+    final entry = _state()[zone];
+    if (zone == 'manga' && !mangaCloudBookmarkEnabled) {
+      final stripped = entry?['strippedHash']?.toString() ?? '';
+      if (stripped.isNotEmpty) return stripped;
+    }
+    if (zone == 'manga' && mangaCloudBookmarkEnabled) {
+      final full = entry?['syncedHash']?.toString() ?? '';
+      if (full.isNotEmpty) return full;
+    }
+    final decision = entry?['decisionHash']?.toString() ?? '';
+    return decision.isNotEmpty
+        ? decision
+        : entry?['syncedHash']?.toString() ?? '';
+  }
+
+  /// B396 (#3): hash of [payload] with manga progress
+  /// stripped, for the sync ledger.
+  static String strippedHashOfPayload(
+    String zone,
+    Map<String, String> payload,
+  ) => hashOfPayload(
+    zoneDecisionPayload(zone, payload, mangaProgressParticipates: false),
+  );
+
+  /// B393 (#26): when the zone last synced (epoch
+  /// ms, 0 = never), for status lines.
+  static int lastSyncedAtMs(String zone) =>
+      (_state()[zone]?['at'] as num?)?.toInt() ?? 0;
+
+  static Future<void> markSynced(
+    String zone,
+    String hash, {
+    String? decisionHash,
+    String? strippedHash,
+  }) async {
     final state = _state();
     state[zone] = {
       'syncedHash': hash,
+      // B396 (#3): decision-payload hash; defaults to
+      // the full hash when progress participates.
+      'decisionHash': decisionHash ?? hash,
+      'strippedHash': strippedHash ?? decisionHash ?? hash,
       'at': DateTime.now().millisecondsSinceEpoch,
     };
     await GStorage.putSetting(

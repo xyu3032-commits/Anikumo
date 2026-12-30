@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/logging/logger.dart';
+import 'package:anikumo/services/privacy/guest_exit_prompt.dart';
 import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -68,8 +69,17 @@ abstract final class PrivacyGate {
   static Future<void> setGuestMode(bool on) async {
     try {
       await GStorage.putSetting(SettingsKeys.guestMode, on);
+      // B392 (#18): stamp / clear the guest session
+      // start for the time limit.
+      await GStorage.putSetting(
+        SettingsKeys.guestModeStartedAtMs,
+        on ? DateTime.now().millisecondsSinceEpoch : 0,
+      );
     } catch (_) {}
     guestRevision.value++;
+    // B387 (#7/#14): widgets/shortcuts republish (and
+    // clear personal residue) on the guest flip itself.
+    PrivacySpace.notifyVisibilityChanged();
   }
 
   static final LocalAuthentication _auth = LocalAuthentication();
@@ -117,9 +127,47 @@ class GuestGuard extends StatelessWidget {
       valueListenable: PrivacyGate.guestRevision,
       builder: (context, _, child) {
         if (!PrivacyGate.guestMode) return builder(context);
-        return Scaffold(
-          appBar: AppBar(title: Text(title)),
-          body: Center(child: Text(S.t('访客模式下此页面已隐藏'))),
+        // B378: the guest placeholder wears the same
+        // immersive dark theme as the pages it stands
+        // in for, not the light default scaffold.
+        return Theme(
+          data: immersiveHomeTheme(Theme.of(context)),
+          child: Builder(
+            builder: (context) {
+              final theme = Theme.of(context);
+              return Scaffold(
+                backgroundColor: ImmersivePalette.background,
+                appBar: AppBar(
+                  backgroundColor: ImmersivePalette.background,
+                  foregroundColor: ImmersivePalette.ink,
+                  title: Text(title),
+                ),
+                body: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(32),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.visibility_off_outlined,
+                          size: 48,
+                          color: theme.colorScheme.primary,
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          S.t('访客模式下此页面已隐藏'),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            color: ImmersivePalette.ink,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
         );
       },
     );
@@ -243,6 +291,7 @@ class _BiometricLockGateState extends State<BiometricLockGate>
             graceMinutes: PrivacyGate.graceMinutes,
           )) {
         setState(() => _unlocked = false);
+        PrivacySpace.notifyVisibilityChanged();
         _prompt();
       }
     }
@@ -253,7 +302,10 @@ class _BiometricLockGateState extends State<BiometricLockGate>
     _prompting = true;
     final ok = await PrivacyGate.authenticate();
     _prompting = false;
-    if (ok && mounted) setState(() => _unlocked = true);
+    if (ok && mounted) {
+      setState(() => _unlocked = true);
+      PrivacySpace.notifyVisibilityChanged();
+    }
   }
 
   @override
@@ -297,8 +349,43 @@ Future<bool> confirmExitGuestMode(BuildContext context) async {
         ),
       ),
     );
-    return ok ?? false;
+    if (ok != true || !context.mounted) return false;
+    // B387 (#12): offer to export the guest list first.
+    return promptGuestTempExportBeforeExit(context);
   }
+  if (!await _verifyPrivacyPin(context, '输入隐私空间 PIN 退出访客模式')) {
+    return false;
+  }
+  if (!context.mounted) return false;
+  // B387 (#12): offer to export the guest list first.
+  return promptGuestTempExportBeforeExit(context);
+}
+
+/// B396 (#6): changing the guest time limit / privacy
+/// idle-lock settings requires the privacy PIN whenever
+/// one is set — a guest (or anyone holding the unlocked
+/// phone) must not relax the limits that bound them.
+/// Without a PIN there is nothing to verify against, so
+/// the owner outside guest mode may still change them,
+/// but a guest never can.
+Future<bool> confirmPrivacySettingChange(BuildContext context) async {
+  if (!PrivacySpace.load().hasPin) {
+    if (!PrivacyGate.guestMode) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(S.t('访客模式下不能修改此设置'))),
+    );
+    return false;
+  }
+  return _verifyPrivacyPin(context, '输入隐私空间 PIN 后修改此设置');
+}
+
+/// Shared PIN prompt: attempt-limited via
+/// [PrivacySpace.verifyPin], never unlocks the privacy
+/// space itself.
+Future<bool> _verifyPrivacyPin(
+  BuildContext context,
+  String titleKey,
+) async {
   final controller = TextEditingController();
   final pin = await showDialog<String>(
     context: context,
@@ -306,7 +393,7 @@ Future<bool> confirmExitGuestMode(BuildContext context) async {
       data: immersiveHomeTheme(Theme.of(dialogContext)),
       child: Builder(
         builder: (dialogContext) => AlertDialog(
-          title: Text(S.t('输入隐私空间 PIN 退出访客模式')),
+          title: Text(S.t(titleKey)),
           content: TextField(
             controller: controller,
             obscureText: true,
@@ -340,8 +427,8 @@ Future<bool> confirmExitGuestMode(BuildContext context) async {
     );
     return false;
   }
-  // Verifying for guest exit must not also unlock the
-  // privacy space itself.
+  // Verifying here must not also unlock the privacy
+  // space itself.
   if (await PrivacySpace.verifyPin(pin, unlock: false)) return true;
   if (context.mounted) {
     final waitAfter = PrivacySpace.pinLockRemainingSeconds();

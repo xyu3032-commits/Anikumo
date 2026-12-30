@@ -12,6 +12,7 @@ import 'package:anikumo/services/platform/platform_companions.dart';
 import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/services/player/headset_disconnect.dart';
 import 'package:anikumo/services/player/headset_keys.dart';
+import 'package:anikumo/services/player/lock_screen_style.dart';
 import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -290,12 +291,22 @@ class AudioController {
     if (handler == null) return;
 
     final effectiveArtist = _lockSubtitleLine ?? artist;
+    // B393 (#21): lock-screen style choices — album
+    // line and artwork can be withheld; the OS still
+    // renders whatever is published its own way.
+    final showAlbum = readSettingOrDefault(
+      SettingsKeys.lockScreenShowAlbum,
+    );
+    final showArtwork = readSettingOrDefault(
+      SettingsKeys.lockScreenShowArtwork,
+    );
     final mediaItemCacheKey = [
       mediaId,
       title,
-      album ?? '',
+      showAlbum ? (album ?? '') : '',
       effectiveArtist ?? '',
       (duration ?? Duration.zero).inMilliseconds.toString(),
+      showArtwork ? 'art' : 'noart',
     ].join('|');
 
     if (_lastMediaItemCacheKey != mediaItemCacheKey) {
@@ -303,18 +314,30 @@ class AudioController {
       _lastMediaItem = MediaItem(
         id: mediaId,
         title: title,
-        album: album,
+        album: showAlbum ? album : null,
         artist: effectiveArtist,
-        artUri: _artworkUri,
+        artUri: showArtwork ? _artworkUri : null,
         duration: duration,
       );
       handler.publishMediaItem(_lastMediaItem!);
     }
 
+    // B393 (#21): published button set per style.
     final controls = <MediaControl>[
-      if (canSkipToPrevious) MediaControl.skipToPrevious,
-      if (playing) MediaControl.pause else MediaControl.play,
-      if (canSkipToNext) MediaControl.skipToNext,
+      for (final token in LockScreenStyle.controlsFor(
+        readSettingOrDefault(SettingsKeys.lockScreenControlsStyle),
+        playing: playing,
+        canPrevious: canSkipToPrevious,
+        canNext: canSkipToNext,
+      ))
+        switch (token) {
+          'previous' => MediaControl.skipToPrevious,
+          'next' => MediaControl.skipToNext,
+          'rewind' => MediaControl.rewind,
+          'fastForward' => MediaControl.fastForward,
+          'pause' => MediaControl.pause,
+          _ => MediaControl.play,
+        },
     ];
 
     final compactActionIndices = controls.isEmpty
@@ -525,6 +548,30 @@ class _AnikumoAudioHandler extends BaseAudioHandler with SeekHandler {
       await _onSeek!(position);
     }
   }
+
+  // B393 (#21): lock-screen seek buttons jump ±10s
+  // from the estimated current position.
+  Future<void> _seekRelative(int deltaSeconds) async {
+    if (_onSeek == null) return;
+    final state = playbackState.value;
+    final target = LockScreenStyle.relativeSeekTarget(
+      publishedPosition: state.updatePosition,
+      elapsed: DateTime.now().difference(state.updateTime),
+      playing: state.playing,
+      speed: state.speed,
+      deltaSeconds: deltaSeconds,
+      duration: mediaItem.value?.duration,
+    );
+    await _onSeek!(target);
+  }
+
+  @override
+  Future<void> rewind() =>
+      _seekRelative(-LockScreenStyle.seekStepSeconds);
+
+  @override
+  Future<void> fastForward() =>
+      _seekRelative(LockScreenStyle.seekStepSeconds);
 
   @override
   Future<void> skipToNext() async {

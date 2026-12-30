@@ -259,11 +259,16 @@ class _FilmSearchPageState extends State<FilmSearchPage> {
             selected: _tmdbMode,
             onSelected: (_) => _setMode(true),
           ),
-          const Spacer(),
+          const SizedBox(width: 8),
           if (_tmdbMode)
-            Text(
-              S.t('作品数据来自 TMDB'),
-              style: TextStyle(color: scheme.outline, fontSize: 11),
+            Flexible(
+              child: Text(
+                S.t('作品数据来自 TMDB'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.end,
+                style: TextStyle(color: scheme.outline, fontSize: 11),
+              ),
             ),
         ],
       ),
@@ -334,15 +339,27 @@ class _FilmSearchPageState extends State<FilmSearchPage> {
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
           child: Row(
             children: [
-              for (final filter in FilmKindFilter.values) ...[
-                ChoiceChip(
-                  label: Text(filmKindLabel(filter.label)),
-                  selected: _kindFilter == filter,
-                  onSelected: (_) => setState(() => _kindFilter = filter),
+              // B378: nine kind chips scroll horizontally
+              // instead of overflowing narrow screens.
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final filter in FilmKindFilter.values) ...[
+                        ChoiceChip(
+                          label: Text(filmKindLabel(filter.label)),
+                          selected: _kindFilter == filter,
+                          onSelected: (_) =>
+                              setState(() => _kindFilter = filter),
+                        ),
+                        const SizedBox(width: 7),
+                      ],
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 7),
-              ],
-              const Spacer(),
+              ),
+              const SizedBox(width: 8),
               Text(
                 S.f('共 {} 部', [filtered.length]),
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
@@ -361,10 +378,13 @@ class _FilmSearchPageState extends State<FilmSearchPage> {
                   padding: const EdgeInsets.only(top: 12, bottom: 8),
                   child: Row(
                     children: [
-                      Text(
-                        names[entry.key] ?? S.t('未知来源'),
-                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w800,
+                      Flexible(
+                        child: Text(
+                          names[entry.key] ?? S.t('未知来源'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(fontWeight: FontWeight.w800),
                         ),
                       ),
                       const SizedBox(width: 8),

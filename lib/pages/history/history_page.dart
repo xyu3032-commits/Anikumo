@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/appbar/sys_app_bar.dart';
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/collect/collect_type.dart';
 import 'package:anikumo/modules/history/history_module.dart';
@@ -78,6 +79,7 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
     final selected = _selectedHistories(entries);
     if (selected.isEmpty || _batchBusy) return;
     final confirmed = await AnikumoDialog.show<bool>(
+      immersive: true,
       context: context,
       builder: (context) => AlertDialog(
         title: Text(S.t('删除所选记录？')),
@@ -304,6 +306,7 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
   Future<void> _clearHistory() async {
     if (_clearing || _deleting.isNotEmpty) return;
     final confirmed = await AnikumoDialog.show<bool>(
+      immersive: true,
       context: context,
       builder: (context) => AlertDialog(
         icon: const Icon(AnikumoIcons.delete_sweep_outlined),
@@ -433,6 +436,13 @@ class _HistoryPageState extends State<HistoryPage> with RouteAware {
               bottom: false,
               child: Column(
                 children: [
+                  // B379 （高3): app-bar back exits edit
+                  // mode first (the outlet pop bypassed
+                  // this page's PopScope).
+                  BackInterceptor(
+                    active: _editing,
+                    onIntercept: () => _setEditing(false),
+                  ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
                     // B346: five segments exceed phone

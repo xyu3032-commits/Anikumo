@@ -135,19 +135,36 @@ class _WatchEnvironmentSheetState extends State<WatchEnvironmentSheet> {
     ValueChanged<double> onChanged,
     String display,
   ) {
-    return Row(
-      children: [
-        SizedBox(width: 72, child: Text(label)),
-        Expanded(
-          child: Slider(
-            value: value.clamp(min, max),
-            min: min,
-            max: max,
-            onChanged: (v) => setState(() => onChanged(v)),
-          ),
-        ),
-        SizedBox(width: 52, child: Text(display, textAlign: TextAlign.end)),
-      ],
+    // B378: inner Builder context — labels/value take the
+    // immersive text theme (State context is above Theme).
+    return Builder(
+      builder: (context) {
+        final theme = Theme.of(context);
+        return Row(
+          children: [
+            SizedBox(
+              width: 72,
+              child: Text(label, style: theme.textTheme.bodyMedium),
+            ),
+            Expanded(
+              child: Slider(
+                value: value.clamp(min, max),
+                min: min,
+                max: max,
+                onChanged: (v) => setState(() => onChanged(v)),
+              ),
+            ),
+            SizedBox(
+              width: 52,
+              child: Text(
+                display,
+                textAlign: TextAlign.end,
+                style: theme.textTheme.bodyMedium,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -155,130 +172,134 @@ class _WatchEnvironmentSheetState extends State<WatchEnvironmentSheet> {
   Widget build(BuildContext context) {
     return Theme(
       data: immersiveHomeTheme(Theme.of(context)),
-      child: SafeArea(
-        child: Container(
-          margin: const EdgeInsets.all(12),
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-          decoration: BoxDecoration(
-            color: ImmersivePalette.soft,
-            borderRadius: BorderRadius.circular(20),
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  S.t('观影环境'),
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  S.t('一键切换亮度、音量、弹幕密度、倍速与专注模式'),
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: ImmersivePalette.muted,
+      // B378: Builder below the Theme so the title/subtitle
+      // styles read the immersive theme, not the outer one.
+      child: Builder(
+        builder: (context) => SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            decoration: BoxDecoration(
+              color: ImmersivePalette.soft,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    S.t('观影环境'),
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final preset in _presets)
-                      InputChip(
-                        label: Text(
-                          preset.builtin ? S.t(preset.name) : preset.name,
+                  const SizedBox(height: 4),
+                  Text(
+                    S.t('一键切换亮度、音量、弹幕密度、倍速与专注模式'),
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: ImmersivePalette.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final preset in _presets)
+                        InputChip(
+                          label: Text(
+                            preset.builtin ? S.t(preset.name) : preset.name,
+                          ),
+                          selected: preset.id == _activeId,
+                          onPressed: _busy
+                              ? null
+                              : () => unawaited(_apply(preset)),
+                          onDeleted: preset.builtin || _busy
+                              ? null
+                              : () async {
+                                  if (_busy) return;
+                                  _busy = true;
+                                  try {
+                                    await WatchEnvironment.deleteCustom(
+                                      preset.id,
+                                    );
+                                    if (!mounted) return;
+                                    setState(() {
+                                      _presets = WatchEnvironment.all();
+                                      _activeId = WatchEnvironment.activeId();
+                                    });
+                                  } finally {
+                                    _busy = false;
+                                    if (mounted) setState(() {});
+                                  }
+                                },
                         ),
-                        selected: preset.id == _activeId,
+                    ],
+                  ),
+                  const Divider(height: 28),
+                  Text(
+                    S.t('自定义预设'),
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  _slider(
+                    S.t('亮度'),
+                    _brightness,
+                    0.05,
+                    1,
+                    (v) => _brightness = v,
+                    '${(_brightness * 100).round()}%',
+                  ),
+                  _slider(
+                    S.t('音量'),
+                    _volume,
+                    0,
+                    100,
+                    (v) => _volume = v,
+                    '${_volume.round()}',
+                  ),
+                  _slider(
+                    S.t('弹幕密度'),
+                    _density,
+                    0.1,
+                    1,
+                    (v) => _density = v,
+                    '${(_density * 100).round()}%',
+                  ),
+                  _slider(
+                    S.t('倍速'),
+                    _speed,
+                    0.25,
+                    3,
+                    (v) => _speed = v,
+                    '${_speed.toStringAsFixed(2)}x',
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(S.t('专注模式')),
+                    value: _focus,
+                    onChanged: (v) => setState(() => _focus = v),
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _nameController,
+                          decoration: InputDecoration(
+                            hintText: S.t('预设名称'),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      FilledButton(
                         onPressed: _busy
                             ? null
-                            : () => unawaited(_apply(preset)),
-                        onDeleted: preset.builtin || _busy
-                            ? null
-                            : () async {
-                                if (_busy) return;
-                                _busy = true;
-                                try {
-                                  await WatchEnvironment.deleteCustom(
-                                    preset.id,
-                                  );
-                                  if (!mounted) return;
-                                  setState(() {
-                                    _presets = WatchEnvironment.all();
-                                    _activeId = WatchEnvironment.activeId();
-                                  });
-                                } finally {
-                                  _busy = false;
-                                  if (mounted) setState(() {});
-                                }
-                              },
+                            : () => unawaited(_saveCustom()),
+                        child: Text(S.t('保存并应用')),
                       ),
-                  ],
-                ),
-                const Divider(height: 28),
-                Text(
-                  S.t('自定义预设'),
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                _slider(
-                  S.t('亮度'),
-                  _brightness,
-                  0.05,
-                  1,
-                  (v) => _brightness = v,
-                  '${(_brightness * 100).round()}%',
-                ),
-                _slider(
-                  S.t('音量'),
-                  _volume,
-                  0,
-                  100,
-                  (v) => _volume = v,
-                  '${_volume.round()}',
-                ),
-                _slider(
-                  S.t('弹幕密度'),
-                  _density,
-                  0.1,
-                  1,
-                  (v) => _density = v,
-                  '${(_density * 100).round()}%',
-                ),
-                _slider(
-                  S.t('倍速'),
-                  _speed,
-                  0.25,
-                  3,
-                  (v) => _speed = v,
-                  '${_speed.toStringAsFixed(2)}x',
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(S.t('专注模式')),
-                  value: _focus,
-                  onChanged: (v) => setState(() => _focus = v),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _nameController,
-                        decoration: InputDecoration(
-                          hintText: S.t('预设名称'),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    FilledButton(
-                      onPressed: _busy
-                          ? null
-                          : () => unawaited(_saveCustom()),
-                      child: Text(S.t('保存并应用')),
-                    ),
-                  ],
-                ),
-              ],
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),

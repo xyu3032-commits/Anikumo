@@ -13,6 +13,7 @@ enum DanmakuDestination {
 
 Future<DanmakuDestination?> showDanmakuDestinationSheet(BuildContext context) {
   return showAdaptiveBottomSheet<DanmakuDestination>(
+      immersive: true,
     context: context,
     builder: (context) => Column(
       mainAxisSize: MainAxisSize.min,

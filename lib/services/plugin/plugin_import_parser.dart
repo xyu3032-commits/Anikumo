@@ -6,6 +6,7 @@ import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/services/plugin/rule_repository.dart';
 import 'package:anikumo/services/plugin/external_config_import.dart';
 import 'package:anikumo/utils/encoding.dart';
+import 'package:anikumo/utils/json_object_salvage.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/utils/transient_retry.dart';
 
@@ -109,28 +110,37 @@ Future<PluginImportParseResult> parseRuleUrls(
   final fetch = fetcher ?? _dioFetchRuleText;
   final results = <PluginImportParseResult>[];
   for (var start = 0; start < urls.length; start += concurrency) {
-    final end =
-        start + concurrency > urls.length ? urls.length : start + concurrency;
+    final end = start + concurrency > urls.length
+        ? urls.length
+        : start + concurrency;
     final chunk = urls.sublist(start, end);
-    results.addAll(await Future.wait(chunk.map((url) async {
-      try {
-        final text = await retryTransient(() => fetch(url));
-        if (text.trim().isEmpty) {
-          return PluginImportParseResult(
-            plugins: const [],
-            failures: [S.f('下载到的文件是空的：{}', [url])],
-            duplicateCount: 0,
-          );
-        }
-        return PluginImportParser.parse(text);
-      } catch (e) {
-        return PluginImportParseResult(
-          plugins: const [],
-          failures: [S.f('下载失败（{}）：{}', [url, friendlyError(e)])],
-          duplicateCount: 0,
-        );
-      }
-    })));
+    results.addAll(
+      await Future.wait(
+        chunk.map((url) async {
+          try {
+            final text = await retryTransient(() => fetch(url));
+            if (text.trim().isEmpty) {
+              return PluginImportParseResult(
+                plugins: const [],
+                failures: [
+                  S.f('下载到的文件是空的：{}', [url]),
+                ],
+                duplicateCount: 0,
+              );
+            }
+            return PluginImportParser.parse(text);
+          } catch (e) {
+            return PluginImportParseResult(
+              plugins: const [],
+              failures: [
+                S.f('下载失败（{}）：{}', [url, friendlyError(e)]),
+              ],
+              duplicateCount: 0,
+            );
+          }
+        }),
+      ),
+    );
   }
   return mergeImportResults(results);
 }
@@ -232,7 +242,8 @@ class PluginImportParser {
         // Kazumi rule. Batch 108: messages describe the
         // interface kind only, never the origin format.
         final conversion = convertExternalSiteConfig(
-            jsonValue as Map<dynamic, dynamic>);
+          jsonValue as Map<dynamic, dynamic>,
+        );
         parsed.addAll(conversion.plugins);
         failures.addAll(conversion.skipped);
         if (conversion.plugins.isEmpty && conversion.skipped.isEmpty) {
@@ -255,6 +266,8 @@ class PluginImportParser {
       } else {
         _parseEntry(jsonValue, 1, parsed, failures);
       }
+    } else if (_salvageEntries(value, parsed, failures)) {
+      // B379: handled per-entry inside _salvageEntries.
     } else {
       final segments = findAnikumoRuleLinkSegments(value).toList();
       if (segments.isEmpty) {
@@ -288,6 +301,36 @@ class PluginImportParser {
       failures: List.unmodifiable(failures),
       duplicateCount: duplicateCount,
     );
+  }
+
+  /// B379: per-entry isolation for a rule file whose
+  /// whole-file JSON decode failed — one syntactically
+  /// broken entry no longer sinks every good rule in the
+  /// file. Returns false when the text carries no
+  /// salvageable object segments (share links and prose
+  /// keep their existing path).
+  static bool _salvageEntries(
+    String value,
+    List<Plugin> parsed,
+    List<String> failures,
+  ) {
+    final salvaged = salvageJsonObjects(value);
+    if (salvaged.isEmpty) return false;
+    final looksLikeRuleFile = value.startsWith('[') || value.startsWith('{');
+    if (!looksLikeRuleFile && salvaged.every((e) => e.map == null)) {
+      return false;
+    }
+    for (var index = 0; index < salvaged.length; index++) {
+      final map = salvaged[index].map;
+      if (map == null) {
+        failures.add(
+          S.f('第 {} 条：{}', [index + 1, S.t('这一条规则格式损坏，已跳过，其余规则不受影响')]),
+        );
+      } else {
+        _parseEntry(map, index + 1, parsed, failures);
+      }
+    }
+    return true;
   }
 
   static void _parseRuleLinkSegment(
@@ -333,8 +376,7 @@ class PluginImportParser {
         if (decoded is Map) {
           return Map<String, dynamic>.from(decoded);
         }
-        firstError ??=
-            FormatException(S.t('规则链接内容必须是 JSON object'));
+        firstError ??= FormatException(S.t('规则链接内容必须是 JSON object'));
       } on FormatException catch (error) {
         firstError ??= error;
         // Try a shorter prefix in case prose follows the rule link.

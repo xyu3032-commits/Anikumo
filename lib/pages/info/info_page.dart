@@ -257,6 +257,7 @@ class _InfoPageState extends State<InfoPage>
     final editing = item.interest?.hasReviewContent ?? false;
     final effectiveType = localType;
     final submitted = await AnikumoDialog.show<bool>(
+      immersive: true,
       context: context,
       builder: (context) => RatingReviewDialog(
         bangumiItem: item,
@@ -395,6 +396,7 @@ class _InfoPageState extends State<InfoPage>
     }
     if (!_ensurePlugins()) return;
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       maxHeightFactor: 0.88,
       builder: (_) => SourceSheet(infoController: infoController),

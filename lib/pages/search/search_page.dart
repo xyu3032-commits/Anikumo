@@ -27,6 +27,7 @@ import 'package:anikumo/pages/search/search_controller.dart';
 import 'package:anikumo/services/cross_search_trio.dart';
 import 'package:anikumo/services/search/search_zone_weights.dart';
 import 'package:anikumo/services/search/unified_search.dart';
+import 'package:anikumo/services/search/search_dedupe.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
@@ -224,6 +225,7 @@ class _SearchPageState extends State<SearchPage> {
   /// utterance fills the search box and submits.
   Future<void> _startVoiceSearch() async {
     final text = await showModalBottomSheet<String>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       isScrollControlled: true,
       builder: (_) => Theme(
@@ -709,6 +711,69 @@ class _SearchPageState extends State<SearchPage> {
       _filmLoading = false;
       _filmFailed = failed;
     });
+  }
+
+  /// B386 (#37): merged cross-zone titles strip.
+  Widget _mergedTitlesStrip(List<BangumiItem> animeItems) {
+    final groups = mergeCrossZoneTitles([
+      for (final item in animeItems)
+        SearchDedupeEntry(
+          title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+          zone: '动漫',
+        ),
+      for (final item in _visibleMangaResults)
+        SearchDedupeEntry(title: item.title, zone: '漫画'),
+      for (final item in _novelResults)
+        SearchDedupeEntry(title: item.title, zone: '小说'),
+      for (final item in _filmResults)
+        SearchDedupeEntry(title: item.title, zone: '影视'),
+    ]);
+    if (groups.isEmpty) return const SizedBox.shrink();
+    CrossSearchMode modeFor(String zone) => switch (zone) {
+      '漫画' => CrossSearchMode.manga,
+      '小说' => CrossSearchMode.novel,
+      '影视' => CrossSearchMode.film,
+      _ => CrossSearchMode.anime,
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            S.t('跨区同名已合并'),
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          for (final group in groups.take(8))
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      group.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  for (final zone in group.zones)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 6),
+                      child: ActionChip(
+                        label: Text(S.t(zone)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _viewAll(modeFor(zone)),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   List<Widget> _filmSectionSlivers() {
@@ -1207,6 +1272,7 @@ class _SearchPageState extends State<SearchPage> {
   Future<void> _showFilters() async {
     _inputFocus.unfocus();
     final result = await showAdaptiveBottomSheet<_SearchFilterResult>(
+      immersive: true,
       context: context,
       maxHeightFactor: 0.9,
       builder: (_) => _SearchFilterSheet(
@@ -1321,22 +1387,28 @@ class _SearchPageState extends State<SearchPage> {
   /// accent bar + bold title, the same voice as the
   /// result section bars.
   Widget _sectionLabel(String text) {
-    final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(left: 16, bottom: 8),
-      child: Row(
-        children: [
-          const SectionAccentBar(height: 15),
-          const SizedBox(width: 8),
-          Text(
-            text,
-            style: theme.textTheme.titleSmall?.copyWith(
-              fontWeight: FontWeight.w800,
-              color: ImmersivePalette.ink,
-            ),
+    // B378: inner Builder context — the State context is
+    // above the immersive Theme (light text theme).
+    return Builder(
+      builder: (context) {
+        final theme = Theme.of(context);
+        return Padding(
+          padding: const EdgeInsets.only(left: 16, bottom: 8),
+          child: Row(
+            children: [
+              const SectionAccentBar(height: 15),
+              const SizedBox(width: 8),
+              Text(
+                text,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  color: ImmersivePalette.ink,
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1883,6 +1955,9 @@ class _SearchPageState extends State<SearchPage> {
       };
       return [
         modeSwitchSliver,
+        // B386 (#37): same title found in several zones
+        // merges into one row naming its zones.
+        SliverToBoxAdapter(child: _mergedTitlesStrip(allItems)),
         for (final mode in SearchZoneWeights.orderedSections(
           SearchZoneWeights.load(),
         ))

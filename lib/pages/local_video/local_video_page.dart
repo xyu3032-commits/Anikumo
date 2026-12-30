@@ -11,7 +11,9 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/pages/local_video/local_poster_wall.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/local_media/custom_poster_source.dart';
 import 'package:anikumo/services/local_media/local_video_library.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/local_media/local_video_posters.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -71,6 +73,62 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     if (mounted) setState(() {});
   }
 
+
+  /// B391 (#11): fill/clear the custom scrape source.
+  Future<void> _editScrapeSource() async {
+    final controller = TextEditingController(text: CustomPosterSource.url);
+    final result = await showDialog<String>(
+      context: context,
+      // B396 (#5): surface pinned dark below, so wrap the
+      // content in the immersive theme too — the captured
+      // app theme can be light (dark ink on dark surface).
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(dialogContext)),
+        child: Builder(
+          builder: (dialogContext) => AlertDialog(
+            backgroundColor: ImmersivePalette.background,
+        title: Text(S.t('自填刮削源')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: controller,
+              decoration: InputDecoration(
+                hintText: 'https://example.com/search?q={query}',
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              S.t('地址返回 JSON 列表（title/poster/year/summary），{query} 会替换为作品名；不接受带账号密码的地址，留空清除。'),
+              style: Theme.of(dialogContext).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text),
+            child: Text(S.t('保存')),
+          ),
+            ],
+          ),
+        ),
+      ),
+    );
+    controller.dispose();
+    if (result == null || !mounted) return;
+    final ok = await CustomPosterSource.saveUrl(result);
+    if (!mounted) return;
+    AnikumoDialog.showToast(
+      message: ok ? S.t('刮削源已保存') : S.t('地址无效，未保存'),
+    );
+    if (ok) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
@@ -96,6 +154,131 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     } catch (e) {
       AnikumoLogger().w('LocalVideo: load failed', error: e);
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  bool _batchMatching = false;
+
+  /// B382 (#12): batch metadata matching — scan every
+  /// unmatched group, preview the chosen candidate per
+  /// group, apply only the confirmed ones.
+  Future<void> _batchMatch() async {
+    if (_batchMatching) return;
+    final unmatched = [
+      for (final g in _groups)
+        if (_scraper.cache.get(g.key) == null) g,
+    ];
+    if (unmatched.isEmpty) {
+      AnikumoDialog.showToast(message: S.t('全部本地作品都已匹配'));
+      return;
+    }
+    setState(() => _batchMatching = true);
+    final proposals = <(LocalPosterGroup, LocalPosterMatch)>[];
+    var failed = 0;
+    try {
+      for (final group in unmatched) {
+        try {
+          final candidates = await _scraper.search(group.title);
+          final match = chooseLocalPoster(
+            group.title,
+            candidates,
+            episodic: group.episodes.any((e) => e.name.episode != null),
+            year: group.episodes
+                .map((e) => e.name.year)
+                .whereType<int>()
+                .firstOrNull,
+          );
+          if (match != null) {
+            proposals.add((group, match));
+          } else {
+            failed++;
+          }
+        } catch (_) {
+          failed++;
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _batchMatching = false);
+    }
+    if (!mounted) return;
+    if (proposals.isEmpty) {
+      AnikumoDialog.showToast(
+        message: S.f('未找到可确认的匹配（{} 组未匹配）', [failed]),
+      );
+      return;
+    }
+    final selected = {for (final p in proposals) p.$1.key};
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setLocal) => AlertDialog(
+          title: Text(S.t('批量匹配元数据')),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    S.f('扫描 {} 组，{} 组有候选，{} 组未匹配。勾选后确认应用：', [
+                      unmatched.length,
+                      proposals.length,
+                      failed,
+                    ]),
+                  ),
+                  for (final (group, match) in proposals)
+                    CheckboxListTile(
+                      value: selected.contains(group.key),
+                      onChanged: (v) => setLocal(() {
+                        if (v ?? false) {
+                          selected.add(group.key);
+                        } else {
+                          selected.remove(group.key);
+                        }
+                      }),
+                      title: Text(group.title),
+                      subtitle: Text(
+                        '${match.title}${match.year != null ? ' (${match.year})' : ''}',
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(S.t('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(S.t('确认应用')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    var applied = 0;
+    var applyFailed = 0;
+    for (final (group, match) in proposals) {
+      if (!selected.contains(group.key)) continue;
+      // B387 (low): one group's save failure must not
+      // abort the rest of the batch.
+      try {
+        await _scraper.setManually(group, match);
+        applied++;
+      } catch (_) {
+        applyFailed++;
+      }
+    }
+    if (mounted) {
+      setState(() {});
+      AnikumoDialog.showToast(
+        message: applyFailed == 0
+            ? S.f('已应用 {} 组元数据匹配', [applied])
+            : S.f('已应用 {} 组元数据匹配，{} 组失败', [applied, applyFailed]),
+      );
     }
   }
 
@@ -191,6 +374,12 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
               icon: Icon(_posterWall ? Icons.view_list : Icons.grid_view),
               onPressed: _toggleWall,
             ),
+            if (_posterWall && !PrivacyGate.guestMode)
+              IconButton(
+                tooltip: S.t('自填刮削源'),
+                icon: const Icon(Icons.travel_explore_rounded),
+                onPressed: _editScrapeSource,
+              ),
             if (_posterWall)
               IconButton(
                 tooltip: S.t('清空海报缓存'),
@@ -225,6 +414,14 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
               onPressed: _importFiles,
               icon: const Icon(AnikumoIcons.add_rounded, size: 18),
               label: Text(S.t('导入文件')),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: _batchMatching ? null : _batchMatch,
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+              label: Text(_batchMatching ? S.t('匹配中…') : S.t('批量匹配')),
             ),
           ),
           const SizedBox(width: 12),
@@ -279,7 +476,12 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
         ],
       );
     }
-    if (_posterWall) return LocalPosterWall(groups: _groups, scraper: _scraper, onOpen: _openGroup);
+    if (_posterWall)
+      return LocalPosterWall(
+        groups: _groups,
+        scraper: _scraper,
+        onOpen: _openGroup,
+      );
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
       itemCount: _entries.length,

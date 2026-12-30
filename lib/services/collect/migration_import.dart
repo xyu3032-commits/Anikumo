@@ -107,8 +107,9 @@ MigrationEntry? _entry(String title, Object? status) {
   ];
   return (
     entries: unique.take(migrationEntryCap).toList(),
-    truncated:
-        unique.length > migrationEntryCap ? unique.length - migrationEntryCap : 0,
+    truncated: unique.length > migrationEntryCap
+        ? unique.length - migrationEntryCap
+        : 0,
     duplicates: entries.length - unique.length,
   );
 }
@@ -141,6 +142,31 @@ MigrationParseResult parseMigrationText(String text) {
     // TXT rows may carry a trailing status after a tab
     // or a Chinese/ASCII colon suffix like 标题：看过.
     final tab = line.split('\t');
+    // B388: guest temp favorites export (B387) writes
+    // `title<TAB>zone<TAB>type`. Without this branch the
+    // zone landed in the status slot and every type fell
+    // back to 想看. This assistant imports into the anime
+    // collectibles only, so non-anime rows are counted as
+    // dropped instead of being matched against Bangumi.
+    if (tab.length >= 3 &&
+        const {
+          'anime',
+          'manga',
+          'novel',
+          'film',
+        }.contains(tab[1].trim().toLowerCase())) {
+      if (tab[1].trim().toLowerCase() != 'anime') {
+        dropped++;
+        continue;
+      }
+      final entry = _entry(tab.first, tab[2]);
+      if (entry == null) {
+        dropped++;
+      } else {
+        entries.add(entry);
+      }
+      continue;
+    }
     final entry = tab.length > 1
         ? _entry(tab.first, tab[1])
         : _entry(line.replaceFirst(RegExp(r'^[-*\d.、\s]+'), ''), null);

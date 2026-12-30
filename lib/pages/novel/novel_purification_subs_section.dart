@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../bean/dialog/dialog.dart';
 import '../../services/i18n/app_strings.dart';
 import '../../services/novel/novel_purification_subs.dart';
+import '../../utils/user_url_guard.dart';
 
 /// B331 (#25): subscription management inside the purification
 /// page. URLs are user-supplied only — no built-in source, no
@@ -46,9 +47,7 @@ class _NovelPurificationSubsSectionState
     if (!mounted) return;
     setState(() => _busyIds.remove(sub.id));
     if (result.ok) {
-      await _save([
-        for (final s in _subs) s.id == sub.id ? result.sub : s,
-      ]);
+      await _save([for (final s in _subs) s.id == sub.id ? result.sub : s]);
       AnikumoDialog.showToast(
         message: S.f('订阅已更新，共 {} 条规则', [result.sub.rules.length]),
       );
@@ -78,10 +77,7 @@ class _NovelPurificationSubsSectionState
         Row(
           children: [
             Expanded(
-              child: Text(
-                S.t('净化规则订阅'),
-                style: theme.textTheme.titleMedium,
-              ),
+              child: Text(S.t('净化规则订阅'), style: theme.textTheme.titleMedium),
             ),
             IconButton(
               tooltip: S.t('添加订阅'),
@@ -162,9 +158,9 @@ class _AddSubDialogState extends State<_AddSubDialog> {
   }
 
   void _submit() {
-    final url = _url.text.trim();
-    final uri = Uri.tryParse(url);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    // B396 (#10): shared guard, query credentials too.
+    final url = normalizeUserHttpUrl(_url.text);
+    if (url == null) {
       setState(() => _error = S.t('请输入有效的 http/https 地址'));
       return;
     }

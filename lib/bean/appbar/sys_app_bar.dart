@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/widget/embedded_native_control_area.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/platform/desktop_window_config.dart';
@@ -42,7 +43,15 @@ class SysAppBar extends StatelessWidget implements PreferredSizeWidget {
         ((ModalRoute.of(context)?.impliesAppBarDismissal ?? false)
             ? IconButton(
               tooltip: S.t('返回'),
-                onPressed: () => context.maybePop(),
+                // B379 （高3): in-page back state (edit /
+                // select / busy / sub-directory) unwinds
+                // before the route leaves; the declarative
+                // outlet pop below bypasses PopScope.
+                onPressed: () {
+                  if (!BackInterceptor.handle()) {
+                    context.maybePop();
+                  }
+                },
                 icon: const Icon(AnikumoIcons.arrow_back),
               )
             : null);

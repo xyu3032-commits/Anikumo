@@ -108,6 +108,7 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
     final items = _selectedItems;
     if (items.isEmpty || _batchBusy) return;
     final confirmed = await AnikumoDialog.show<bool>(
+      immersive: true,
       context: context,
       builder: (context) => AlertDialog(
         title: Text(S.t('移除所选收藏？')),
@@ -254,15 +255,25 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
       GStorage.getSetting(SettingsKeys.defaultCollectLayout),
     );
     collectController.loadCollectibles();
+    // B379 （中）: external collect writes (sync / backup
+    // restore / migration) refresh this mounted page.
+    GStorage.collectiblesRevision.addListener(_onCollectiblesChanged);
     PrivacySpace.revision.addListener(_onPrivacyChanged);
     PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
   }
 
   @override
   void dispose() {
+    GStorage.collectiblesRevision.removeListener(_onCollectiblesChanged);
     PrivacySpace.revision.removeListener(_onPrivacyChanged);
     PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
     super.dispose();
+  }
+
+  void _onCollectiblesChanged() {
+    if (!mounted) return;
+    collectController.loadCollectibles();
+    setState(() {});
   }
 
   void _onPrivacyChanged() {
@@ -444,7 +455,22 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
             Builder(
               builder: (context) {
                 final gs = CollectGroupsState.load();
-                if (gs.groups.isEmpty && gs.allTags.isEmpty) {
+                // B387 (low): chips never name a hidden
+                // group, nor a tag that only hidden works
+                // carry.
+                final hidden = PrivacySpace.hiddenChecker();
+                final visibleGroups = [
+                  for (final g in gs.groups)
+                    if (!PrivacySpace.isHiddenGroup(g.id)) g,
+                ];
+                final visibleTags = [
+                  for (final t in gs.allTags)
+                    if (gs.tagsOf.entries.any(
+                      (e) => e.value.contains(t) && !hidden(e.key),
+                    ))
+                      t,
+                ];
+                if (visibleGroups.isEmpty && visibleTags.isEmpty) {
                   return const SizedBox.shrink();
                 }
                 return SingleChildScrollView(
@@ -460,7 +486,7 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                           _tagFilter = null;
                         }),
                       ),
-                      for (final g in gs.groups) ...[
+                      for (final g in visibleGroups) ...[
                         const SizedBox(width: 8),
                         ChoiceChip(
                           label: Text(g.name),
@@ -471,7 +497,7 @@ class _CollectPageState extends State<CollectPage> with AnikumoDialogOwner {
                           }),
                         ),
                       ],
-                      for (final t in gs.allTags) ...[
+                      for (final t in visibleTags) ...[
                         const SizedBox(width: 8),
                         ChoiceChip(
                           label: Text('#$t'),

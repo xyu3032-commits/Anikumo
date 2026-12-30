@@ -84,6 +84,7 @@ class _TimelinePageState extends State<TimelinePage> {
     final now = DateTime.now();
     final years = List.generate(20, (i) => now.year - i);
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       useRootNavigator: true,
       maxHeightFactor: .86,
@@ -154,6 +155,7 @@ class _TimelinePageState extends State<TimelinePage> {
 
   void _showOptions() {
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       useRootNavigator: true,
       maxHeightFactor: .8,

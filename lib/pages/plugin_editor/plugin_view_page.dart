@@ -10,18 +10,21 @@ import 'package:flutter_mobx/flutter_mobx.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/card/rule_card.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/widget/anikumo_menu.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/pages/plugin_editor/rule_dialogs.dart';
 import 'package:anikumo/pages/plugin_editor/rule_health_widgets.dart';
+import 'package:anikumo/pages/plugin_editor/rule_import_validation_dialog.dart';
 import 'package:anikumo/pages/plugin_editor/rule_management_widgets.dart';
 import 'package:anikumo/pages/plugin_editor/rule_update_prompt.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/plugin/plugin_import_parser.dart';
+import 'package:anikumo/services/plugin/rule_import_validation.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import '../../utils/error_message.dart';
 
@@ -121,9 +124,21 @@ class _PluginViewPageState extends State<PluginViewPage> {
                 : parsed.failures.first);
         return;
       }
-      await _controller.updatePlugins(parsed.plugins);
-      AnikumoDialog.showToast(
-          message: S.f('已导入 {} 条规则，跳过重复 {} 条，失败 {} 条', [parsed.plugins.length, parsed.duplicateCount, parsed.failureCount]));
+      // B394 (#32): dedup/validation before saving.
+      final validation = validateRuleImportBatch(
+        parsed.plugins,
+        installed: _controller.pluginList,
+      );
+      if (!mounted) return;
+      if (!await confirmRuleImportValidation(context, validation)) return;
+      await _controller.updatePlugins(validation.accepted);
+      if (!mounted) return;
+      showRuleImportSummary(
+        context,
+        imported: validation.accepted.length,
+        duplicates: parsed.duplicateCount + validation.skippedCount,
+        failures: parsed.failureCount,
+      );
     } catch (error, stackTrace) {
       AnikumoLogger().e('Plugin: failed to import rules from file',
           error: error, stackTrace: stackTrace);
@@ -183,6 +198,12 @@ class _PluginViewPageState extends State<PluginViewPage> {
                   icon: const Icon(AnikumoIcons.close_rounded))
               : null,
           actions: [
+            // B379 （高3): shell back exits multi-select
+            // first instead of leaving the page.
+            BackInterceptor(
+              active: _selecting,
+              onIntercept: _leaveSelection,
+            ),
             if (_selecting)
               IconButton(
                 tooltip: S.t('删除所选规则'),

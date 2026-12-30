@@ -8,6 +8,7 @@ import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/pages/discover/bangumi_picker.dart';
+import 'package:anikumo/pages/discover/list_collab_sheet.dart';
 import 'package:anikumo/pages/discover/top_list_share_card.dart';
 import 'package:anikumo/services/library/user_library.dart';
 import 'package:anikumo/services/share/share_builders.dart';
@@ -16,6 +17,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/privacy/privacy_space.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// 我的榜单 (hub 区二）: user-created lists over their own collections
 /// and history — e.g. 「本季度神作」「补番计划」 — stored locally as
@@ -80,12 +82,20 @@ class _MyListsPageState extends State<MyListsPage> {
     setState(() => _lists = _lists.where((e) => e.id != list.id).toList());
     await UserListsStore.save(_lists);
     if (mounted) {
-      AnikumoDialog.showToast(context: context, message: S.f('已删除榜单「{}」', [list.name]));
+      AnikumoDialog.showToast(
+        context: context,
+        message: S.f('已删除榜单「{}」', [list.name]),
+      );
     }
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Theme(
+    data: immersiveHomeTheme(Theme.of(context)),
+    child: Builder(builder: _buildPage),
+  );
+
+  Widget _buildPage(BuildContext context) {
     // B375: guest mode hides personal lists / TOP.
     if (PrivacyGate.guestMode) {
       return Scaffold(
@@ -147,9 +157,7 @@ class _MyListsPageState extends State<MyListsPage> {
                           children: [
                             Text(
                               list.name,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
+                              style: Theme.of(context).textTheme.titleMedium
                                   ?.copyWith(fontWeight: FontWeight.w600),
                             ),
                             Text(
@@ -198,9 +206,7 @@ class _ListDetailPageState extends State<_ListDetailPage> {
   void _reload() {
     final lists = UserListsStore.load();
     _list = lists.where((e) => e.id == widget.listId).firstOrNull;
-    _resolved = {
-      for (final item in loadBangumiCandidates()) item.id: item,
-    };
+    _resolved = {for (final item in loadBangumiCandidates()) item.id: item};
   }
 
   Future<void> _persist() async {
@@ -258,45 +264,75 @@ class _ListDetailPageState extends State<_ListDetailPage> {
   // flipped on while it is open must hide it.
   Widget build(BuildContext context) => GuestGuard(
     title: S.t('我的榜单'),
-    builder: _buildGuarded,
+    // B378: pushed full-screen from the list — carry the
+    // immersive shell (theme + opaque bg + SafeArea body)
+    // like CharacterPage (B377); Builder gives
+    // _buildGuarded a descendant context of that Theme.
+    builder: (context) => Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Builder(builder: _buildGuarded),
+    ),
   );
 
   Widget _buildGuarded(BuildContext context) {
     final list = _list;
     if (list == null) {
       return Scaffold(
-        appBar: SysAppBar(title: Text(S.t('榜单'))),
-        body: GeneralEmptyState(
-          icon: AnikumoIcons.list_alt_outlined,
-          title: S.t('这个榜单不存在了'),
+        backgroundColor: ImmersivePalette.background,
+        appBar: SysAppBar(
+          title: Text(S.t('榜单')),
+          backgroundColor: ImmersivePalette.background,
+        ),
+        body: SafeArea(
+          child: GeneralEmptyState(
+            icon: AnikumoIcons.list_alt_outlined,
+            title: S.t('这个榜单不存在了'),
+          ),
         ),
       );
     }
     final items = _visibleItems(list);
     return Scaffold(
+      backgroundColor: ImmersivePalette.background,
       appBar: SysAppBar(
         title: Text(list.name),
+        backgroundColor: ImmersivePalette.background,
         actions: [
+          IconButton(
+            tooltip: S.t('协作编辑'),
+            onPressed: () => showListCollabSheet(
+              context,
+              list: list,
+              onMerged: (mergedIds) async {
+                setState(() {
+                  _list!.bangumiIds
+                    ..clear()
+                    ..addAll(mergedIds);
+                });
+                await _persist();
+              },
+            ),
+            icon: const Icon(Icons.group_outlined),
+          ),
           IconButton(
             tooltip: S.t('生成分享图'),
             onPressed: () {
               final items = _visibleItems(list);
               if (items.isEmpty) {
                 AnikumoDialog.showToast(
-                    context: context, message: S.t('榜单还是空的'));
+                  context: context,
+                  message: S.t('榜单还是空的'),
+                );
                 return;
               }
-              showTopListShareCard(context,
-                  listName: list.name, items: items);
+              showTopListShareCard(context, listName: list.name, items: items);
             },
             icon: const Icon(AnikumoIcons.image_outlined),
           ),
           IconButton(
             tooltip: _ranking ? S.t('完成排名') : S.t('拖拽排名'),
             onPressed: () => setState(() => _ranking = !_ranking),
-            icon: Icon(_ranking
-                ? AnikumoIcons.done
-                : Icons.swap_vert),
+            icon: Icon(_ranking ? AnikumoIcons.done : Icons.swap_vert),
           ),
           IconButton(
             tooltip: S.t('分享为文本'),
@@ -306,7 +342,9 @@ class _ListDetailPageState extends State<_ListDetailPage> {
           IconButton(
             tooltip: _editing ? S.t('完成') : S.t('编辑条目'),
             onPressed: () => setState(() => _editing = !_editing),
-            icon: Icon(_editing ? AnikumoIcons.done : AnikumoIcons.edit_outlined),
+            icon: Icon(
+              _editing ? AnikumoIcons.done : AnikumoIcons.edit_outlined,
+            ),
           ),
           IconButton(
             tooltip: S.t('添加番剧'),
@@ -315,88 +353,91 @@ class _ListDetailPageState extends State<_ListDetailPage> {
           ),
         ],
       ),
-      body: items.isEmpty
-          ? GeneralEmptyState(
-              icon: AnikumoIcons.playlist_add_outlined,
-              title: S.t('榜单还是空的'),
-              actions: [
-                StateActionButton.tonal(
-                  onPressed: _addItem,
-                  icon: AnikumoIcons.add,
-                  text: S.t('从追番/历史中添加'),
-                ),
-              ],
-            )
-          : _ranking
-              ? ReorderableListView.builder(
-                  padding: const EdgeInsets.all(12),
-                  itemCount: items.length,
-                  onReorder: (oldIndex, newIndex) async {
-                    setState(() {
-                      final reordered = reorderVisibleIds(
-                        _list!.bangumiIds,
-                        [for (final i in items) i.id],
-                        oldIndex,
-                        newIndex,
-                      );
-                      _list!.bangumiIds
-                        ..clear()
-                        ..addAll(reordered);
-                    });
-                    await _persist();
-                  },
-                  itemBuilder: (context, index) {
-                    final item = items[index];
-                    return ListTile(
-                      key: ValueKey('rank-${item.id}'),
-                      leading: Text(
-                        '${index + 1}',
-                        style: Theme.of(context)
-                            .textTheme
-                            .titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w800),
-                      ),
-                      title: Text(
-                        item.nameCn.isEmpty ? item.name : item.nameCn,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: const Icon(Icons.drag_handle),
+      body: SafeArea(
+        child: items.isEmpty
+            ? GeneralEmptyState(
+                icon: AnikumoIcons.playlist_add_outlined,
+                title: S.t('榜单还是空的'),
+                actions: [
+                  StateActionButton.tonal(
+                    onPressed: _addItem,
+                    icon: AnikumoIcons.add,
+                    text: S.t('从追番/历史中添加'),
+                  ),
+                ],
+              )
+            : _ranking
+            ? ReorderableListView.builder(
+                padding: const EdgeInsets.all(12),
+                itemCount: items.length,
+                onReorder: (oldIndex, newIndex) async {
+                  setState(() {
+                    final reordered = reorderVisibleIds(
+                      _list!.bangumiIds,
+                      [for (final i in items) i.id],
+                      oldIndex,
+                      newIndex,
                     );
-                  },
-                )
-              : GridView.builder(
-              padding: const EdgeInsets.all(StyleString.cardSpace),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount:
-                    MediaQuery.sizeOf(context).width > 600 ? 5 : 3,
-                mainAxisSpacing: StyleString.cardSpace - 2,
-                crossAxisSpacing: StyleString.cardSpace,
-                mainAxisExtent: MediaQuery.of(context).size.width /
-                        (MediaQuery.sizeOf(context).width > 600 ? 5 : 3) /
-                        0.65 +
-                    MediaQuery.textScalerOf(context).scale(32.0),
-              ),
-              itemCount: items.length,
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return Stack(
-                  children: [
-                    BangumiCardV(bangumiItem: item),
-                    if (_editing)
-                      Positioned(
-                        top: 2,
-                        right: 2,
-                        child: IconButton.filledTonal(
-                          tooltip: S.t('从榜单移除'),
-                          onPressed: () => _removeItem(item.id),
-                          icon: const Icon(AnikumoIcons.close, size: 18),
-                        ),
+                    _list!.bangumiIds
+                      ..clear()
+                      ..addAll(reordered);
+                  });
+                  await _persist();
+                },
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  return ListTile(
+                    key: ValueKey('rank-${item.id}'),
+                    leading: Text(
+                      '${index + 1}',
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w800,
                       ),
-                  ],
-                );
-              },
-            ),
+                    ),
+                    title: Text(
+                      item.nameCn.isEmpty ? item.name : item.nameCn,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: const Icon(Icons.drag_handle),
+                  );
+                },
+              )
+            : GridView.builder(
+                padding: const EdgeInsets.all(StyleString.cardSpace),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: MediaQuery.sizeOf(context).width > 600
+                      ? 5
+                      : 3,
+                  mainAxisSpacing: StyleString.cardSpace - 2,
+                  crossAxisSpacing: StyleString.cardSpace,
+                  mainAxisExtent:
+                      MediaQuery.of(context).size.width /
+                          (MediaQuery.sizeOf(context).width > 600 ? 5 : 3) /
+                          0.65 +
+                      MediaQuery.textScalerOf(context).scale(32.0),
+                ),
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final item = items[index];
+                  return Stack(
+                    children: [
+                      BangumiCardV(bangumiItem: item),
+                      if (_editing)
+                        Positioned(
+                          top: 2,
+                          right: 2,
+                          child: IconButton.filledTonal(
+                            tooltip: S.t('从榜单移除'),
+                            onPressed: () => _removeItem(item.id),
+                            icon: const Icon(AnikumoIcons.close, size: 18),
+                          ),
+                        ),
+                    ],
+                  );
+                },
+              ),
+      ),
     );
   }
 }

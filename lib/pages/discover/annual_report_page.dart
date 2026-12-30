@@ -2,13 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/pages/discover/annual_report_export.dart';
 import 'package:anikumo/pages/discover/report_share_card.dart';
 import 'package:anikumo/repositories/history_repository.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
+import 'package:anikumo/services/manga/manga_library.dart';
+import 'package:anikumo/services/novel/novel_library.dart';
 import 'package:anikumo/services/novel/novel_stats.dart';
 import 'package:anikumo/services/stats/annual_report.dart';
+import 'package:anikumo/services/stats/period_report.dart';
 import 'package:anikumo/utils/constants.dart';
 
 /// B337 (#38): 数据年报 — one calendar year across zones:
@@ -26,6 +31,21 @@ class AnnualReportPage extends StatefulWidget {
 
 class _AnnualReportPageState extends State<AnnualReportPage> {
   int? _year;
+  // B394 (#28): year / quarter / month editions.
+  ReportPeriodKind _kind = ReportPeriodKind.year;
+  int _index = 1;
+
+  String _periodLabel(int year) => switch (_kind) {
+    ReportPeriodKind.year => S.f('{} 年数据年报', [year]),
+    ReportPeriodKind.quarter => S.f('{} 年第 {} 季度报告', [year, _index]),
+    ReportPeriodKind.month => S.f('{} 年 {} 月报告', [year, _index]),
+  };
+
+  String _periodShort(int year) => switch (_kind) {
+    ReportPeriodKind.year => S.f('{} 年', [year]),
+    ReportPeriodKind.quarter => S.f('{} 年 Q{}', [year, _index]),
+    ReportPeriodKind.month => S.f('{} 年 {} 月', [year, _index]),
+  };
 
   String _hours(int minutes) => (minutes / 60).toStringAsFixed(1);
 
@@ -34,27 +54,58 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
   // direct routes included.
   Widget build(BuildContext context) => GuestGuard(
     title: S.t('数据年报'),
-    builder: _buildGuarded,
+    // B387 (#5): re-filter at once when the privacy
+    // space locks/unlocks while the report is open.
+    builder: (context) => ValueListenableBuilder<int>(
+      valueListenable: PrivacySpace.revision,
+      builder: (context, _, child) => _buildGuarded(context),
+    ),
   );
 
   Widget _buildGuarded(BuildContext context) {
     final theme = Theme.of(context);
-    final histories = inject<IHistoryRepository>().getAllHistories();
+    // B387 (#5): locked-hidden works never enter the
+    // annual aggregation — page, share card and the
+    // image/PDF export all consume this same report.
+    // Anime filters per work; manga/novel reading time
+    // is stored only as day aggregates with no per-work
+    // split, so while a hidden manga/novel exists and
+    // the space is locked, that zone's aggregate is
+    // left out whole rather than leaking hidden minutes
+    // inside the total (unlocking restores it).
+    final hidden = PrivacySpace.hiddenChecker();
+    final histories = inject<IHistoryRepository>()
+        .getAllHistories()
+        .where((h) => !hidden('anime:${h.bangumiItem.id}'))
+        .toList();
+    final hiddenKeys = PrivacySpace.unlocked
+        ? const <String>{}
+        : PrivacySpace.load().hiddenKeys;
+    final mangaHidden =
+        hiddenKeys.any((k) => k.startsWith('manga:')) ||
+        MangaLibraryStore.loadFavorites().any((f) => hidden('manga:${f.key}'));
+    final novelHidden =
+        hiddenKeys.any((k) => k.startsWith('novel:')) ||
+        NovelLibraryStore.loadFavorites().any(
+          (f) => hidden('novel:${f.storageKey}'),
+        );
     final manga = MangaStatsStore.load();
     final novel = NovelStatsStore.load();
     final years = annualReportYears(
       histories,
-      mangaSecondsByDay: manga.secondsByDay,
-      novelSecondsByDay: novel.secondsByDay,
+      mangaSecondsByDay: mangaHidden ? const {} : manga.secondsByDay,
+      novelSecondsByDay: novelHidden ? const {} : novel.secondsByDay,
     );
-    final year = (_year != null && years.contains(_year)) ? _year! : years.last;
-    final report = computeAnnualReport(
+    final year = (_year != null && _year! >= years.first) ? _year! : years.last;
+    final report = computePeriodReport(
       histories,
+      kind: _kind,
       year: year,
-      mangaSecondsByDay: manga.secondsByDay,
-      novelSecondsByDay: novel.secondsByDay,
-      mangaChaptersFinished: manga.chaptersFinished,
-      mangaPagesRead: manga.pagesRead,
+      index: _index,
+      mangaSecondsByDay: mangaHidden ? const {} : manga.secondsByDay,
+      novelSecondsByDay: novelHidden ? const {} : novel.secondsByDay,
+      mangaChaptersFinished: mangaHidden ? 0 : manga.chaptersFinished,
+      mangaPagesRead: mangaHidden ? 0 : manga.pagesRead,
     );
     final maxMonthly = report.monthlyTotalMinutes.fold<int>(
       0,
@@ -86,11 +137,16 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
         title: Text(S.t('数据年报')),
         actions: [
           IconButton(
+            tooltip: S.t('导出年报'),
+            icon: const Icon(Icons.download_outlined),
+            onPressed: () => showAnnualReportExport(context, report: report, periodLabel: _periodLabel(year)),
+          ),
+          IconButton(
             tooltip: S.t('分享卡'),
             icon: const Icon(AnikumoIcons.ios_share_rounded),
             onPressed: () => showReportShareCard(
               context,
-              periodLabel: S.f('{} 年数据年报', [year]),
+              periodLabel: _periodLabel(year),
               episodes: report.anime.episodes,
               minutes: report.totalMinutes,
               activeDays: report.activeDays,
@@ -102,30 +158,83 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
       body: ListView(
         padding: const EdgeInsets.all(StyleString.pagePadding),
         children: [
+          Center(
+            child: SegmentedButton<ReportPeriodKind>(
+              segments: [
+                ButtonSegment(
+                  value: ReportPeriodKind.year,
+                  label: Text(S.t('年报')),
+                ),
+                ButtonSegment(
+                  value: ReportPeriodKind.quarter,
+                  label: Text(S.t('季报')),
+                ),
+                ButtonSegment(
+                  value: ReportPeriodKind.month,
+                  label: Text(S.t('月报')),
+                ),
+              ],
+              selected: {_kind},
+              onSelectionChanged: (selection) => setState(() {
+                _kind = selection.first;
+                final now = DateTime.now();
+                _index = switch (_kind) {
+                  ReportPeriodKind.year => 1,
+                  ReportPeriodKind.quarter => (now.month - 1) ~/ 3 + 1,
+                  ReportPeriodKind.month => now.month,
+                };
+                if (_kind != ReportPeriodKind.year) _year = now.year;
+              }),
+              showSelectedIcon: false,
+            ),
+          ),
+          const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               IconButton(
-                tooltip: S.t('上一年'),
+                tooltip: S.t('上一期'),
                 icon: const Icon(Icons.chevron_left),
-                onPressed: years.indexOf(year) > 0
-                    ? () =>
-                          setState(() => _year = years[years.indexOf(year) - 1])
-                    : null,
+                onPressed: () {
+                  final stepped = stepReportPeriod(_kind, year, _index, -1);
+                  if (!years.contains(stepped.year) &&
+                      stepped.year < years.first) {
+                    return;
+                  }
+                  setState(() {
+                    _year = stepped.year;
+                    _index = stepped.index;
+                  });
+                },
               ),
               Text(
-                S.f('{} 年', [year]),
+                _periodShort(year),
                 style: theme.textTheme.titleLarge?.copyWith(
                   fontWeight: FontWeight.w800,
                 ),
               ),
               IconButton(
-                tooltip: S.t('下一年'),
+                tooltip: S.t('下一期'),
                 icon: const Icon(Icons.chevron_right),
-                onPressed: years.indexOf(year) < years.length - 1
-                    ? () =>
-                          setState(() => _year = years[years.indexOf(year) + 1])
-                    : null,
+                onPressed:
+                    reportPeriodIsFuture(
+                      _kind,
+                      stepReportPeriod(_kind, year, _index, 1).year,
+                      stepReportPeriod(_kind, year, _index, 1).index,
+                    )
+                    ? null
+                    : () {
+                        final stepped = stepReportPeriod(
+                          _kind,
+                          year,
+                          _index,
+                          1,
+                        );
+                        setState(() {
+                          _year = stepped.year;
+                          _index = stepped.index;
+                        });
+                      },
               ),
             ],
           ),
@@ -133,7 +242,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
           if (report.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 48),
-              child: Center(child: Text(S.t('这一年还没有观看或阅读记录'))),
+              child: Center(child: Text(S.t('这一期还没有观看或阅读记录'))),
             )
           else ...[
             Row(
@@ -154,7 +263,7 @@ class _AnnualReportPageState extends State<AnnualReportPage> {
             if (report.anime.topTitleName.isNotEmpty)
               ListTile(
                 leading: const Icon(Icons.favorite_outline),
-                title: Text(S.t('年度最爱')),
+                title: Text(_kind == ReportPeriodKind.year ? S.t('年度最爱') : S.t('本期最爱')),
                 subtitle: Text(
                   S.f('{} · {} 集', [
                     report.anime.topTitleName,

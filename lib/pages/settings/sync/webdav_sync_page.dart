@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/settings/settings_dropdown_tile.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
@@ -99,6 +100,10 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
           'conflict' => S.f('{}出现同步冲突，请到冲突页处理', [label]),
           _ => S.f('{}已是最新', [label]),
         };
+        if (WebDav.lastSyncUsedFullFallback) {
+          _message =
+              '${_message!}（${S.t('增量清单不可用，已回退全量同步')}）';
+        }
         if (mounted) setState(() {});
       });
 
@@ -159,6 +164,18 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
       canPop: !_busy,
       child: SettingsDetailScaffold(
         title: Text(S.t('多设备同步')),
+        // B379 （高3): app-bar / shell back stays while a
+        // sync runs (PopScope alone was bypassed by
+        // the declarative outlet pop). Marker only.
+        actions: [
+          BackInterceptor(
+            active: _busy,
+            onIntercept: () => ScaffoldMessenger.of(context)
+                .showSnackBar(
+                  SnackBar(content: Text(S.t('正在同步…'))),
+                ),
+          ),
+        ],
         body: SyncPageBody(
           maxWidth: 720,
           children: [
@@ -235,6 +252,32 @@ class _WebDavSyncPageState extends State<WebDavSyncPage> {
                     if (!mounted) return;
                     setState(() {});
                     if (syncEnabled) await _syncDanmakuShield();
+                  },
+                ),
+              ],
+            ),
+            SettingsSection(
+              title: Text(S.t('增量同步')),
+              margin: EdgeInsets.zero,
+              tiles: [
+                SettingsTile.switchTile(
+                  leading: AnikumoIcons.history_rounded,
+                  title: Text(S.t('WebDAV 增量同步')),
+                  description: Text(
+                    S.t('用清单比对只传变化的分区数据，未变化跳过传输；清单缺失或损坏时回退全量并明示'),
+                  ),
+                  initialValue:
+                      GStorage.getSetting(SettingsKeys.webDavIncrementalSync),
+                  enabled: enabled && !_busy,
+                  onToggle: (value) async {
+                    await GStorage.putSetting(
+                      SettingsKeys.webDavIncrementalSync,
+                      value ??
+                          !GStorage.getSetting(
+                            SettingsKeys.webDavIncrementalSync,
+                          ),
+                    );
+                    if (mounted) setState(() {});
                   },
                 ),
               ],

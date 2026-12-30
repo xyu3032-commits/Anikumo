@@ -8,6 +8,7 @@ import '../../services/manga/manga_source.dart';
 import '../../services/manga/manga_sources.dart';
 import '../../utils/error_message.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import '../../services/ui/immersive_home.dart';
 
 /// Batch 271: a source's comments for one comic.
 ///
@@ -156,37 +157,49 @@ class _MangaCommentsPageState extends State<MangaCommentsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _threadParent == null
-              ? S.t('评论')
-              : S.f('{} 的回复', [_threadParent!.userName]),
+    // B378: pushed full-screen from the manga detail —
+    // immersive shell like CharacterPage (B377); the
+    // captured theme is the immersive one so the thread
+    // banner / list / composer colours follow.
+    final theme = immersiveHomeTheme(Theme.of(context));
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: ImmersivePalette.background,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(
+            _threadParent == null
+                ? S.t('评论')
+                : S.f('{} 的回复', [_threadParent!.userName]),
+          ),
+          leading: _threadParent == null
+              ? null
+              : IconButton(
+                  tooltip: S.t('返回'),
+                  icon: const Icon(AnikumoIcons.arrow_back_rounded),
+                  onPressed: _closeThread,
+                ),
         ),
-        leading: _threadParent == null
-            ? null
-            : IconButton(
-                tooltip: S.t('返回'),
-                icon: const Icon(AnikumoIcons.arrow_back_rounded),
-                onPressed: _closeThread,
-              ),
-      ),
-      body: Column(
-        children: [
-          if (_threadParent != null)
-            Container(
-              width: double.infinity,
-              color: theme.colorScheme.surfaceContainerHighest,
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-              child: Text(
-                _threadParent!.content,
-                style: theme.textTheme.bodyMedium,
-              ),
-            ),
-          Expanded(child: _buildList(theme)),
-          if (_supported) _buildComposer(theme),
-        ],
+        body: SafeArea(
+          child: Column(
+            children: [
+              if (_threadParent != null)
+                Container(
+                  width: double.infinity,
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                  child: Text(
+                    _threadParent!.content,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+              Expanded(child: _buildList(theme)),
+              if (_supported) _buildComposer(theme),
+            ],
+          ),
+        ),
       ),
     );
   }

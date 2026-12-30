@@ -3,6 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/bean/dialog/dialog.dart';
+import 'package:anikumo/services/platform/car_voice_broadcast.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// B373 (#30): car big-button mode.
@@ -29,6 +32,11 @@ class _CarModePageState extends State<CarModePage> {
       DeviceOrientation.landscapeRight,
       DeviceOrientation.portraitUp,
     ]);
+    // B384 (#23): speak today's updates on entry when
+    // the broadcast switch is on.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      CarVoiceBroadcast.speakOnEnter();
+    });
   }
 
   @override
@@ -38,7 +46,13 @@ class _CarModePageState extends State<CarModePage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  // B387 (#6): guest guard — the tiles lead to continue
+  // watching / downloads / settings, and the broadcast
+  // speaks personal updates; none of it for guests.
+  Widget build(BuildContext context) =>
+      GuestGuard(title: S.t('车载大按钮模式'), builder: _buildGuarded);
+
+  Widget _buildGuarded(BuildContext context) {
     final theme = immersiveHomeTheme(Theme.of(context));
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -94,6 +108,39 @@ class _CarModePageState extends State<CarModePage> {
                   style: theme.textTheme.titleMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
+                ),
+                const SizedBox(height: 12),
+                // B384 (#23): voice broadcast switch +
+                // manual replay, big enough for a glance.
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        S.t('语音播报今日更新'),
+                        style: theme.textTheme.titleLarge,
+                      ),
+                    ),
+                    Switch(
+                      value: CarVoiceBroadcast.enabled,
+                      onChanged: (value) async {
+                        await CarVoiceBroadcast.setEnabled(value);
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      onPressed: () async {
+                        final spoke = await CarVoiceBroadcast.speak(
+                          manual: true,
+                        );
+                        if (!spoke && mounted) {
+                          AnikumoDialog.showToast(message: S.t('播报失败，系统朗读不可用'));
+                        }
+                      },
+                      icon: const Icon(Icons.record_voice_over_rounded),
+                      label: Text(S.t('播报更新')),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 20),
                 Expanded(

@@ -103,3 +103,75 @@ int largestCountIndex(List<CompareEntry> entries) {
   }
   return counted >= 2 ? best : -1;
 }
+
+/// B386 (#38): one reason a similar work is worth
+/// picking, as a Chinese source string plus format
+/// args for S.f. Reasons are derived only from fields
+/// both entries actually carry — missing data yields
+/// no reason, never an invented one.
+class CompareReason {
+  const CompareReason(this.template, [this.args = const []]);
+
+  /// S.t/S.f source template ('{}' placeholders).
+  final String template;
+  final List<Object> args;
+}
+
+/// Reasons to prefer [entry] over [base] (the first
+/// tray entry), strongest first, at most [limit].
+List<CompareReason> compareReasons(
+  CompareEntry base,
+  CompareEntry entry, {
+  int limit = 3,
+}) {
+  final reasons = <CompareReason>[];
+  final sharedTags = [
+    for (final tag in entry.tags)
+      if (base.tags.contains(tag)) tag,
+  ];
+  if (sharedTags.isNotEmpty) {
+    reasons.add(CompareReason('同为 {} 题材', [sharedTags.take(3).join(' · ')]));
+  }
+  final baseScore = base.score;
+  final score = entry.score;
+  if (baseScore != null && score != null && score - baseScore >= 0.3) {
+    reasons.add(
+      CompareReason('评分高 {} 分', [(score - baseScore).toStringAsFixed(1)]),
+    );
+  }
+  final baseCount = base.count;
+  final count = entry.count;
+  if (baseCount != null && count != null && count > baseCount) {
+    reasons.add(
+      CompareReason('内容更全，多 {} {}', [count - baseCount, entry.countUnit]),
+    );
+  }
+  if (entry.collectLabel.isNotEmpty && base.collectLabel.isEmpty) {
+    reasons.add(const CompareReason('你已收藏这一部'));
+  }
+  if (entry.progressLabel.isNotEmpty && base.progressLabel.isEmpty) {
+    reasons.add(const CompareReason('你已经开始看这一部'));
+  }
+  if (entry.zone != base.zone) {
+    reasons.add(CompareReason('在{}区也能找到', [entry.zone]));
+  }
+  return reasons.take(limit).toList(growable: false);
+}
+
+/// B395 (#36): entries safe to put in an exported
+/// image — hidden works (by key or title) never leave
+/// the device in a share card. Pure.
+List<CompareEntry> exportableCompareEntries(
+  List<CompareEntry> entries, {
+  required bool Function(String key) isHidden,
+  required Set<String> hiddenTitles,
+}) {
+  return [
+    for (final e in entries)
+      if (!isHidden(e.key) &&
+          !hiddenTitles.any(
+            (t) => t.length >= 2 && e.title.contains(t),
+          ))
+        e,
+  ];
+}

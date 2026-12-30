@@ -14,6 +14,7 @@ import 'package:anikumo/pages/onboarding/steps/update_source_step.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/services/platform/app_exit.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/ui/startup_page.dart';
 import 'package:anikumo/services/update/startup_update_check.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -146,7 +147,8 @@ class _OnboardingPageState extends State<OnboardingPage> {
       isEnabled: () => GStorage.getSetting(SettingsKeys.autoUpdate),
       checkForUpdate: () => myController.checkUpdate(type: 'auto'),
     ));
-    context.navigate(GStorage.getSetting(SettingsKeys.defaultStartupPage));
+    // B379 （高5): single startup-page source.
+    context.navigate(StartupPage.resolve());
   }
 
   Widget _buildBottomBar(BuildContext context) {

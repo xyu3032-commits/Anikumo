@@ -7,172 +7,159 @@ import 'generated/BBCodeListener.dart';
 import 'generated/BBCodeParser.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
+/// B379 （高2): tag start positions used to live in one
+/// process-global [bbCodeTag], so (a) nested same-name
+/// tags overwrote each other, (b) an exception mid-walk
+/// left stale indices that the NEXT comment inherited,
+/// and (c) empty/mismatched tags dereferenced null or
+/// out-of-range indices (`[url][/url]`, `[size]…` without
+/// an attribute, `[color=#zzz]…`). Positions now live on
+/// this listener instance as a per-tag stack, and every
+/// exit validates its index and attribute before use.
 class BBCodeBaseListener implements BBCodeListener {
   final List<dynamic> bbcode = [];
 
-  /// 记录进入标签时的位置
-  void _enterTag(TagContext ctx) {
-    final tagName = ctx.tagName?.text;
+  /// Start index stack per normalized (lowercase) tag.
+  final Map<String, List<int>> _open = {};
 
-    switch (tagName) {
-      case 'URL':
-      case 'url':
-        bbCodeTag.link = bbcode.length;
-        break;
-      case 'USER':
-      case 'user':
-        bbCodeTag.link = bbcode.length;
-        break;
-      case 'QUOTE':
-      case 'quote':
-        bbCodeTag.quoted = bbcode.length;
-        break;
-      case 'B':
-      case 'b':
-        bbCodeTag.bold = bbcode.length;
-        break;
-      case 'I':
-      case 'i':
-        bbCodeTag.italic = bbcode.length;
-        break;
-      case 'S':
-      case 's':
-        bbCodeTag.strikeThrough = bbcode.length;
-        break;
-      case 'U':
-      case 'u':
-        bbCodeTag.underline = bbcode.length;
-        break;
-      case 'PHOTO':
-      case 'photo':
-      case 'IMG':
-      case 'img':
-        bbCodeTag.img = bbcode.length;
-        break;
-      case 'MASK':
-      case 'mask':
-        bbCodeTag.masked = bbcode.length;
-        break;
-      case 'SIZE':
-      case 'size':
-        bbCodeTag.size = bbcode.length;
-        break;
-      case 'COLOR':
-      case 'color':
-        bbCodeTag.color = bbcode.length;
-        break;
-      default:
-        AnikumoLogger().e(
-            'BBCode: unrecognized Tag: ${ctx.text}, please submit an issue with logs, bangumi, and episode information');
-        break;
+  static const _known = {
+    'url',
+    'user',
+    'quote',
+    'b',
+    'i',
+    's',
+    'u',
+    'photo',
+    'img',
+    'mask',
+    'size',
+    'color',
+  };
+
+  String? _tagName(TagContext ctx) => ctx.tagName?.text?.toLowerCase();
+
+  void _enterTag(TagContext ctx) {
+    final tagName = _tagName(ctx);
+    if (tagName == null || !_known.contains(tagName)) {
+      AnikumoLogger().e(
+          'BBCode: unrecognized Tag: ${ctx.text}, please submit an issue with logs, bangumi, and episode information');
+      return;
+    }
+    (_open[tagName] ??= []).add(bbcode.length);
+  }
+
+  /// Pops the matching start index; null when the exit has
+  /// no enter (mismatched markup) — the tag is then a no-op.
+  int? _popStart(String tagName) {
+    final stack = _open[tagName];
+    if (stack == null || stack.isEmpty) return null;
+    final start = stack.removeLast();
+    if (stack.isEmpty) _open.remove(tagName);
+    return start;
+  }
+
+  /// Applies [apply] to every BBCodeText in [start, end).
+  void _applyRange(int? start, void Function(BBCodeText) apply) {
+    if (start == null) return;
+    final from = start.clamp(0, bbcode.length);
+    for (int i = from; i < bbcode.length; i++) {
+      final node = bbcode[i];
+      if (node is BBCodeText) apply(node);
     }
   }
 
-  /// 对标签内所有的 BBCodeText 叠加样式
-  void _exitTag(TagContext ctx) {
-    final tagName = ctx.tagName?.text;
+  BBCodeText? _textAt(int? index) {
+    if (index == null || index < 0 || index >= bbcode.length) return null;
+    final node = bbcode[index];
+    return node is BBCodeText ? node : null;
+  }
 
+  /// Validates a color attribute: `#rgb`, `#rrggbb`,
+  /// `#aarrggbb` hex, or a plain color name. Anything else
+  /// (e.g. `#gggggg`, `red;evil`) is dropped, not parsed.
+  static String? sanitizeColor(String? raw) {
+    final value = raw?.trim();
+    if (value == null || value.isEmpty) return null;
+    if (value.startsWith('#')) {
+      final hex = value.substring(1);
+      final ok = (hex.length == 3 || hex.length == 6 || hex.length == 8) &&
+          RegExp(r'^[0-9a-fA-F]+$').hasMatch(hex);
+      return ok ? value : null;
+    }
+    return RegExp(r'^[a-zA-Z]+$').hasMatch(value) ? value : null;
+  }
+
+  /// `[size=…]`: missing/non-numeric attribute keeps the
+  /// default size; absurd values are clamped so a comment
+  /// cannot blow up (or zero out) the layout.
+  static int? sanitizeSize(String? raw) {
+    final parsed = int.tryParse(raw?.trim() ?? '');
+    if (parsed == null) return null;
+    return parsed.clamp(8, 72);
+  }
+
+  void _exitTag(TagContext ctx) {
+    final tagName = _tagName(ctx);
+    if (tagName == null || !_known.contains(tagName)) {
+      AnikumoLogger().e(
+          'BBCode: unrecognized Tag: ${ctx.text}, please submit an issue with logs, bangumi, and episode information');
+      return;
+    }
+    final start = _popStart(tagName);
     switch (tagName) {
-      case 'URL':
       case 'url':
-        if (bbcode.isNotEmpty && bbcode[bbCodeTag.link!] is BBCodeText) {
-          if (ctx.attr != null) {
-            bbcode[bbCodeTag.link!].link = ctx.attr!.text;
-          } else {
-            bbcode[bbCodeTag.link!].link = bbcode[bbCodeTag.link!].text;
-          }
+        // Empty [url][/url]: start == bbcode.length, no
+        // text node to attach the link to — no-op.
+        final node = _textAt(start);
+        if (node != null) {
+          final attr = ctx.attr?.text?.trim();
+          node.link = (attr != null && attr.isNotEmpty) ? attr : node.text;
         }
         break;
-      case 'USER':
       case 'user':
-        if (bbcode.isNotEmpty &&
-            ctx.attr != null &&
-            bbcode[bbCodeTag.link!] is BBCodeText) {
-          bbcode[bbCodeTag.link!].link =
-              'https://bangumi.tv/user/${ctx.attr!.text}';
-          bbcode[bbCodeTag.link!].text = '@${bbcode[bbCodeTag.link!].text}';
+        final node = _textAt(start);
+        final attr = ctx.attr?.text?.trim();
+        if (node != null && attr != null && attr.isNotEmpty) {
+          node.link = 'https://bangumi.tv/user/$attr';
+          if (!node.text.startsWith('@')) node.text = '@${node.text}';
         }
         break;
-      case 'QUOTE':
       case 'quote':
-        for (int i = bbCodeTag.quoted!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].quoted = true;
-          }
+        _applyRange(start, (node) => node.quoted = true);
+        if (start != null) {
+          bbcode.add(const Icon(AnikumoIcons.format_quote));
         }
-        // Add icon to the end of quoted text
-        bbcode.add(const Icon(AnikumoIcons.format_quote));
         break;
-      case 'B':
       case 'b':
-        for (int i = bbCodeTag.bold!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].bold = true;
-          }
-        }
+        _applyRange(start, (node) => node.bold = true);
         break;
-      case 'I':
       case 'i':
-        for (int i = bbCodeTag.italic!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].italic = true;
-          }
-        }
+        _applyRange(start, (node) => node.italic = true);
         break;
-      case 'S':
       case 's':
-        for (int i = bbCodeTag.strikeThrough!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].strikeThrough = true;
-          }
-        }
+        _applyRange(start, (node) => node.strikeThrough = true);
         break;
-      case 'U':
       case 'u':
-        for (int i = bbCodeTag.underline!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].underline = true;
-          }
-        }
+        _applyRange(start, (node) => node.underline = true);
         break;
-      case 'PHOTO':
       case 'photo':
-      case 'IMG':
       case 'img':
-        if (bbCodeTag.img! < bbcode.length &&
-            bbcode.isNotEmpty &&
-            bbcode[bbCodeTag.img!] is BBCodeText) {
-          bbcode[bbCodeTag.img!] =
-              BBCodeImg(imageUrl: bbcode[bbCodeTag.img!].text);
+        final node = _textAt(start);
+        if (node != null && start != null) {
+          bbcode[start] = BBCodeImg(imageUrl: node.text.trim());
         }
         break;
-      case 'MASK':
       case 'mask':
-        for (int i = bbCodeTag.masked!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].masked = true;
-          }
-        }
+        _applyRange(start, (node) => node.masked = true);
         break;
-      case 'SIZE':
       case 'size':
-        for (int i = bbCodeTag.size!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].size = int.parse(ctx.attr!.text!);
-          }
-        }
+        final size = sanitizeSize(ctx.attr?.text);
+        if (size != null) _applyRange(start, (node) => node.size = size);
         break;
-      case 'COLOR':
       case 'color':
-        for (int i = bbCodeTag.color!; i < bbcode.length; i++) {
-          if (bbcode.isNotEmpty && bbcode[i] is BBCodeText) {
-            bbcode[i].color = ctx.attr?.text;
-          }
-        }
-        break;
-      default:
-        AnikumoLogger().e(
-            'BBCode: unrecognized Tag: ${ctx.text}, please submit an issue with logs, bangumi, and episode information');
+        final color = sanitizeColor(ctx.attr?.text);
+        if (color != null) _applyRange(start, (node) => node.color = color);
         break;
     }
   }
@@ -181,7 +168,12 @@ class BBCodeBaseListener implements BBCodeListener {
   void enterDocument(DocumentContext ctx) {}
 
   @override
-  void exitDocument(DocumentContext ctx) {}
+  void exitDocument(DocumentContext ctx) {
+    // Unclosed tags leave stack entries behind; they die
+    // with this instance, but clear anyway so a reused
+    // listener can never inherit stale indices.
+    _open.clear();
+  }
 
   @override
   void enterElement(ElementContext ctx) {}
@@ -210,7 +202,7 @@ class BBCodeBaseListener implements BBCodeListener {
   @override
   void enterBgm(BgmContext ctx) {
     /// 处理 (bgm35) 类型的表情
-    bbcode.add(BBCodeBgm(id: int.tryParse(ctx.id!.text!) ?? 0));
+    bbcode.add(BBCodeBgm(id: int.tryParse(ctx.id?.text ?? '') ?? 0));
   }
 
   @override
@@ -219,7 +211,7 @@ class BBCodeBaseListener implements BBCodeListener {
   @override
   void enterMusume(MusumeContext ctx) {
     /// 处理 (musume_07) 类型的表情
-    bbcode.add(BBCodeMusume(id: int.tryParse(ctx.id!.text!) ?? 0));
+    bbcode.add(BBCodeMusume(id: int.tryParse(ctx.id?.text ?? '') ?? 0));
   }
 
   @override
@@ -229,7 +221,7 @@ class BBCodeBaseListener implements BBCodeListener {
   void enterSticker(StickerContext ctx) {
     /// 处理 (=A=) 类型的表情
     /// ctx.start!.type 为 BBCode.tokens 内的 token 值
-    bbcode.add(BBCodeSticker(id: ctx.start!.type - 11));
+    bbcode.add(BBCodeSticker(id: (ctx.start?.type ?? 11) - 11));
   }
 
   @override

@@ -31,6 +31,7 @@ import 'package:anikumo/services/platform/webview_feature_service.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/player/mini_player_session.dart';
+import 'package:anikumo/services/dlna/dlna_startup_restore.dart';
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -55,8 +56,7 @@ void main(List<String> args) async {
   // Batch 239: 128 -> 96 MB, same reasoning — the width
   // caps keep the visible working set resident; what got
   // trimmed is the tail of pages nobody scrolls back to.
-  PaintingBinding.instance.imageCache.maximumSizeBytes =
-      96 * 1024 * 1024;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 96 * 1024 * 1024;
   AppDeepLinks().start();
   // Batch 307 (#25): desktop multi-window sibling instance.
   final launchRoute = DesktopMultiWindow.routeFromArgs(args);
@@ -69,11 +69,13 @@ void main(List<String> args) async {
   MediaKit.ensureInitialized();
   if (Platform.isAndroid || Platform.isIOS) {
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-    SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
-      systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarDividerColor: Colors.transparent,
-      statusBarColor: Colors.transparent,
-    ));
+    SystemChrome.setSystemUIOverlayStyle(
+      const SystemUiOverlayStyle(
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        statusBarColor: Colors.transparent,
+      ),
+    );
   }
 
   if (Platform.isAndroid) {
@@ -98,24 +100,37 @@ void main(List<String> args) async {
         await windowManager.focus();
       });
     }
-    runApp(MaterialApp(
+    runApp(
+      MaterialApp(
         title: '初始化失败',
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [
           Locale.fromSubtags(
-              languageCode: 'zh', scriptCode: 'Hans', countryCode: "CN")
+            languageCode: 'zh',
+            scriptCode: 'Hans',
+            countryCode: "CN",
+          ),
         ],
         locale: const Locale.fromSubtags(
-            languageCode: 'zh', scriptCode: 'Hans', countryCode: "CN"),
+          languageCode: 'zh',
+          scriptCode: 'Hans',
+          countryCode: "CN",
+        ),
         builder: (context, child) {
           return const StorageErrorPage();
-        }));
+        },
+      ),
+    );
     return;
   }
   // B376: macOS bookmark restore is IO that nothing on
   // the first frame reads (download state itself restores
   // deferred in InitPage) — don't block runApp on it.
   unawaited(DownloadDirectoryService().restoreAccess());
+  // B379: bring back the DLNA server / cast receiver if
+  // their switches were left on — previously they only
+  // restarted when the settings section was opened.
+  unawaited(restoreDlnaOnStartup());
   final showWindowButton = DesktopWindowConfig.showWindowButton;
   if (isDesktop()) {
     await windowManager.ensureInitialized();
@@ -151,10 +166,7 @@ void main(List<String> args) async {
   // so the directory scans never compete with cold start;
   // the stores are byte-bounded either way, just later.
   unawaited(
-    Future<void>.delayed(
-      const Duration(seconds: 60),
-      trimImageCachesToBudgets,
-    ),
+    Future<void>.delayed(const Duration(seconds: 60), trimImageCachesToBudgets),
   );
   runApp(
     ModularApp(

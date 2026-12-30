@@ -101,9 +101,7 @@ abstract final class RuleSourceHealthService {
   }) async {
     final watch = Stopwatch()..start();
     try {
-      await plugin
-          .queryBangumi(keyword, shouldRethrow: true)
-          .timeout(timeout);
+      await plugin.queryBangumi(keyword, shouldRethrow: true).timeout(timeout);
       watch.stop();
       return RuleHealthResult(
         pluginName: plugin.name,
@@ -132,7 +130,8 @@ abstract final class RuleSourceHealthService {
     String keyword = kRuleHealthProbeKeyword,
     Duration timeout = kRuleHealthProbeTimeout,
   }) async {
-    final run = probe ?? (p) => probePlugin(p, keyword: keyword, timeout: timeout);
+    final run =
+        probe ?? (p) => probePlugin(p, keyword: keyword, timeout: timeout);
     final results = await Future.wait(plugins.map(run));
     return results;
   }
@@ -151,8 +150,14 @@ class RuleHealthStore extends ChangeNotifier {
 
   RuleHealthResult? resultFor(String pluginName) => _results[pluginName];
 
-  bool isFailed(String pluginName) =>
-      _results[pluginName]?.isFailed ?? false;
+  /// B385 (#34): replaces one rule's result after an
+  /// auto-fix retest, without a full probe pass.
+  void updateResult(RuleHealthResult result) {
+    _results[result.pluginName] = result;
+    notifyListeners();
+  }
+
+  bool isFailed(String pluginName) => _results[pluginName]?.isFailed ?? false;
 
   List<RuleHealthResult> get failedResults =>
       _results.values.where((r) => r.isFailed).toList(growable: false);

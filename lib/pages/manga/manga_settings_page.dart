@@ -17,7 +17,10 @@ import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
 import 'package:anikumo/services/manga/manga_page_cache.dart';
 import 'package:anikumo/services/manga/reader_settings.dart';
+import 'package:anikumo/services/manga/reader_spread.dart';
+import 'package:anikumo/services/sync/zone_sync.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/bean/widget/endpoint_fields.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
 /// Manga settings, structured after Venera's SettingsPage: an
@@ -341,13 +344,28 @@ class _ExploreSettingsPageState extends State<_ExploreSettingsPage> {
       children: [
         _SwitchRow(
           title: '显示 Suggestive 内容',
-          subtitle: '关掉后，源的列表只返回全年龄（safe）作品',
+          subtitle: S.t('关掉后，列表会过滤掉源标注为 Suggestive 及以上的作品'),
           value: allowSuggestive,
           onChanged: (value) {
             GStorage.putSetting(SettingsKeys.mangaAllowSuggestive, value);
             setState(() {});
           },
         ),
+        // B384 (#26): user OCR/translation endpoint;
+        // empty keeps on-device OCR.
+        EndpointSectionTitle('漫画 OCR 翻译引擎（自填）'),
+        EndpointField(
+          label: S.t('OCR 端点地址'),
+          settingKey: SettingsKeys.mangaOcrEndpoint,
+          allowHttpKey: SettingsKeys.mangaOcrAllowHttp,
+          hint: 'https://…/ocr',
+        ),
+        EndpointField(
+          label: S.t('OCR 密钥（可选）'),
+          settingKey: SettingsKeys.mangaOcrApiKey,
+          secret: true,
+        ),
+        Text(S.t('填写后页面翻译改走该端点（POST 图片，返回文字块坐标）；留空使用本机识别。密钥只存本机。')),
         _SelectRow<int>(
           title: '首页历史显示数量',
           valueLabel: S.f('{} 本', [railCount]),
@@ -387,14 +405,63 @@ class _ReadingSettingsPageState extends State<_ReadingSettingsPage> {
       children: [
         // B359 (#41): eye-care mode (shared with novel reader).
         const EyeCareSettingsSection(),
-        _SwitchRow(
-          title: '漫画双页模式',
-          subtitle: '宽屏或横屏并排显示两页，条漫不受影响',
-          value: readSettingOrDefault(SettingsKeys.mangaDoublePage),
-          onChanged: (value) async {
-            await GStorage.putSetting(SettingsKeys.mangaDoublePage, value);
+        // B393 (#25): double-page fit mode.
+        _SelectRow<String>(
+          title: '双页适配方式',
+          valueLabel: switch (MangaDoublePageMode.resolve(
+            readSettingOrDefault(SettingsKeys.mangaDoublePageMode),
+            legacyEnabled:
+                readSettingOrDefault(SettingsKeys.mangaDoublePage),
+          )) {
+            MangaDoublePageMode.always => '始终双页',
+            MangaDoublePageMode.auto => '自动（横屏/宽屏）',
+            _ => '关闭双页',
+          },
+          options: const [
+            (MangaDoublePageMode.off, '关闭双页'),
+            (MangaDoublePageMode.auto, '自动（横屏/宽屏）'),
+            (MangaDoublePageMode.always, '始终双页'),
+          ],
+          onSelected: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.mangaDoublePageMode,
+              value,
+            );
+            // Keep the legacy boolean in step for any
+            // older reader of it.
+            await GStorage.putSetting(
+              SettingsKeys.mangaDoublePage,
+              value != MangaDoublePageMode.off,
+            );
             if (mounted) setState(() {});
           },
+        ),
+        // B393 (#26): cloud bookmark via existing sync.
+        _SwitchRow(
+          title: '阅读进度云端书签',
+          subtitle: '经现有 WebDAV 同步漫画进度，逐部取较新进度合并',
+          value: readSettingOrDefault(
+            SettingsKeys.mangaCloudBookmarkEnabled,
+          ),
+          onChanged: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.mangaCloudBookmarkEnabled,
+              value,
+            );
+            if (mounted) setState(() {});
+          },
+        ),
+        ListTile(
+          title: Text(
+            ZoneSyncService.lastSyncedAtMs('manga') > 0
+                ? S.f('上次同步：{}', [
+                    DateTime.fromMillisecondsSinceEpoch(
+                      ZoneSyncService.lastSyncedAtMs('manga'),
+                    ).toString().substring(0, 16),
+                  ])
+                : S.t('尚未同步过漫画进度'),
+          ),
+          subtitle: Text(S.t('关闭后进度不随同步上传下载，本机进度保留')),
         ),
         _SelectRow<String>(
           title: '阅读模式',

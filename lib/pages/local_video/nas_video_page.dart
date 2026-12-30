@@ -11,6 +11,7 @@ import 'package:anikumo/services/local_media/nas_video_library.dart';
 import 'package:anikumo/services/local_media/nas_video_playback.dart';
 import 'package:anikumo/services/local_media/nas_video_relay.dart';
 import 'package:anikumo/utils/format.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 String _message(NasFailure failure) => switch (failure) {
   NasFailure.auth => S.t('WebDAV 鉴权失败，请检查账号、密码和权限'),
@@ -49,7 +50,11 @@ class _NasVideoPageState extends State<NasVideoPage> {
       if (!mounted) return;
       final result = await showDialog<_ServerDraft>(
         context: context,
-        builder: (_) => _ServerDialog(server, credentials),
+        // B378: dialog from the State context — immersive.
+        builder: (dialogContext) => Theme(
+          data: immersiveHomeTheme(Theme.of(dialogContext)),
+          child: _ServerDialog(server, credentials),
+        ),
       );
       if (result == null) return;
       await _store.save(
@@ -70,18 +75,21 @@ class _NasVideoPageState extends State<NasVideoPage> {
     try {
       final accepted = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text(S.f('删除服务器「{}」？', [server.name])),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(S.t('取消')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(S.t('删除')),
-            ),
-          ],
+        builder: (context) => Theme(
+          data: immersiveHomeTheme(Theme.of(context)),
+          child: AlertDialog(
+            title: Text(S.f('删除服务器「{}」？', [server.name])),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(S.t('取消')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(S.t('删除')),
+              ),
+            ],
+          ),
         ),
       );
       if (accepted == true) await _store.remove(server.id);
@@ -95,51 +103,59 @@ class _NasVideoPageState extends State<NasVideoPage> {
   @override
   Widget build(BuildContext context) {
     final servers = _store.load();
-    return Scaffold(
-      appBar: SysAppBar(
-        title: Text(S.t('局域网媒体库')),
-        actions: [
-          IconButton(
-            onPressed: _busy ? null : _edit,
-            tooltip: S.t('添加 WebDAV 服务器'),
-            icon: const Icon(Icons.add),
-          ),
-        ],
-      ),
-      body: servers.isEmpty
-          ? Center(
-              child: FilledButton.icon(
-                onPressed: _busy ? null : _edit,
-                icon: const Icon(Icons.add),
-                label: Text(S.t('添加 WebDAV 服务器')),
-              ),
-            )
-          : ListView.builder(
-              itemCount: servers.length,
-              itemBuilder: (context, index) {
-                final server = servers[index];
-                return ListTile(
-                  leading: const Icon(Icons.storage),
-                  title: Text(server.name),
-                  subtitle: Text(server.root.toString()),
-                  onTap: _busy
-                      ? null
-                      : () => context.pushNamed(
-                          '/local-video/nas/browse',
-                          arguments: (server, _store),
-                        ),
-                  trailing: PopupMenuButton<bool>(
-                    enabled: !_busy,
-                    onSelected: (edit) =>
-                        edit ? _edit(server) : _remove(server),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(value: true, child: Text(S.t('编辑'))),
-                      PopupMenuItem(value: false, child: Text(S.t('删除'))),
-                    ],
-                  ),
-                );
-              },
+    // B378: pushed full-screen — immersive shell (B377).
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: SysAppBar(
+          title: Text(S.t('局域网媒体库')),
+          backgroundColor: ImmersivePalette.background,
+          actions: [
+            IconButton(
+              onPressed: _busy ? null : _edit,
+              tooltip: S.t('添加 WebDAV 服务器'),
+              icon: const Icon(Icons.add),
             ),
+          ],
+        ),
+        body: SafeArea(
+          child: servers.isEmpty
+              ? Center(
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : _edit,
+                    icon: const Icon(Icons.add),
+                    label: Text(S.t('添加 WebDAV 服务器')),
+                  ),
+                )
+              : ListView.builder(
+                  itemCount: servers.length,
+                  itemBuilder: (context, index) {
+                    final server = servers[index];
+                    return ListTile(
+                      leading: const Icon(Icons.storage),
+                      title: Text(server.name),
+                      subtitle: Text(server.root.toString()),
+                      onTap: _busy
+                          ? null
+                          : () => context.pushNamed(
+                              '/local-video/nas/browse',
+                              arguments: (server, _store),
+                            ),
+                      trailing: PopupMenuButton<bool>(
+                        enabled: !_busy,
+                        onSelected: (edit) =>
+                            edit ? _edit(server) : _remove(server),
+                        itemBuilder: (_) => [
+                          PopupMenuItem(value: true, child: Text(S.t('编辑'))),
+                          PopupMenuItem(value: false, child: Text(S.t('删除'))),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ),
     );
   }
 }
@@ -364,87 +380,98 @@ class _NasVideoBrowsePageState extends State<NasVideoBrowsePage> {
         .where((s) => s.isNotEmpty)
         .skip(rootParts)
         .join('/');
-    return Scaffold(
-      appBar: SysAppBar(
-        title: Text(widget.server.name),
-        actions: [
-          if (!atRoot)
+    // B378: browse page pushed from the server list —
+    // same immersive shell.
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: SysAppBar(
+          title: Text(widget.server.name),
+          backgroundColor: ImmersivePalette.background,
+          actions: [
+            if (!atRoot)
+              IconButton(
+                onPressed: busy ? null : () => _open(widget.server.root),
+                tooltip: S.t('返回媒体库根目录'),
+                icon: const Icon(Icons.home_outlined),
+              ),
             IconButton(
-              onPressed: busy ? null : () => _open(widget.server.root),
-              tooltip: S.t('返回媒体库根目录'),
-              icon: const Icon(Icons.home_outlined),
+              onPressed: busy ? null : () => _open(_directory),
+              tooltip: S.t('刷新'),
+              icon: const Icon(Icons.refresh),
             ),
-          IconButton(
-            onPressed: busy ? null : () => _open(_directory),
-            tooltip: S.t('刷新'),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.folder_open),
-            title: Text('/$path'),
-            trailing: !atRoot
-                ? IconButton(
-                    onPressed: busy
-                        ? null
-                        : () => _open(_directory.resolve('../')),
-                    icon: const Icon(Icons.arrow_upward),
-                    tooltip: S.t('返回媒体库上一级'),
-                  )
-                : null,
-          ),
-          if (busy) const LinearProgressIndicator(),
-          Expanded(
-            child: _failure != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            _message(_failure!),
-                            textAlign: TextAlign.center,
-                          ),
-                          TextButton(
-                            onPressed: busy ? null : () => _open(_directory),
-                            child: Text(S.t('重试')),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                : _entries.isEmpty && !_loading
-                ? Center(child: Text(S.t('此目录没有子文件夹或可播放的视频')))
-                : ListView.builder(
-                    itemCount: _entries.length,
-                    itemBuilder: (context, index) {
-                      final entry = _entries[index];
-                      return ListTile(
-                        enabled: !busy,
-                        leading: Icon(
-                          entry.isDirectory
-                              ? Icons.folder
-                              : Icons.play_circle_outline,
-                        ),
-                        title: Text(entry.name),
-                        subtitle: entry.isVideo && entry.size > 0
-                            ? Text(formatBytes(entry.size))
-                            : null,
-                        onTap: busy
+          ],
+        ),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                leading: const Icon(Icons.folder_open),
+                title: Text('/$path'),
+                trailing: !atRoot
+                    ? IconButton(
+                        onPressed: busy
                             ? null
-                            : () => entry.isDirectory
-                                  ? _open(entry.uri)
-                                  : _play(entry),
-                      );
-                    },
-                  ),
+                            : () => _open(_directory.resolve('../')),
+                        icon: const Icon(Icons.arrow_upward),
+                        tooltip: S.t('返回媒体库上一级'),
+                      )
+                    : null,
+              ),
+              if (busy) const LinearProgressIndicator(),
+              Expanded(
+                child: _failure != null
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _message(_failure!),
+                                textAlign: TextAlign.center,
+                              ),
+                              TextButton(
+                                onPressed: busy
+                                    ? null
+                                    : () => _open(_directory),
+                                child: Text(S.t('重试')),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+                    : _entries.isEmpty && !_loading
+                    ? Center(child: Text(S.t('此目录没有子文件夹或可播放的视频')))
+                    : ListView.builder(
+                        itemCount: _entries.length,
+                        itemBuilder: (context, index) {
+                          final entry = _entries[index];
+                          return ListTile(
+                            enabled: !busy,
+                            leading: Icon(
+                              entry.isDirectory
+                                  ? Icons.folder
+                                  : Icons.play_circle_outline,
+                            ),
+                            title: Text(entry.name),
+                            subtitle: entry.isVideo && entry.size > 0
+                                ? Text(formatBytes(entry.size))
+                                : null,
+                            onTap: busy
+                                ? null
+                                : () => entry.isDirectory
+                                      ? _open(entry.uri)
+                                      : _play(entry),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

@@ -150,7 +150,12 @@ class _ImageSearchSheetState extends State<_ImageSearchSheet> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.88,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -201,11 +206,11 @@ class _ImageSearchSheetState extends State<_ImageSearchSheet> {
             ],
             if (hits != null) ...[
               const SizedBox(height: 12),
-              Flexible(
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final hit in hits)
+              ListView(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                children: [
+                  for (final hit in hits)
                       ListTile(
                         contentPadding: EdgeInsets.zero,
                         leading: ClipRRect(
@@ -255,11 +260,12 @@ class _ImageSearchSheetState extends State<_ImageSearchSheet> {
                         ),
                         onTap: _busy ? null : () => _openHit(hit),
                       ),
-                  ],
-                ),
+                ],
               ),
             ],
-          ],
+            ],
+            ),
+          ),
         ),
       ),
     );

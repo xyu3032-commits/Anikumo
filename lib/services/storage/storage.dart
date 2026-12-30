@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:path_provider/path_provider.dart';
@@ -23,6 +24,15 @@ class GStorage {
   /// Don't use favorites box, it's replaced by collectibles.
   static late Box<BangumiItem> favorites;
   static late Box<CollectedBangumi> collectibles;
+
+  /// B379 （中）: bumped by every collectibles write that
+  /// goes through this class — including external ones
+  /// (Bangumi/AniList sync, backup restore, migration,
+  /// auto-archive) — so a mounted favorites page can
+  /// refresh instead of showing its initState snapshot
+  /// until re-entry.
+  static final ValueNotifier<int> collectiblesRevision =
+      ValueNotifier<int>(0);
   static late Box<History> histories;
   static late Box<CollectedBangumiChange> collectChanges;
   static late Box<String> shieldList;
@@ -135,6 +145,7 @@ class GStorage {
     return _runCollectChangesWriteExclusive(() async {
       await collectibles.put(collectible.bangumiItem.id, collectible);
       await collectibles.flush();
+      collectiblesRevision.value++;
     });
   }
 
@@ -147,6 +158,7 @@ class GStorage {
       // undeletable from the UI. Clean that legacy twin up too.
       await collectibles.delete(bangumiId.toString());
       await collectibles.flush();
+      collectiblesRevision.value++;
     });
   }
 
@@ -168,6 +180,7 @@ class GStorage {
       current.time = DateTime.now();
       await collectibles.put(bangumiId, current);
       await collectibles.flush();
+      collectiblesRevision.value++;
       return true;
     });
   }
@@ -191,6 +204,7 @@ class GStorage {
       if (writes.isNotEmpty) {
         await collectibles.putAll(writes);
         await collectibles.flush();
+        collectiblesRevision.value++;
       }
     });
   }
@@ -477,16 +491,33 @@ class GStorage {
     final defaultValue = key.resolveDefault(context);
     // B376: a debounced numeric write (slider drag) is the
     // newest value even before it lands in the box.
-    final pending = _pendingSettingValues[key.name];
-    if (pending is T) {
-      return pending;
+    // B388: guard with containsKey — when the call site's
+    // context infers a nullable T (e.g. nested in a
+    // String? parameter), `null is T` is true, so a bare
+    // type check returned null for every unset pending /
+    // stored value instead of the stored value / default.
+    if (_pendingSettingValues.containsKey(key.name)) {
+      final pending = _pendingSettingValues[key.name];
+      if (pending is T) {
+        return pending;
+      }
     }
-    final storedValue = _setting.get(key.name);
-    if (storedValue is T) {
-      return storedValue;
+    if (_setting.containsKey(key.name)) {
+      final storedValue = _setting.get(key.name);
+      if (storedValue is T) {
+        return storedValue;
+      }
     }
     return defaultValue;
   }
+
+  /// B379 （高5): whether the user ever stored [key], as
+  /// opposed to reading its default — the startup-page
+  /// merge needs this to tell an explicit choice from
+  /// the legacy start-tab value.
+  static bool hasStoredSetting(SettingKey<Object?> key) =>
+      _pendingSettingValues.containsKey(key.name) ||
+      _setting.containsKey(key.name);
 
   // B376: slider onChanged fires per tick and each tick used
   // to append a Hive frame. Numeric writes are coalesced:
@@ -622,11 +653,44 @@ class GStorage {
   }
 
   static Future<void> resetPlayerSettings() async {
-    await resetSettings(SettingsKeys.byGroup(SettingGroup.player));
+    // B379 （高6): byGroup filters SettingsKeys.all, and
+    // five player settings were never registered there
+    // (playbackMode / bufferProfile / defaultOpSkipSeconds
+    // / defaultEdSkipSeconds / doubleTapAction), so this
+    // reset silently kept them. The registry is complete
+    // now; the keys below share the player group but are
+    // credentials, caches or user data, not playback
+    // settings, and must survive a settings reset.
+    const keep = <SettingKey<Object?>>{
+      SettingsKeys.tmdbApiKey,
+      SettingsKeys.tmdbMatchCache,
+      SettingsKeys.onlineSubtitleApiKey,
+      SettingsKeys.skipMemoryJson,
+      SettingsKeys.roadPreferenceJson,
+      SettingsKeys.videoBookmarksJson,
+      SettingsKeys.playQueueJson,
+    };
+    await resetSettings(
+      SettingsKeys.byGroup(
+        SettingGroup.player,
+      ).where((key) => !keep.contains(key)),
+    );
   }
 
   static Future<void> resetDanmakuSettings() async {
-    await resetSettings(SettingsKeys.byGroup(SettingGroup.danmaku));
+    // B379 （高6): same registry completion — the DanDan
+    // credentials and locally sent danmaku share the
+    // danmaku group but are not display settings.
+    const keep = <SettingKey<Object?>>{
+      SettingsKeys.danmakuAppId,
+      SettingsKeys.danmakuAppKey,
+      SettingsKeys.danmakuLocalSentJson,
+    };
+    await resetSettings(
+      SettingsKeys.byGroup(
+        SettingGroup.danmaku,
+      ).where((key) => !keep.contains(key)),
+    );
   }
 
   GStorage._();

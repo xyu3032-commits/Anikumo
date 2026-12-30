@@ -114,6 +114,7 @@ class _InfoActionsMenuState extends State<InfoActionsMenu> {
       return;
     }
     final picked = await AnikumoDialog.show<UserList>(
+      immersive: true,
       builder: (dialogContext) => SimpleDialog(
         title: Text(S.t('加入榜单')),
         children: [
@@ -146,6 +147,7 @@ class _InfoActionsMenuState extends State<InfoActionsMenu> {
     final existing = BangumiNotesStore.load()[bangumiId] ?? '';
     final controller = TextEditingController(text: existing);
     final saved = await AnikumoDialog.show<bool>(
+      immersive: true,
       builder: (dialogContext) => AlertDialog(
         title: Text(S.f('「{}」的笔记', [_title])),
         content: TextField(

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import '../../models/novel_item.dart';
+import '../privacy/guest_temp_favorites.dart';
 import '../storage/storage.dart';
 
 /// Favorites + reading progress for the 小说专区, stored as
@@ -44,6 +45,10 @@ class NovelLibraryStore {
   }
 
   static Future<void> saveFavorites(List<NovelItem> items) {
+    // B387 (#2): wholesale owner-favorite writes are
+    // refused in guest mode (toggle/import divert to
+    // the temporary list instead).
+    if (GuestTempFavorites.guestActive) return Future.value();
     return GStorage.putSetting(
       SettingsKeys.novelFavoritesJson,
       jsonEncode([for (final item in items) item.toJson()]),
@@ -51,6 +56,10 @@ class NovelLibraryStore {
   }
 
   static bool isFavorite(NovelItem item) {
+    // B387 (#2): guest heart reflects the temporary list.
+    if (GuestTempFavorites.guestActive) {
+      return GuestTempFavorites.has('novel:${item.storageKey}');
+    }
     return loadFavorites().any((f) => f.storageKey == item.storageKey);
   }
 
@@ -60,6 +69,21 @@ class NovelLibraryStore {
   /// MangaLibraryStore.addFavorites.
   static Future<int> addFavorites(List<NovelItem> incoming) async {
     if (incoming.isEmpty) return 0;
+    // B387 (#2): guest bulk import → temporary list.
+    if (GuestTempFavorites.guestActive) {
+      var added = 0;
+      for (final item in incoming) {
+        if (GuestTempFavorites.has('novel:${item.storageKey}')) continue;
+        await GuestTempFavorites.addZone(
+          zone: 'novel',
+          key: item.storageKey,
+          title: item.title,
+        );
+        added++;
+      }
+      if (added > 0) _bump();
+      return added;
+    }
     final favorites = loadFavorites();
     final known = {for (final f in favorites) f.storageKey};
     final fresh = [
@@ -73,6 +97,23 @@ class NovelLibraryStore {
   }
 
   static Future<bool> toggleFavorite(NovelItem item) async {
+    // B387 (#2): guest collects divert to the temporary
+    // list; the owner's favorites are never written.
+    if (GuestTempFavorites.guestActive) {
+      final uniqueKey = 'novel:${item.storageKey}';
+      if (GuestTempFavorites.has(uniqueKey)) {
+        await GuestTempFavorites.deleteKey(uniqueKey);
+        _bump();
+        return false;
+      }
+      await GuestTempFavorites.addZone(
+        zone: 'novel',
+        key: item.storageKey,
+        title: item.title,
+      );
+      _bump();
+      return true;
+    }
     final favorites = loadFavorites();
     final index =
         favorites.indexWhere((f) => f.storageKey == item.storageKey);
@@ -160,6 +201,9 @@ class NovelLibraryStore {
     required List<NovelItem> favorites,
     required List<NovelProgress> progress,
   }) async {
+    // B387 (#2): backup/sync merges never write the
+    // owner's library in guest mode.
+    if (GuestTempFavorites.guestActive) return;
     if (favorites.isNotEmpty) {
       final merged = <String, NovelItem>{
         for (final f in loadFavorites()) f.storageKey: f,

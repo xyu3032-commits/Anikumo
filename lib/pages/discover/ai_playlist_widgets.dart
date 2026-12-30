@@ -72,6 +72,7 @@ class PlaylistSection extends StatelessWidget {
     required this.playlist,
     required this.onOpenCard,
     required this.onExport,
+    this.onPoster,
     this.onSave,
     this.onDelete,
   });
@@ -79,6 +80,7 @@ class PlaylistSection extends StatelessWidget {
   final AiPlaylist playlist;
   final void Function(AiCard card) onOpenCard;
   final VoidCallback onExport;
+  final VoidCallback? onPoster;
   final VoidCallback? onSave;
   final VoidCallback? onDelete;
 
@@ -100,6 +102,12 @@ class PlaylistSection extends StatelessWidget {
                 tooltip: S.t('保存片单'),
                 onPressed: onSave,
                 icon: const Icon(Icons.bookmark_add_outlined),
+              ),
+            if (onPoster != null)
+              IconButton(
+                tooltip: S.t('生成分享海报'),
+                onPressed: onPoster,
+                icon: const Icon(Icons.image_outlined),
               ),
             IconButton(
               tooltip: S.t('导出片单'),

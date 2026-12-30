@@ -11,7 +11,9 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/film_prefs.dart';
 import 'package:anikumo/services/liuguang/film_probes.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
+import 'package:anikumo/pages/settings/source_speed_trend.dart';
 import 'package:anikumo/services/plugin/rule_health_check.dart';
+import 'package:anikumo/services/plugin/source_speed_history.dart';
 import 'package:anikumo/services/plugin/source_speed_rank.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -40,10 +42,14 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
   int _total = 0;
   List<SourceSpeedEntry> _entries = const [];
 
+  /// B385 (#33): archived runs for the trend chart.
+  List<SourceSpeedRecord> _history = const [];
+
   @override
   void initState() {
     super.initState();
     _entries = rankSourceSpeeds(_collect());
+    _history = SourceSpeedHistoryStore.load();
   }
 
   /// Current sources merged with cached probe history.
@@ -112,9 +118,22 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
     try {
       final byKey = {for (final e in _collect()) e.cacheKey: e};
       final nowMs = DateTime.now().millisecondsSinceEpoch;
+      // B385 (#33): this run's archive rows; only saved
+      // on the success path below (cancel records none).
+      final runRecords = <SourceSpeedRecord>[];
       final ruleResults = await RuleSourceHealthService.probeAll(plugins);
       if (_cancelRequested) return;
       for (final r in ruleResults) {
+        runRecords.add(
+          SourceSpeedRecord(
+            atMs: nowMs,
+            kind: SourceSpeedKind.rule,
+            id: r.pluginName,
+            name: r.pluginName,
+            ok: !r.isFailed,
+            ms: r.isFailed ? null : r.latencyMs,
+          ),
+        );
         final key = '${SourceSpeedKind.rule.name}:${r.pluginName}';
         byKey[key] = mergeProbeOutcome(
           byKey[key],
@@ -137,6 +156,16 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
       for (final source in film) {
         final record = FilmSourceSpeeds.recordOf(source.id);
         final ok = record != null && record.ms >= 0;
+        runRecords.add(
+          SourceSpeedRecord(
+            atMs: nowMs,
+            kind: SourceSpeedKind.film,
+            id: source.id,
+            name: source.name,
+            ok: ok,
+            ms: ok ? record.ms : null,
+          ),
+        );
         final key = '${SourceSpeedKind.film.name}:${source.id}';
         byKey[key] = mergeProbeOutcome(
           byKey[key],
@@ -153,8 +182,12 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
         SettingsKeys.sourceSpeedRankJson,
         encodeSourceSpeedCache(ranked),
       );
+      final history = await SourceSpeedHistoryStore.append(runRecords);
       if (!mounted) return;
-      setState(() => _entries = ranked);
+      setState(() {
+        _entries = ranked;
+        _history = history;
+      });
     } finally {
       // B376: running/cancel always reset — an error in
       // a probe used to leave the page stuck on 测速中.
@@ -187,7 +220,7 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1000),
-            child: _entries.isEmpty
+            child: _entries.isEmpty && _history.isEmpty
                 ? GeneralEmptyState(
                     icon: AnikumoIcons.speed_rounded,
                     title: S.t('还没有可测速的源'),
@@ -237,6 +270,7 @@ class _SourceSpeedPageState extends State<SourceSpeedPage> {
                         ),
                       ],
                       const SizedBox(height: 16),
+                      SourceSpeedTrendSection(records: _history),
                       for (var i = 0; i < _entries.length; i++)
                         _row(context, i + 1, _entries[i]),
                     ],

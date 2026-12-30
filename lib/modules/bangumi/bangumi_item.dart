@@ -77,6 +77,14 @@ class BangumiItem {
     return 0;
   }
 
+  static BangumiTag? _tryTag(Map<String, dynamic> json) {
+    try {
+      return BangumiTag.fromJson(json);
+    } catch (_) {
+      return null;
+    }
+  }
+
   factory BangumiItem.fromJson(Map<String, dynamic> json) {
     List<String> parseBangumiAliases(Map<String, dynamic> jsonData) {
       if (jsonData.containsKey('infobox') && jsonData['infobox'] is List) {
@@ -107,18 +115,26 @@ class BangumiItem {
       return [];
     }
 
+    // B379 （高1): rating may be missing/null/not a map and
+    // its count may be an empty or partial map (person-page
+    // works carry `count: {}`) — every missing/bad bucket
+    // is 0, never a cast crash. Always 10 buckets: the
+    // rating chart indexes [0..9] unconditionally.
+    int asInt(Object? v) =>
+        v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
     List<int> parseBangumiVoteCount(Map<String, dynamic> jsonData) {
-      if (!jsonData.containsKey('rating')) {
-        return [];
+      final rating = jsonData['rating'];
+      final count = rating is Map ? rating['count'] : null;
+      if (count is Map) {
+        return List<int>.generate(10, (i) => asInt(count['${i + 1}']));
       }
-      final json = jsonData['rating']['count'];
-      if (json is Map<String, dynamic>) {
-        return List<int>.generate(10, (i) => json['${i + 1}'] as int);
+      if (count is List) {
+        return List<int>.generate(
+          10,
+          (i) => i < count.length ? asInt(count[i]) : 0,
+        );
       }
-      if (json is List<dynamic>) {
-        return json.map((e) => e as int).toList();
-      }
-      return [];
+      return List<int>.filled(10, 0);
     }
 
     String resolveAirDateString(Map<String, dynamic> jsonData) {
@@ -175,53 +191,74 @@ class BangumiItem {
       return joined.length > 4000 ? joined.substring(0, 4000) : joined;
     }
 
-    final rawTags = json['tags'] as List? ?? [];
-    final tagList = rawTags.map((tag) => BangumiTag.fromJson(tag)).toList();
+    // B379 （高1): one malformed tag/interest must not sink
+    // the whole item (callers isolate per item on top).
+    final rawTags = json['tags'];
+    final tagList = <BangumiTag>[
+      if (rawTags is List)
+        for (final tag in rawTags)
+          if (tag is Map)
+            ?_tryTag(Map<String, dynamic>.from(tag)),
+    ];
     final rawMetaTags = json['metaTags'];
     BangumiInterest? interest;
     final interestRaw = json['interest'];
-    if (interestRaw is Map<String, dynamic>) {
-      interest = BangumiInterest.fromJson(interestRaw);
-    } else if (interestRaw is Map) {
-      interest = BangumiInterest.fromJson(
-        Map<String, dynamic>.from(interestRaw),
-      );
+    if (interestRaw is Map) {
+      try {
+        interest = BangumiInterest.fromJson(
+          Map<String, dynamic>.from(interestRaw),
+        );
+      } catch (_) {
+        interest = null;
+      }
     }
+    final rating = json['rating'] is Map
+        ? json['rating'] as Map
+        : const <String, dynamic>{};
+    final rawImages = json['images'];
+    final images = <String, String>{
+      'large': '',
+      'common': '',
+      'medium': '',
+      'small': '',
+      'grid': '',
+      if (rawImages is Map)
+        for (final e in rawImages.entries)
+          if (e.value != null) '${e.key}': e.value.toString(),
+    };
+    if ((images['large'] ?? '').isEmpty && json['image'] != null) {
+      images['large'] = json['image'].toString();
+    }
+    final rawScore = rating['score'];
+    final score = rawScore is num
+        ? rawScore.toDouble()
+        : double.tryParse('${rawScore ?? ''}') ?? 0.0;
     return BangumiItem(
-      id: json['id'],
+      id: asInt(json['id']),
       totalEpisodes: parseEpisodeTotal(json),
-      type: json['type'] ?? 2,
+      type: json['type'] == null ? 2 : asInt(json['type']),
       name: cleanTitleText((json['name'] ?? '').toString()),
       nameCn: cleanTitleText(
         ((json['name_cn'] ?? '') == ''
                 ? (((json['nameCN'] ?? '') == '')
-                      ? json['name']
+                      ? (json['name'] ?? '')
                       : json['nameCN'])
                 : json['name_cn'])
             .toString(),
       ),
-      summary: json['summary'] ?? '',
+      summary: (json['summary'] ?? '').toString(),
       airDate: airDateStr,
       airWeekday: dateStringToWeekday(
         airDateStr.isEmpty ? '2000-11-11' : airDateStr,
       ),
-      rank: json['rating']['rank'] ?? 0,
-      images: Map<String, String>.from(
-        json['images'] ??
-            {
-              "large": json['image'],
-              "common": "",
-              "medium": "",
-              "small": "",
-              "grid": "",
-            },
-      ),
+      rank: asInt(rating['rank']),
+      images: images,
       tags: tagList,
       alias: parseBangumiAliases(json),
-      ratingScore: double.parse(
-        (json['rating']['score'] ?? 0.0).toDouble().toStringAsFixed(1),
-      ),
-      votes: json['rating']['total'] ?? 0,
+      ratingScore: score.isFinite
+          ? double.parse(score.toStringAsFixed(1))
+          : 0.0,
+      votes: asInt(rating['total']),
       votesCount: parseBangumiVoteCount(json),
       info: resolveInfoText(json),
       metaTags: rawMetaTags is List

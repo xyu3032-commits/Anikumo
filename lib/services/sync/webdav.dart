@@ -11,8 +11,13 @@ import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/modules/collect/collect_change_module.dart';
 import 'package:anikumo/services/sync/history_sync_service.dart';
+import 'package:anikumo/bean/dialog/dialog.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
+import 'package:anikumo/services/sync/handoff_prompt.dart';
 import 'package:anikumo/services/sync/sync_rollback.dart';
 import 'package:anikumo/services/sync/zone_sync.dart';
+import 'package:anikumo/services/sync/webdav_incremental.dart';
 import 'package:anikumo/services/sync/webdav_remote_file_commit.dart';
 import 'package:anikumo/utils/async_serial_queue.dart';
 import 'package:anikumo/utils/async_single_flight.dart';
@@ -27,8 +32,7 @@ class WebDav {
 
   static String get _historyRootPath => '$_syncRootPath/history';
   static String get _historyChangesPath => '$_historyRootPath/changes';
-  static String get _historySnapshotPath =>
-      '$_historyRootPath/snapshot.json';
+  static String get _historySnapshotPath => '$_historyRootPath/snapshot.json';
   static String get _danmakuShieldPath => '$_syncRootPath/danmakuShield';
 
   late String webDavURL;
@@ -47,6 +51,44 @@ class WebDav {
       const WebDavRemoteFileCommitter();
 
   bool get isHistorySyncing => _historySyncSingleFlight.isRunning;
+
+  /// B382 (#15): true when the last zone sync had to
+  /// fall back to the full flow because the remote
+  /// manifest was missing/corrupt. UI discloses this.
+  static bool lastSyncUsedFullFallback = false;
+
+  String get _manifestPath => '$_zonesRootPath/manifest.json';
+
+  Future<Map<String, ManifestEntry>?> _readManifest() async {
+    try {
+      final listing = await client.readDir(_zonesRootPath);
+      if (!listing.any((f) => f.name == 'manifest.json')) return null;
+      final temp = File('${webDavLocalTempDirectory.path}/zones-manifest.json');
+      await client.read2File(_manifestPath, temp.path);
+      return decodeManifest(await temp.readAsString());
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeManifestEntry(String zone, String hash, int size) async {
+    try {
+      final manifest = await _readManifest() ?? {};
+      manifest[zone] = (hash: hash, size: size);
+      final temp = File(
+        '${webDavLocalTempDirectory.path}/zones-manifest-upload.json',
+      );
+      await temp.writeAsString(encodeManifest(manifest), flush: true);
+      await _publishRemoteFile(
+        sourceFilePath: temp.path,
+        destinationPath: _manifestPath,
+        temporaryPath: '$_manifestPath.cache',
+      );
+    } catch (_) {
+      // Manifest is an optimisation; the bundle sync
+      // itself already succeeded.
+    }
+  }
 
   WebDav._internal();
   static final WebDav _instance = WebDav._internal();
@@ -115,23 +157,82 @@ class WebDav {
         updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         payload: localPayload,
       );
+      // B382 (#15): incremental fast path — manifest
+      // hash matches local and the ledger agrees, so
+      // the bundle transfer is skipped entirely.
+      lastSyncUsedFullFallback = false;
+      // B396 (#3): with the manga cloud bookmark off,
+      // progress is stripped from the decision and
+      // the manifest (full-bundle) fast path cannot
+      // prove the participating part unchanged, so
+      // manga takes the full flow while off.
+      final progressParticipates =
+          zone != 'manga' || ZoneSyncService.mangaCloudBookmarkEnabled;
+      final incremental =
+          progressParticipates &&
+          GStorage.getSetting(SettingsKeys.webDavIncrementalSync);
+      if (incremental) {
+        final manifest = await _readManifest();
+        final diff = diffManifest({
+          zone: (hash: localBundle.hash, size: localBundle.encode().length),
+        }, manifest);
+        if (diff.fallbackFull) {
+          lastSyncUsedFullFallback = true;
+          AnikumoLogger().w(
+            'WebDav: manifest missing/corrupt, full sync fallback',
+          );
+        } else if (diff.unchanged.contains(zone) &&
+            ZoneSyncService.lastSyncedHash(zone) == localBundle.hash) {
+          // B387 (#10): the manifest saying "uploaded"
+          // is not proof the bundle is still there — if
+          // it was deleted/truncated on the server, fall
+          // through to the full flow, which sees no
+          // remote bundle and re-uploads it (and rewrites
+          // the manifest entry).
+          final listing = await client.readDir(_zonesRootPath);
+          final remoteFile = listing
+              .where((f) => f.name == '$zone.json')
+              .firstOrNull;
+          if (remoteFile != null && (remoteFile.size ?? 0) > 0) {
+            return 'uptodate';
+          }
+          AnikumoLogger().w(
+            'WebDav: manifest lists $zone but the remote bundle '
+            'is missing/empty, re-uploading',
+          );
+        }
+      }
       // Read the remote bundle, if any.
       ZoneBundle? remote;
       final listing = await client.readDir(_zonesRootPath);
       if (listing.any((f) => f.name == '$zone.json')) {
-        final temp = File(
-          '${webDavLocalTempDirectory.path}/zone-$zone.json',
-        );
+        final temp = File('${webDavLocalTempDirectory.path}/zone-$zone.json');
         await client.read2File(remotePath, temp.path);
         remote = ZoneBundle.decode(await temp.readAsString());
       }
-      final decision = decideZoneSyncWithRollback(
-        localHash: localBundle.hash,
-        remoteHash: remote?.hash,
-        lastSyncedHash: ZoneSyncService.lastSyncedHash(zone),
-        localIsEmpty: ZoneSyncService.payloadIsEmpty(zone, localPayload),
-        pendingUploadHash: ZoneSyncService.pendingUploadHash(zone),
-      );
+      // B396 (#3): decide on the participating part
+      // only; the ledger keeps both the full bundle
+      // hash and this decision hash.
+      final localDecision = ZoneSyncService.decisionPayload(zone, localPayload);
+      final localDecisionHash = ZoneSyncService.hashOfPayload(localDecision);
+      final remoteDecision = remote == null
+          ? null
+          : ZoneSyncService.decisionPayload(zone, remote.payload);
+      final remoteDecisionHash = remoteDecision == null
+          ? null
+          : ZoneSyncService.hashOfPayload(remoteDecision);
+      // B396 (#3): identical participating payloads
+      // are in sync whatever the ledger says (e.g.
+      // right after toggling the cloud bookmark).
+      final decision = remote != null && localDecisionHash == remoteDecisionHash
+          ? ZoneSyncDecision.none
+          : decideZoneSyncWithRollback(
+              localHash: localDecisionHash,
+              remoteHash: remoteDecisionHash,
+              lastSyncedHash: ZoneSyncService.lastSyncedDecisionHash(zone),
+              localIsEmpty: ZoneSyncService.payloadIsEmpty(zone, localDecision),
+              pendingUploadHash: ZoneSyncService.pendingUploadHash(zone),
+            );
       // Batch 297 (#25): keep the pre-sync local
       // version whenever this sync is about to change
       // either side, so it can be rolled back to.
@@ -145,22 +246,80 @@ class WebDav {
       }
       switch (decision) {
         case ZoneSyncDecision.none:
+          // B396 (#3): the participating part agrees;
+          // re-base the ledger on the current server
+          // bundle (its progress may have moved while
+          // the cloud bookmark was off here).
+          if (remote != null &&
+              ZoneSyncService.lastSyncedHash(zone) != remote.hash) {
+            await ZoneSyncService.markSynced(
+              zone,
+              remote.hash,
+              decisionHash: localDecisionHash,
+              strippedHash: ZoneSyncService.strippedHashOfPayload(
+                zone,
+                remote.payload,
+              ),
+            );
+          }
           return 'uptodate';
         case ZoneSyncDecision.upload:
+          // B396 (#3): never write empty/absent manga
+          // progress over the server copy — splice the
+          // server's progress back in when local does
+          // not participate.
+          final uploadBundle = ZoneBundle(
+            zone: zone,
+            updatedAtMs: localBundle.updatedAtMs,
+            payload: withPreservedRemoteMangaProgress(
+              localPayload,
+              remote?.payload,
+            ),
+          );
           final temp = File(
             '${webDavLocalTempDirectory.path}/zone-$zone-upload.json',
           );
-          await temp.writeAsString(localBundle.encode(), flush: true);
+          await temp.writeAsString(uploadBundle.encode(), flush: true);
           await _publishRemoteFile(
             sourceFilePath: temp.path,
             destinationPath: remotePath,
             temporaryPath: '$remotePath.cache',
           );
-          await ZoneSyncService.markSynced(zone, localBundle.hash);
+          await ZoneSyncService.markSynced(
+            zone,
+            uploadBundle.hash,
+            decisionHash: localDecisionHash,
+            strippedHash: ZoneSyncService.strippedHashOfPayload(
+              zone,
+              uploadBundle.payload,
+            ),
+          );
+          if (incremental) {
+            await _writeManifestEntry(
+              zone,
+              uploadBundle.hash,
+              uploadBundle.encode().length,
+            );
+          }
           return 'uploaded';
         case ZoneSyncDecision.download:
           await ZoneSyncService.applyPayload(zone, remote!.payload);
-          await ZoneSyncService.markSynced(zone, remote.hash);
+          await ZoneSyncService.markSynced(
+            zone,
+            remote.hash,
+            decisionHash: remoteDecisionHash,
+            strippedHash: ZoneSyncService.strippedHashOfPayload(
+              zone,
+              remote.payload,
+            ),
+          );
+          if (incremental) {
+            await _writeManifestEntry(
+              zone,
+              remote.hash,
+              remote.encode().length,
+            );
+          }
           return 'downloaded';
         case ZoneSyncDecision.conflict:
           await SyncConflicts.park(
@@ -194,6 +353,13 @@ class WebDav {
     await ZoneSyncService.markSynced(
       zone,
       ZoneSyncService.hashOfPayload(conflict.remotePayload),
+      decisionHash: ZoneSyncService.hashOfPayload(
+        ZoneSyncService.decisionPayload(zone, conflict.remotePayload),
+      ),
+      strippedHash: ZoneSyncService.strippedHashOfPayload(
+        zone,
+        conflict.remotePayload,
+      ),
     );
     await SyncConflicts.drop(zone);
   }
@@ -427,6 +593,42 @@ class WebDav {
       final mergedSnapshot = await historySync.reconcileAndApplySnapshot(
         mergedFromFiles,
       );
+
+      // B389 (#5): handoff prompt — only after a real
+      // merge of remote logs, only for other-device
+      // progress, deduped in HandoffPromptService; guest
+      // mode and hidden works never surface. Best-effort:
+      // a prompt failure must never fail the sync.
+      try {
+        final prompts = await HandoffPromptService.checkAfterSync(
+          remoteEvents: await HandoffPromptService.parseEventFiles(
+            downloads.eventFiles.map((file) => file.localFile),
+          ),
+          localDeviceId: deviceId,
+          guestMode: PrivacyGate.guestMode,
+          isHiddenItem: PrivacySpace.hiddenChecker(),
+        );
+        if (prompts.isNotEmpty) {
+          final first = prompts.first;
+          var message = first.episode != null
+              ? S.f('接力提示：另一台设备看到《{}》第{}集 {}，进度已同步，可从历史记录继续', [
+                  first.workTitle,
+                  first.episode,
+                  first.progressLabel,
+                ])
+              : S.f('接力提示：另一台设备看到《{}》{}，进度已同步，可从历史记录继续', [
+                  first.workTitle,
+                  first.progressLabel,
+                ]);
+          if (prompts.length > 1) {
+            message += S.f('（另有 {} 条）', [prompts.length - 1]);
+          }
+          AnikumoDialog.showToast(
+            message: message,
+            duration: const Duration(seconds: 5),
+          );
+        }
+      } catch (_) {}
 
       if (localBatch.shouldCheckpoint) {
         final snapshotFile = File(

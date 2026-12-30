@@ -31,6 +31,10 @@ class _WatchHeatmapPageState extends State<WatchHeatmapPage> {
   int _year = DateTime.now().year;
   HeatDay? _selected;
   bool _loaded = false;
+  // B378: the year grid opens scrolled to the
+  // current month instead of January.
+  final ScrollController _gridScroll = ScrollController();
+  bool _gridPositioned = false;
 
   @override
   void initState() {
@@ -42,6 +46,7 @@ class _WatchHeatmapPageState extends State<WatchHeatmapPage> {
 
   @override
   void dispose() {
+    _gridScroll.dispose();
     PrivacySpace.revision.removeListener(_onPrivacyChanged);
     PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
     super.dispose();
@@ -149,6 +154,7 @@ class _WatchHeatmapPageState extends State<WatchHeatmapPage> {
                             onSelected: (_) => setState(() {
                               _year = y;
                               _selected = null;
+                              _gridPositioned = false;
                             }),
                           ),
                       ]),
@@ -192,9 +198,60 @@ class _WatchHeatmapPageState extends State<WatchHeatmapPage> {
       const Color(0xFF6FA85C),
       const Color(0xFF9BD67E),
     ];
+    // B378: month labels above the grid, each at the
+    // column holding that month's first day; the grid
+    // opens at the current month (other years at Jan).
+    final monthColumns = <int, int>{
+      for (var month = 1; month <= 12; month++)
+        month:
+            (lead +
+                DateTime(_year, month, 1)
+                    .difference(DateTime(_year, 1, 1))
+                    .inDays) ~/
+            7,
+    };
+    if (!_gridPositioned && _loaded) {
+      _gridPositioned = true;
+      final now = DateTime.now();
+      final targetColumn = _year == now.year
+          ? monthColumns[now.month]!
+          : 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_gridScroll.hasClients) return;
+        final target = (targetColumn * (cell + gap) - 32).clamp(
+          0.0,
+          _gridScroll.position.maxScrollExtent,
+        );
+        _gridScroll.jumpTo(target);
+      });
+    }
     return SingleChildScrollView(
+      controller: _gridScroll,
       scrollDirection: Axis.horizontal,
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            height: 18,
+            width: columns * (cell + gap),
+            child: Stack(
+              children: [
+                for (final entry in monthColumns.entries)
+                  Positioned(
+                    left: entry.value * (cell + gap),
+                    child: Text(
+                      S.f('{} 月', [entry.key]),
+                      softWrap: false,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontSize: 10,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (var col = 0; col < columns; col++)
@@ -229,6 +286,8 @@ class _WatchHeatmapPageState extends State<WatchHeatmapPage> {
                   }),
               ]),
             ),
+          ],
+          ),
         ],
       ),
     );

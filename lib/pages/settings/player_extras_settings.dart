@@ -9,6 +9,7 @@ import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/player/headset_keys.dart';
+import 'package:anikumo/services/player/lock_screen_style.dart';
 import 'package:anikumo/services/player/player_gesture_map.dart';
 import 'package:anikumo/services/player/screenshot_watermark.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
@@ -26,6 +27,8 @@ String gestureLabel(PlayerGesture gesture) => S.t(switch (gesture) {
   PlayerGesture.longPress => '长按',
   PlayerGesture.verticalLeft => '左侧上下滑',
   PlayerGesture.verticalRight => '右侧上下滑',
+  PlayerGesture.horizontalSwipeLeft => '左滑',
+  PlayerGesture.horizontalSwipeRight => '右滑',
   PlayerGesture.twoFingerTap => '双指点按',
 });
 
@@ -41,6 +44,7 @@ String gestureActionLabel(PlayerGestureAction action) => S.t(switch (action) {
   PlayerGestureAction.screenshot => '截图',
   PlayerGestureAction.lock => '锁屏',
   PlayerGestureAction.nextEpisode => '下一集',
+  PlayerGestureAction.prevEpisode => '上一集',
   PlayerGestureAction.danmakuToggle => '弹幕开关',
   PlayerGestureAction.fullscreen => '全屏',
 });
@@ -96,6 +100,15 @@ class _GestureMapSettingsSectionState extends State<GestureMapSettingsSection> {
             fallbackLabel: gestureActionLabel(map.actionFor(gesture)),
             onChanged: (action) => _change(gesture, action),
           ),
+        // B389: horizontal swipes share the seek drag, so
+        // state the degradation where users map them.
+        SettingsTile(
+          leading: AnikumoIcons.swipe_vertical_rounded,
+          title: Text(S.t('左滑 / 右滑说明')),
+          description: Text(
+            S.t('仅快速滑动时触发映射动作，普通拖动仍是进度拖动；滑动中会先显示进度预览，松手触发后自动取消'),
+          ),
+        ),
         SettingsDropdownTile<int>(
           leading: AnikumoIcons.timer_rounded,
           title: Text(S.t('手势快进快退秒数')),
@@ -476,6 +489,64 @@ class _VrGyroHeadsetSettingsSectionState
             setState(() {});
           },
         ),
+        // B393 (#21): lock-screen style — button set,
+        // artwork, album line; rendering stays the OS's.
+        SettingsDropdownTile<String>(
+          leading: Icons.lock_rounded,
+          title: Text(S.t('锁屏控制样式')),
+          value: LockScreenStyle.normalize(
+            readSettingOrDefault(SettingsKeys.lockScreenControlsStyle),
+          ),
+          options: {
+            LockScreenStyle.episode: S.t('上下集按钮'),
+            LockScreenStyle.seek: S.t('快退快进按钮'),
+            LockScreenStyle.minimal: S.t('仅播放暂停'),
+          },
+          fallbackLabel: S.t('上下集按钮'),
+          onChanged: (value) async {
+            await GStorage.putSetting(
+              SettingsKeys.lockScreenControlsStyle,
+              value,
+            );
+            setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
+          leading: Icons.image_rounded,
+          title: Text(S.t('锁屏显示封面')),
+          description: Text(S.t('关闭后锁屏不显示作品封面')),
+          initialValue:
+              readSettingOrDefault(SettingsKeys.lockScreenShowArtwork),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.lockScreenShowArtwork,
+              value ??
+                  !readSettingOrDefault(SettingsKeys.lockScreenShowArtwork),
+            );
+            setState(() {});
+          },
+        ),
+        SettingsTile.switchTile(
+          leading: Icons.album_rounded,
+          title: Text(S.t('锁屏显示作品名行')),
+          initialValue:
+              readSettingOrDefault(SettingsKeys.lockScreenShowAlbum),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.lockScreenShowAlbum,
+              value ??
+                  !readSettingOrDefault(SettingsKeys.lockScreenShowAlbum),
+            );
+            setState(() {});
+          },
+        ),
+        SettingsTile(
+          leading: Icons.info_outline_rounded,
+          title: Text(S.t('锁屏样式支持范围')),
+          description: Text(
+            S.t('锁屏控件由系统渲染，只能选择按钮组合与显示内容，颜色和布局由系统决定'),
+          ),
+        ),
         SettingsTile.switchTile(
           leading: Icons.headphones_rounded,
           title: Text(S.t('耳机按键自定义')),
@@ -506,6 +577,44 @@ class _VrGyroHeadsetSettingsSectionState
               setState(() {});
             },
           ),
+        // B380 (#5): platform honesty for headset keys.
+        SettingsTile(
+          leading: Icons.info_outline_rounded,
+          title: Text(S.t('耳机按键支持范围')),
+          description: Text(
+            S.t('移动端经系统媒体会话接收耳机/蓝牙按键；桌面端系统不转发耳机键，映射不会触发'),
+          ),
+        ),
+        // B380 (#4): sleep fade-out before timed pause.
+        SettingsTile.switchTile(
+          leading: Icons.bedtime_rounded,
+          title: Text(S.t('睡眠渐弱音量')),
+          description: Text(S.t('定时关闭前逐渐减小音量，到时暂停并恢复原音量')),
+          initialValue: readSettingOrDefault(SettingsKeys.sleepFadeEnabled),
+          onToggle: (value) async {
+            await GStorage.putSetting<bool>(
+              SettingsKeys.sleepFadeEnabled,
+              value ?? !readSettingOrDefault(SettingsKeys.sleepFadeEnabled),
+            );
+            setState(() {});
+          },
+        ),
+        SettingsDropdownTile<int>(
+          leading: Icons.timer_outlined,
+          title: Text(S.t('渐弱时长')),
+          value: readSettingOrDefault(SettingsKeys.sleepFadeSeconds),
+          options: {
+            10: S.f('{} 秒', [10]),
+            30: S.f('{} 秒', [30]),
+            60: S.f('{} 秒', [60]),
+            120: S.f('{} 秒', [120]),
+          },
+          fallbackLabel: S.f('{} 秒', [30]),
+          onChanged: (value) async {
+            await GStorage.putSetting(SettingsKeys.sleepFadeSeconds, value);
+            setState(() {});
+          },
+        ),
         SettingsTile(
           leading: AnikumoIcons.settings_backup_restore_rounded,
           title: Text(S.t('恢复系统默认耳机按键')),

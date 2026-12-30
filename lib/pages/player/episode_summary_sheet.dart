@@ -10,7 +10,9 @@ import 'package:anikumo/services/ai/ai_assistant.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/ai/episode_summary.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/subtitle/subtitle_document.dart';
+
 class EpisodeSummarySheet extends StatefulWidget {
   const EpisodeSummarySheet({
     super.key,
@@ -34,19 +36,25 @@ class EpisodeSummarySheet extends StatefulWidget {
     String? subtitleFilePath,
   }) => showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     isScrollControlled: true,
-    builder: (_) => EpisodeSummarySheet(
-      title: title,
-      episodeLabel: episodeLabel,
-      summary: summary,
-      danmakuEntries: danmakuEntries,
-      subtitleFilePath: subtitleFilePath,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: EpisodeSummarySheet(
+        title: title,
+        episodeLabel: episodeLabel,
+        summary: summary,
+        danmakuEntries: danmakuEntries,
+        subtitleFilePath: subtitleFilePath,
+      ),
     ),
   );
   @override
-  State<EpisodeSummarySheet> createState() =>
-      _EpisodeSummarySheetState();
+  State<EpisodeSummarySheet> createState() => _EpisodeSummarySheetState();
 }
+
 class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
   CancelToken? _cancelToken;
   Timer? _ticker;
@@ -60,12 +68,14 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
     super.initState();
     _generate();
   }
+
   @override
   void dispose() {
     _ticker?.cancel();
     _cancelToken?.cancel();
     super.dispose();
   }
+
   Future<EpisodeSummaryInput> _buildInput() async {
     var excerpt = '';
     final path = widget.subtitleFilePath;
@@ -90,6 +100,7 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
       subtitleExcerpt: excerpt,
     );
   }
+
   Future<void> _generate() async {
     final token = CancelToken();
     setState(() {
@@ -134,6 +145,7 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
       if (mounted) setState(() => _running = false);
     }
   }
+
   void _cancel() {
     _cancelToken?.cancel();
     _ticker?.cancel();
@@ -144,15 +156,21 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
       });
     }
   }
+
   Future<void> _copy() async {
     final text = _result?.text ?? '';
     if (text.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: text));
     AnikumoDialog.showToast(message: S.t('总结已复制'));
   }
-  TextStyle? _style(ThemeData t, TextStyle? base, Color c,
-          {double? height, FontWeight? weight}) =>
-      base?.copyWith(color: c, height: height, fontWeight: weight);
+
+  TextStyle? _style(
+    ThemeData t,
+    TextStyle? base,
+    Color c, {
+    double? height,
+    FontWeight? weight,
+  }) => base?.copyWith(color: c, height: height, fontWeight: weight);
   String? get _noticeKey {
     final result = _result;
     if (result == null || result.aiGenerated) return null;
@@ -161,6 +179,7 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
     }
     return 'AI 服务暂不可用，已改为本地整理（非 AI 生成）';
   }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -174,18 +193,27 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
           children: [
             Text(
               S.t('AI 总结本集'),
-              style: _style(theme, theme.textTheme.titleMedium,
-                  theme.colorScheme.onSurface, weight: FontWeight.w600),
+              style: _style(
+                theme,
+                theme.textTheme.titleMedium,
+                theme.colorScheme.onSurface,
+                weight: FontWeight.w600,
+              ),
             ),
             Text(
               S.t('本集简介、弹幕与字幕都可作为总结依据'),
-              style: _style(theme, theme.textTheme.bodySmall,
-                  theme.colorScheme.onSurfaceVariant),
+              style: _style(
+                theme,
+                theme.textTheme.bodySmall,
+                theme.colorScheme.onSurfaceVariant,
+              ),
             ),
             const SizedBox(height: 12),
             Flexible(
               child: SingleChildScrollView(
-                child: _running ? _waitingBody(theme) : _doneBody(theme, result),
+                child: _running
+                    ? _waitingBody(theme)
+                    : _doneBody(theme, result),
               ),
             ),
 
@@ -213,6 +241,7 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
       ),
     );
   }
+
   Widget _waitingBody(ThemeData theme) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -227,8 +256,11 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
             const SizedBox(width: 12),
             Text(
               '${S.t('正在总结本集…')} ${_waitedSeconds}s',
-              style: _style(theme, theme.textTheme.bodyMedium,
-                theme.colorScheme.onSurface),
+              style: _style(
+                theme,
+                theme.textTheme.bodyMedium,
+                theme.colorScheme.onSurface,
+              ),
             ),
           ],
         ),
@@ -236,19 +268,28 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
           const SizedBox(height: 12),
           Text(
             _preview,
-            style: _style(theme, theme.textTheme.bodyMedium,
-                theme.colorScheme.onSurfaceVariant, height: 1.5),
+            style: _style(
+              theme,
+              theme.textTheme.bodyMedium,
+              theme.colorScheme.onSurfaceVariant,
+              height: 1.5,
+            ),
           ),
         ],
       ],
     );
   }
+
   Widget _doneBody(ThemeData theme, EpisodeSummaryResult? result) {
     if (_errorKey != null) {
       return Text(
         S.t(_errorKey!),
-        style: _style(theme, theme.textTheme.bodyMedium,
-            theme.colorScheme.error, height: 1.5),
+        style: _style(
+          theme,
+          theme.textTheme.bodyMedium,
+          theme.colorScheme.error,
+          height: 1.5,
+        ),
       );
     }
     if (result == null) return const SizedBox.shrink();
@@ -259,21 +300,31 @@ class _EpisodeSummarySheetState extends State<EpisodeSummarySheet> {
         if (notice != null) ...[
           Text(
             S.t(notice),
-            style: _style(theme, theme.textTheme.bodySmall,
-                  theme.colorScheme.onSurfaceVariant),
+            style: _style(
+              theme,
+              theme.textTheme.bodySmall,
+              theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
         Text(
           result.text,
-          style: _style(theme, theme.textTheme.bodyMedium,
-              theme.colorScheme.onSurface, height: 1.6),
+          style: _style(
+            theme,
+            theme.textTheme.bodyMedium,
+            theme.colorScheme.onSurface,
+            height: 1.6,
+          ),
         ),
         if (!result.aiGenerated) ...[
           const SizedBox(height: 8),
           Text(
             S.t('本地整理 · 非 AI 生成'),
-            style: _style(theme, theme.textTheme.labelSmall,
-                theme.colorScheme.onSurfaceVariant),
+            style: _style(
+              theme,
+              theme.textTheme.labelSmall,
+              theme.colorScheme.onSurfaceVariant,
+            ),
           ),
         ],
       ],

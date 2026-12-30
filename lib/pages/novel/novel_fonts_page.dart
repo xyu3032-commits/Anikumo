@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../../bean/dialog/dialog.dart';
 import '../../services/i18n/app_strings.dart';
 import '../../services/novel/novel_fonts.dart';
+import '../../services/ui/immersive_home.dart';
 
 class NovelFontsPage extends StatefulWidget {
   const NovelFontsPage({super.key});
@@ -48,41 +49,53 @@ class _NovelFontsPageState extends State<NovelFontsPage> {
   @override
   Widget build(BuildContext context) {
     final selected = NovelFonts.selected;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(S.t('小说正文字体')),
-        actions: [
-          IconButton(
-            tooltip: S.t('导入字体'),
-            icon: const Icon(Icons.add),
-            onPressed: _busy ? null : _import,
-          ),
-        ],
-      ),
-      body: ListView(
-        children: [
-          ListTile(
-            title: Text(S.t('默认字体')),
-            trailing: selected.isEmpty ? const Icon(Icons.check) : null,
-            onTap: _busy ? null : () => _run(() => NovelFonts.select('')),
-          ),
-          for (final font in NovelFonts.list())
-            ListTile(
-              title: Text(font.name),
-              leading: selected == font.family ? const Icon(Icons.check) : null,
-              onTap: _busy
-                  ? null
-                  : () => _run(() => NovelFonts.select(font.family)),
-              trailing: IconButton(
-                tooltip: S.t('删除'),
-                icon: const Icon(Icons.delete_outline),
-                onPressed: _busy
-                    ? null
-                    : () => _run(() => NovelFonts.remove(font.id)),
-              ),
+    // B378: direct push from the novel zone (bypasses the
+    // zone route wrapper) — immersive shell (B377 shape).
+    return Theme(
+      data: immersiveHomeTheme(Theme.of(context)),
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: AppBar(
+          backgroundColor: ImmersivePalette.background,
+          foregroundColor: ImmersivePalette.ink,
+          title: Text(S.t('小说正文字体')),
+          actions: [
+            IconButton(
+              tooltip: S.t('导入字体'),
+              icon: const Icon(Icons.add),
+              onPressed: _busy ? null : _import,
             ),
-          if (_busy) const LinearProgressIndicator(),
-        ],
+          ],
+        ),
+        body: SafeArea(
+          child: ListView(
+            children: [
+              ListTile(
+                title: Text(S.t('默认字体')),
+                trailing: selected.isEmpty ? const Icon(Icons.check) : null,
+                onTap: _busy ? null : () => _run(() => NovelFonts.select('')),
+              ),
+              for (final font in NovelFonts.list())
+                ListTile(
+                  title: Text(font.name),
+                  leading: selected == font.family
+                      ? const Icon(Icons.check)
+                      : null,
+                  onTap: _busy
+                      ? null
+                      : () => _run(() => NovelFonts.select(font.family)),
+                  trailing: IconButton(
+                    tooltip: S.t('删除'),
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: _busy
+                        ? null
+                        : () => _run(() => NovelFonts.remove(font.id)),
+                  ),
+                ),
+              if (_busy) const LinearProgressIndicator(),
+            ],
+          ),
+        ),
       ),
     );
   }

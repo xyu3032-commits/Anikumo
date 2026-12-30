@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../services/i18n/app_strings.dart';
+import '../../services/ui/immersive_home.dart';
 import '../../services/novel/novel_vocabulary.dart';
 import '../../services/novel/vocab_srs.dart';
 
@@ -46,7 +47,12 @@ class _VocabReviewPageState extends State<VocabReviewPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Theme(
+    data: immersiveHomeTheme(Theme.of(context)),
+    child: Builder(builder: _buildPage),
+  );
+
+  Widget _buildPage(BuildContext context) {
     final theme = Theme.of(context);
     final current = _queue.isEmpty ? null : _queue.first;
     return Scaffold(
@@ -56,9 +62,7 @@ class _VocabReviewPageState extends State<VocabReviewPage> {
         child: current == null
             ? Center(
                 child: Text(
-                  _done == 0
-                      ? S.t('今天没有待复习的生词')
-                      : S.f('复习完成，共 {} 个', [_done]),
+                  _done == 0 ? S.t('今天没有待复习的生词') : S.f('复习完成，共 {} 个', [_done]),
                   style: theme.textTheme.titleMedium,
                 ),
               )

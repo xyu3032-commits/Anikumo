@@ -10,7 +10,17 @@ import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/calendar/broadcast_countdown.dart';
 import 'package:anikumo/services/platform/calendar_widget_data.dart';
+import 'package:anikumo/services/manga/manga_library.dart';
+import 'package:anikumo/services/novel/novel_library.dart';
 import 'package:anikumo/services/platform/continue_widget_data.dart';
+import 'package:anikumo/services/platform/favorites_widget_data.dart';
+import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/notifications/notification_inbox.dart';
+import 'package:anikumo/services/platform/app_shortcuts.dart';
+import 'package:anikumo/services/platform/updates_widget_data.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/hidden_titles.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Batch 276 (#61): publishes the freshest continue-
@@ -121,6 +131,12 @@ abstract final class HomeWidgetPublisher {
         coverUrl: coverUrl,
         progressPercent: progressPercent,
       );
+      // B384 (#22): launcher shortcuts follow the
+      // recent works even when the widget face is
+      // unchanged.
+      await AppShortcuts.refreshRecentWorks([
+        for (final e in entries.take(2)) e.title,
+      ]);
       if (signature == _lastContinueSignature) return;
       _lastContinueSignature = signature;
       await HomeWidget.saveWidgetData<String>('hw_title', title);
@@ -214,10 +230,17 @@ abstract final class HomeWidgetPublisher {
         }
       } catch (_) {}
       try {
+        // B387 (#7): favorited-series episodes are
+        // personal — none in guest mode, and locked-hidden
+        // series stay off the calendar widget.
         final engine = await VideoEngineService.instance.engine();
-        final favorites = await engine.favorites.list();
+        final favorites = PrivacyGate.guestMode
+            ? const []
+            : await engine.favorites.list();
+        final hidden = PrivacySpace.hiddenChecker();
         final titles = <String>[];
         for (final favorite in favorites) {
+          if (hidden('film:${favorite.mediaId}')) continue;
           if (favorite.mediaSnapshot.isEmpty) continue;
           final item = TVSeries.mediaFromJson(favorite.mediaSnapshot);
           if (item.mediaType == MediaType.series) titles.add(item.title);
@@ -252,6 +275,33 @@ abstract final class HomeWidgetPublisher {
     }
   }
 
+  /// B384 (#21): publishes the last 24 hours of
+  /// update reminders to the 今日更新 widget
+  /// (UpdatesWidgetProvider). Android only,
+  /// failure-silent like the rest.
+  static Future<void> publishUpdates() async {
+    if (!Platform.isAndroid) return;
+    try {
+      // B387 (#7): guest mode publishes no personal
+      // updates; locked-hidden titles are filtered out
+      // even if recorded before the work was hidden.
+      final lines = updatesWidgetLines(
+        visibleNotificationEntries(NotificationInbox.entries()),
+        DateTime.now(),
+      );
+      await HomeWidget.saveWidgetData<String>('uw_title', S.t('今日更新'));
+      await HomeWidget.saveWidgetData<String>(
+        'uw_lines',
+        lines.isEmpty ? S.t('今天暂无更新') : lines.join('\n'),
+      );
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'com.anikumo.app.UpdatesWidgetProvider',
+      );
+    } catch (e) {
+      AnikumoLogger().w('HomeWidget: updates publish failed', error: e);
+    }
+  }
+
   /// B350 (#7): writes the broadcast countdown (next
   /// followed shows + days) into the same calendar
   /// widget under 今日放送. Android only; other platforms
@@ -260,7 +310,16 @@ abstract final class HomeWidgetPublisher {
   static Future<void> publishCountdown(List<CountdownEntry> entries) async {
     if (!Platform.isAndroid) return;
     try {
-      final lines = countdownWidgetLines(entries, DateTime.now());
+      // B387 (#14): followed-show countdown is personal —
+      // cleared in guest mode, hidden shows filtered.
+      final hidden = PrivacySpace.hiddenChecker();
+      final visible = PrivacyGate.guestMode
+          ? const <CountdownEntry>[]
+          : [
+              for (final e in entries)
+                if (!hidden('anime:${e.bangumiId}')) e,
+            ];
+      final lines = countdownWidgetLines(visible, DateTime.now());
       final text = lines.isEmpty
           ? ''
           : [
@@ -278,6 +337,94 @@ abstract final class HomeWidgetPublisher {
       );
     } catch (e) {
       AnikumoLogger().w('HomeWidget: countdown publish failed', error: e);
+    }
+  }
+
+  /// B392 (#20): publishes favorite titles across the
+  /// four zones to the 收藏快捷入口 widget
+  /// (FavoritesWidgetProvider). Guest mode publishes
+  /// none; locked-hidden works are filtered per zone,
+  /// like every other personal widget. Tapping opens
+  /// the app (the widget is a shortcut face, not a
+  /// second favorites page).
+  static Future<void> publishFavorites() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final favorites = <({String zoneLabel, String title})>[];
+      if (!PrivacyGate.guestMode) {
+        final hidden = PrivacySpace.hiddenChecker();
+        try {
+          final collectibles = [...GStorage.collectibles.values]
+            ..sort((a, b) => a.type.compareTo(b.type));
+          for (final c in collectibles) {
+            if (hidden('anime:${c.bangumiItem.id}')) continue;
+            final item = c.bangumiItem;
+            favorites.add((
+              zoneLabel: S.t('动漫区'),
+              title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+            ));
+          }
+        } catch (_) {}
+        try {
+          for (final m in MangaLibraryStore.loadFavorites()) {
+            if (hidden('manga:${m.key}')) continue;
+            favorites.add((zoneLabel: S.t('漫画区'), title: m.title));
+          }
+        } catch (_) {}
+        try {
+          for (final n in NovelLibraryStore.loadFavorites()) {
+            if (hidden('novel:${n.storageKey}')) continue;
+            favorites.add((zoneLabel: S.t('小说区'), title: n.title));
+          }
+        } catch (_) {}
+        try {
+          final engine = await VideoEngineService.instance.engine();
+          for (final f in await engine.favorites.list()) {
+            if (hidden('film:${f.mediaId}')) continue;
+            if (f.mediaSnapshot.isEmpty) continue;
+            favorites.add((
+              zoneLabel: S.t('影视区'),
+              title: TVSeries.mediaFromJson(f.mediaSnapshot).title,
+            ));
+          }
+        } catch (_) {}
+      }
+      final lines = favoritesWidgetLines(favorites);
+      await HomeWidget.saveWidgetData<String>('fw_title', S.t('我的收藏'));
+      await HomeWidget.saveWidgetData<String>(
+        'fw_lines',
+        lines.isEmpty ? S.t('暂无收藏，打开 App 添加') : lines.join('\n'),
+      );
+      await HomeWidget.updateWidget(
+        qualifiedAndroidName: 'com.anikumo.app.FavoritesWidgetProvider',
+      );
+    } catch (e) {
+      AnikumoLogger().w('HomeWidget: favorites publish failed', error: e);
+    }
+  }
+
+  /// B387 (#7/#14): guest / privacy-lock / app-lock
+  /// switch — republish every personal surface at once
+  /// so no title from before the switch lingers on the
+  /// home screen or in launcher shortcuts. Continue and
+  /// updates re-derive from the filtered sources (guest
+  /// yields the generic face / empty lines), the player
+  /// widget and countdown are cleared outright while
+  /// personal data is hidden, and dynamic shortcuts are
+  /// rebuilt without recent works.
+  static Future<void> refreshForPrivacyChange() async {
+    final personalHidden =
+        PrivacyGate.guestMode || !PrivacySpace.unlocked;
+    await publishContinue();
+    await publishUpdates();
+    await publishCalendar();
+    await publishFavorites();
+    if (personalHidden) {
+      await publishPlayerCleared();
+      await publishCountdown(const []);
+      if (PrivacyGate.guestMode) {
+        await AppShortcuts.refreshRecentWorks(const []);
+      }
     }
   }
 }

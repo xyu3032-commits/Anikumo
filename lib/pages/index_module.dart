@@ -27,6 +27,7 @@ import 'package:anikumo/pages/timeline/timeline_controller.dart';
 import 'package:anikumo/pages/timeline/timeline_module.dart';
 import 'package:anikumo/pages/video/video_module.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/ui/startup_page.dart';
 import 'package:anikumo/plugins/plugins_controller.dart';
 import 'package:anikumo/pages/collect/collect_controller.dart';
 import 'package:anikumo/pages/my/my_controller.dart';
@@ -64,7 +65,7 @@ final tabModule = createModule(
             ..route(
               '/',
               guards: [
-                (state) => GStorage.getSetting(SettingsKeys.defaultStartupPage),
+                (state) => StartupPage.resolve(),
               ],
               child: (context, state) => const SizedBox.shrink(),
             )

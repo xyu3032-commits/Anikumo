@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:anikumo/services/privacy/guest_temp_favorites.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// A favorited manga in the 漫画专区. Identity is source-scoped:
@@ -249,12 +250,34 @@ class MangaLibraryStore {
   }
 
   static bool isFavorite(String source, String mangaId) {
+    // B387 (#2): in guest mode the heart reflects the
+    // guest's temporary list, never the owner's.
+    if (GuestTempFavorites.guestActive) {
+      return GuestTempFavorites.has('manga:$source:$mangaId');
+    }
     return loadFavorites()
         .any((f) => f.source == source && f.id == mangaId);
   }
 
   /// Returns true when the manga is a favorite after the toggle.
   static Future<bool> toggleFavorite(MangaFavorite favorite) async {
+    // B387 (#2): guest collects divert to the temporary
+    // list; the owner's favorites are never written.
+    if (GuestTempFavorites.guestActive) {
+      final uniqueKey = 'manga:${favorite.key}';
+      if (GuestTempFavorites.has(uniqueKey)) {
+        await GuestTempFavorites.deleteKey(uniqueKey);
+        _bump();
+        return false;
+      }
+      await GuestTempFavorites.addZone(
+        zone: 'manga',
+        key: favorite.key,
+        title: favorite.title,
+      );
+      _bump();
+      return true;
+    }
     final favorites = [...loadFavorites()];
     final index = favorites.indexWhere((f) => f.key == favorite.key);
     if (index >= 0) {
@@ -281,6 +304,22 @@ class MangaLibraryStore {
   /// Returns how many were actually added.
   static Future<int> addFavorites(List<MangaFavorite> incoming) async {
     if (incoming.isEmpty) return 0;
+    // B387 (#2): guest bulk import lands in the
+    // temporary list too, not the owner's favorites.
+    if (GuestTempFavorites.guestActive) {
+      var added = 0;
+      for (final f in incoming) {
+        if (GuestTempFavorites.has('manga:${f.key}')) continue;
+        await GuestTempFavorites.addZone(
+          zone: 'manga',
+          key: f.key,
+          title: f.title,
+        );
+        added++;
+      }
+      if (added > 0) _bump();
+      return added;
+    }
     final favorites = [...loadFavorites()];
     final known = {for (final f in favorites) f.key};
     final fresh = [
@@ -338,6 +377,9 @@ class MangaLibraryStore {
     required List<MangaFavorite> favorites,
     required Map<String, MangaProgress> progress,
   }) async {
+    // B387 (#2): backup/sync merges never write the
+    // owner's library in guest mode.
+    if (GuestTempFavorites.guestActive) return;
     if (favorites.isNotEmpty) {
       final merged = <String, MangaFavorite>{
         for (final f in loadFavorites()) f.key: f,
@@ -386,6 +428,17 @@ class MangaLibraryStore {
   }
 
   static Future<void> clearFavorites() async {
+    // B387 (#2): guest "clear" only clears their own
+    // temporary manga entries.
+    if (GuestTempFavorites.guestActive) {
+      for (final e in GuestTempFavorites.items()) {
+        if (e.zone == 'manga') {
+          await GuestTempFavorites.deleteKey(e.uniqueKey);
+        }
+      }
+      _bump();
+      return;
+    }
     await GStorage.putSetting(SettingsKeys.mangaFavoritesJson, '');
     _bump();
   }
@@ -400,6 +453,7 @@ class MangaLibraryStore {
   static Future<({int favorites, int progress})?> importLibrary(
     String raw,
   ) async {
+    if (GuestTempFavorites.guestActive) return null;
     final parsed = MangaLibraryCodec.parseExport(raw);
     if (parsed == null) return null;
     final favorites = [...loadFavorites()];

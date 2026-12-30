@@ -1,3 +1,4 @@
+import 'package:anikumo/services/download/download_organizer.dart';
 import 'package:anikumo/services/download/download_scheduler.dart';
 import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -21,6 +22,17 @@ abstract final class DownloadGate {
   /// (#14): also honors the night-only start window.
   static bool blockedNow() {
     try {
+      // B382 (#14): outside the download window nothing
+      // starts either (running work is paused by the
+      // manager's window timer).
+      if (GStorage.getSetting(SettingsKeys.downloadWindowPauseOutside) &&
+          !inDownloadWindow(
+            DateTime.now(),
+            GStorage.getSetting(SettingsKeys.downloadWindowStartMinute),
+            GStorage.getSetting(SettingsKeys.downloadWindowEndMinute),
+          )) {
+        return true;
+      }
       return !DownloadScheduler.decide(
         wifiOnly: GStorage.getSetting(SettingsKeys.wifiOnlyDownloads),
         metered: MeteredNetworkService.isMetered,

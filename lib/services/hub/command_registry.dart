@@ -254,6 +254,9 @@ const List<HubCommand> hubCommands = [
     route: '/tab/discover/abandoned-winback',
   ),
   HubCommand(title: '口味画像', keywords: '口味 偏好 taste', route: '/insights/taste'),
+  HubCommand(title: '收藏过期提醒', keywords: '过期 久未看 stale', route: '/insights/stale-collect', guestHidden: true),
+  HubCommand(title: '追番订阅导出', keywords: '日历订阅 ics calendar export', route: '/insights/calendar-export', guestHidden: true),
+  HubCommand(title: '评分分布与个人偏差', keywords: '评分偏差 分布 rating bias', route: '/insights/rating-bias', guestHidden: true),
   HubCommand(
     title: '观影日历',
     keywords: '日历 calendar',
@@ -337,6 +340,8 @@ const List<HubCommand> hubCommands = [
     title: '车载大按钮模式',
     keywords: '车载 驾驶 car mode',
     route: '/tab/discover/car-mode',
+    // B387 (#6): car mode is guest-hidden.
+    guestHidden: true,
   ),
   HubCommand(
     title: '迁移助手',
@@ -364,6 +369,8 @@ const List<HubCommand> hubCommands = [
     title: '档案切换',
     keywords: '多档案 profiles',
     route: '/profile/profiles',
+    // B387 (#1): profile switching is guest-hidden.
+    guestHidden: true,
   ),
   HubCommand(title: '全部设置', keywords: '设置 settings', route: '/settings/'),
   HubCommand(title: '外观设置', keywords: '主题 theme 外观', route: '/settings/theme'),
@@ -552,8 +559,9 @@ List<HubCommand> matchCommands(
   final visible = guestMode ? all.where((c) => !c.guestHidden).toList() : all;
   final q = query.trim().toLowerCase();
   if (q.isEmpty) return visible;
-  final scored = <({HubCommand command, int score})>[];
-  for (final command in visible) {
+  final scored = <({HubCommand command, int score, int index})>[];
+  for (var i = 0; i < visible.length; i++) {
+    final command = visible[i];
     final title = command.title.toLowerCase();
     var score = 0;
     if (title.startsWith(q)) {
@@ -564,9 +572,15 @@ List<HubCommand> matchCommands(
       score = 50;
     }
     if (score > 0) {
-      scored.add((command: command, score: score));
+      scored.add((command: command, score: score, index: i));
     }
   }
-  scored.sort((a, b) => b.score.compareTo(a.score));
+  // B388: Dart's sort is not stable — equal scores (e.g.
+  // 同步备份 and 本地备份与恢复 both title-hit 备份) must
+  // keep registry order instead of shuffling per run.
+  scored.sort((a, b) {
+    final byScore = b.score.compareTo(a.score);
+    return byScore != 0 ? byScore : a.index.compareTo(b.index);
+  });
   return scored.map((entry) => entry.command).toList();
 }

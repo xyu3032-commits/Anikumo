@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/services/sync/token_expiry.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/state_presentation.dart';
@@ -172,6 +173,18 @@ class _BangumiSyncPageState extends State<BangumiSyncPage> {
         canPop: !_busy,
         child: SettingsDetailScaffold(
           title: Text(S.t('追番同步')),
+          // B379 （高3): app-bar / shell back stays while a
+          // sync runs (PopScope alone was bypassed by
+          // the declarative outlet pop). Marker only.
+          actions: [
+            BackInterceptor(
+              active: _busy,
+              onIntercept: () => ScaffoldMessenger.of(context)
+                  .showSnackBar(
+                    SnackBar(content: Text(S.t('正在同步…'))),
+                  ),
+            ),
+          ],
           body: SyncPageBody(
             maxWidth: 720,
             children: [

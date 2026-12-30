@@ -20,6 +20,7 @@ import 'package:anikumo/services/novel/novel_library.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/sync/lan_transfer.dart';
 import 'package:anikumo/utils/constants.dart';
+import 'package:anikumo/utils/date_time.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
@@ -257,7 +258,7 @@ class _BackupPageState extends State<BackupPage> {
 
   /// Batch 274 (#40): encrypted export of the JSON
   /// backup.
-  Future<void> _exportEncrypted() async {
+  Future<void> _exportEncrypted({bool bundle = false}) async {
     if (_anyBusy) return;
     final password = await _askPassword(confirm: true);
     if (password == null || !mounted) return;
@@ -266,10 +267,19 @@ class _BackupPageState extends State<BackupPage> {
       _beginOp('正在加密导出备份…');
     });
     try {
-      final encrypted = BackupCrypto.encrypt(
-        await LocalBackup.exportJson(),
-        password,
-      );
+      // B383 (#16): the full bundle (JSON + downloaded
+      // manga) encrypts too; restore decrypts byte-wise
+      // and a wrong password is rejected before anything
+      // is parsed or overwritten.
+      final encrypted = bundle
+          ? BackupCrypto.encryptBytes(
+              await LocalBackup.exportBundleBytes(),
+              password,
+            )
+          : BackupCrypto.encrypt(
+              await LocalBackup.exportJson(),
+              password,
+            );
       if (_cancelledAtBoundary()) return;
       final path = await FilePicker.platform.saveFile(
         dialogTitle: S.t('保存备份文件'),
@@ -875,6 +885,14 @@ class _BackupPageState extends State<BackupPage> {
           ),
           const SizedBox(height: 10),
           OutlinedButton.icon(
+            onPressed: _anyBusy
+                ? null
+                : () => _exportEncrypted(bundle: true),
+            icon: const Icon(Icons.lock_outline),
+            label: Text(S.t('完整备份加密导出（含已下载漫画）')),
+          ),
+          const SizedBox(height: 10),
+          OutlinedButton.icon(
             onPressed: _anyBusy ? null : _import,
             icon: const Icon(AnikumoIcons.file_download_outlined),
             label: Text(S.t('从文件恢复')),
@@ -994,12 +1012,15 @@ class _BackupPageState extends State<BackupPage> {
                     ),
                   ],
                 ),
-                if (GStorage.getSetting(SettingsKeys.lastCloudBackupMs) > 0)
+                if (formatLastSyncMs(
+                      GStorage.getSetting(SettingsKeys.lastCloudBackupMs),
+                    ) !=
+                    null)
                   Text(
                     S.f('上次云备份：{}', [
-                      DateTime.fromMillisecondsSinceEpoch(
+                      formatLastSyncMs(
                         GStorage.getSetting(SettingsKeys.lastCloudBackupMs),
-                      ).toString().substring(0, 16),
+                      ),
                     ]),
                     style: Theme.of(context).textTheme.bodySmall,
                   ),

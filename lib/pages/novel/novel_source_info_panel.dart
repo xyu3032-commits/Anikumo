@@ -61,7 +61,9 @@ class NovelSourceInfoPanel extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
           ],
-          Row(
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
             children: [
               if (!isActive)
                 TextButton(

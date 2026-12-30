@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
 import 'package:anikumo/request/apis/bangumi_api.dart';
+import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/calendar/watch_calendar.dart';
 import 'package:anikumo/services/liuguang/tvmaze_calendar.dart';
 
@@ -35,6 +36,7 @@ class IcsEvent {
     this.end,
     this.rrule,
     this.description,
+    this.alarmMinutes,
   });
 
   final String uid;
@@ -53,6 +55,12 @@ class IcsEvent {
   /// A full RRULE value, e.g. `FREQ=WEEKLY`.
   final String? rrule;
   final String? description;
+
+  /// B390 (#7): VALARM lead time in minutes before the
+  /// start; null (or negative) emits no alarm, 0 fires
+  /// at the start. For all-day events the start is
+  /// midnight, so a lead of 1440 means the day before.
+  final int? alarmMinutes;
 }
 
 abstract final class IcsBuilder {
@@ -95,6 +103,16 @@ abstract final class IcsBuilder {
   }
 
   static String _two(int v) => v.toString().padLeft(2, '0');
+
+  /// RFC 5545 relative TRIGGER duration, largest unit
+  /// that divides the lead evenly (`-P1D`, `-PT3H`,
+  /// `-PT30M`); 0 fires at the start.
+  static String _alarmTrigger(int minutes) {
+    if (minutes == 0) return 'PT0S';
+    if (minutes % 1440 == 0) return '-P${minutes ~/ 1440}D';
+    if (minutes % 60 == 0) return '-PT${minutes ~/ 60}H';
+    return '-PT${minutes}M';
+  }
 
   /// `20261130T101500Z` — for DTSTAMP.
   static String formatUtcStamp(DateTime dt) {
@@ -143,6 +161,14 @@ abstract final class IcsBuilder {
       final description = event.description;
       if (description != null && description.isNotEmpty) {
         lines.add('DESCRIPTION:${escapeText(description)}');
+      }
+      final alarm = event.alarmMinutes;
+      if (alarm != null && alarm >= 0) {
+        lines.add('BEGIN:VALARM');
+        lines.add('ACTION:DISPLAY');
+        lines.add('DESCRIPTION:${escapeText(event.summary)}');
+        lines.add('TRIGGER:${_alarmTrigger(alarm)}');
+        lines.add('END:VALARM');
       }
       lines.add('END:VEVENT');
     }
@@ -320,4 +346,124 @@ Future<({int count, File file})> exportFollowedCalendarFile(
     IcsBuilder.buildCalendar(events: events, dtstamp: DateTime.now()),
   );
   return (count: events.length, file: file);
+}
+
+/// B390 (#7): 追番订阅 export plan — watching (type 1)
+/// collection only, one weekly all-day event per show
+/// with a VALARM lead and an RRULE UNTIL estimated from
+/// the total episode count. The estimate is stated in
+/// each event's description; shows whose total is
+/// unknown get no UNTIL (also stated), and shows with
+/// no broadcast weekday are skipped and counted, never
+/// given an invented day. Hidden ids are excluded by
+/// the caller passing [hiddenIds] (privacy space).
+class SubscriptionExportPlan {
+  const SubscriptionExportPlan({
+    required this.events,
+    required this.watchingCount,
+    required this.skippedNoWeekday,
+    required this.estimatedEndCount,
+    required this.unknownTotalCount,
+  });
+
+  final List<IcsEvent> events;
+
+  /// Type-1 entries seen (hidden excluded, before the
+  /// weekday skip): events + skippedNoWeekday.
+  final int watchingCount;
+
+  /// Watching shows dropped for lack of weekday info.
+  final int skippedNoWeekday;
+
+  /// Exported shows whose UNTIL is an estimate.
+  final int estimatedEndCount;
+
+  /// Exported shows with unknown total (no UNTIL).
+  final int unknownTotalCount;
+}
+
+DateTime? _parseAirDate(String raw) {
+  final match = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})').firstMatch(raw.trim());
+  if (match == null) return null;
+  final date = DateTime(
+    int.parse(match.group(1)!),
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+  );
+  // DateTime normalizes overflow (month 13 rolls over);
+  // reject anything that did not round-trip.
+  if (date.year != int.parse(match.group(1)!) ||
+      date.month != int.parse(match.group(2)!) ||
+      date.day != int.parse(match.group(3)!)) {
+    return null;
+  }
+  return date;
+}
+
+/// Pure: builds the subscription plan from collection
+/// entries ([collectType] 1 = 在看； others are ignored).
+/// The UNTIL estimate assumes one episode a week from
+/// the premiere date (or from the first exported week
+/// when the premiere is unknown), so the last episode
+/// lands `totalEpisodes - 1` weeks after it; an estimate
+/// already in the past clamps to the first occurrence
+/// rather than emitting an empty recurrence.
+SubscriptionExportPlan buildSubscriptionExport(
+  List<({BangumiItem item, int collectType})> entries, {
+  required DateTime from,
+  int? alarmMinutes,
+  Set<int> hiddenIds = const {},
+}) {
+  final events = <IcsEvent>[];
+  final seen = <int>{};
+  var watching = 0;
+  var skipped = 0;
+  var estimated = 0;
+  var unknown = 0;
+  for (final entry in entries) {
+    if (entry.collectType != 1) continue;
+    final item = entry.item;
+    if (!seen.add(item.id)) continue;
+    if (hiddenIds.contains(item.id)) continue;
+    watching++;
+    final weekday = item.airWeekday;
+    if (weekday < 1 || weekday > 7) {
+      skipped++;
+      continue;
+    }
+    final start = IcsBuilder.nextWeekdayOnOrAfter(from, weekday);
+    final total = item.totalEpisodes;
+    String rrule;
+    String note;
+    if (total > 0) {
+      final premiere = _parseAirDate(item.airDate) ?? start;
+      var until = premiere.add(Duration(days: (total - 1) * 7));
+      if (until.isBefore(start)) until = start;
+      rrule = 'FREQ=WEEKLY;UNTIL=${IcsBuilder.formatDate(until)}';
+      note = S.t('结束周按总集数估算，实际以放送为准');
+      estimated++;
+    } else {
+      rrule = 'FREQ=WEEKLY';
+      note = S.t('总集数未知，未设置结束日期');
+      unknown++;
+    }
+    events.add(
+      IcsEvent(
+        uid: 'anime-${item.id}@anikumo',
+        summary: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+        start: start,
+        allDay: true,
+        rrule: rrule,
+        description: note,
+        alarmMinutes: alarmMinutes,
+      ),
+    );
+  }
+  return SubscriptionExportPlan(
+    events: events,
+    watchingCount: watching,
+    skippedNoWeekday: skipped,
+    estimatedEndCount: estimated,
+    unknownTotalCount: unknown,
+  );
 }

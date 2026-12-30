@@ -619,8 +619,9 @@ abstract class _VideoPageController with Store implements Disposable {
     } else if (lastError != null) {
       _failLoading(lastError);
     } else {
-      // Player initialisation failed without a resolve error on every
-      // road: keep the previous silent-cancel behaviour.
+      // B379: init failures now carry an error (above), so
+      // reaching here means a genuine cancel (superseded
+      // session / resolution cancelled) — stay silent.
       _playbackSessions.cancel();
     }
   }
@@ -705,7 +706,10 @@ abstract class _VideoPageController with Store implements Disposable {
         unawaited(_mountSiblingSubtitle(playerController, localPath));
       }
     } else if (session.isActive) {
-      _playbackSessions.cancel();
+      // B379 （高7): offline init failure gets the same
+      // error state + retry as online (was silent cancel
+      // leaving a black player with no way back).
+      _failLoading(S.t('播放器初始化失败，请重试'));
     }
   }
 
@@ -981,9 +985,10 @@ abstract class _VideoPageController with Store implements Disposable {
 
   /// Resolves and starts playback on one road. Returns whether
   /// playback started; `error` carries the user-facing failure when
-  /// resolution failed, and is null for silent failures (cancelled,
-  /// player init failed) so the caller can decide between switching
-  /// to another road and failing the episode.
+  /// resolution or player init failed (B379), and is null only for
+  /// silent failures (cancelled / superseded session) so the caller
+  /// can decide between switching to another road and failing the
+  /// episode into the error state with retry.
   Future<({bool ok, String? error})> _resolveWithVideoSourceService(
     String url,
     int offset, {
@@ -1083,7 +1088,15 @@ abstract class _VideoPageController with Store implements Disposable {
         unawaited(_prefetchNextEpisode(resolvedEpisode));
         return (ok: true, error: null);
       }
-      return (ok: false, error: null);
+      // B379 （高7): a player-init failure on a live session
+      // is a real failure, not a silent cancel — surface it
+      // so the caller walks roads / lands in the error
+      // state with retry instead of a black dead end.
+      // Only a stale (superseded) session stays silent.
+      if (session.isStale) {
+        return (ok: false, error: null);
+      }
+      return (ok: false, error: S.t('播放器初始化失败，请重试'));
     } on VideoSourceTimeoutException {
       if (session.isStale) {
         return (ok: false, error: null);

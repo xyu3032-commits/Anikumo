@@ -19,6 +19,10 @@ abstract final class AppShortcuts {
   static const _search = 'shortcut_search';
   static const _ai = 'shortcut_ai';
 
+  /// B384 (#22): dynamic recent-work shortcuts.
+  static const recentPrefix = 'shortcut_recent_';
+  static String _recentSignature = '';
+
   static final QuickActions _actions = const QuickActions();
   static bool _initialized = false;
   static bool _ready = false;
@@ -26,11 +30,68 @@ abstract final class AppShortcuts {
 
   /// Where each shortcut type lands.
   static String routeFor(String type) => switch (type) {
-        _continue => '/tab/discover/cross-continue/',
-        _search => '/search/',
-        _ai => '/tab/discover/ai-assistant/',
-        _ => '/',
-      };
+    _continue => '/tab/discover/cross-continue/',
+    _search => '/search/',
+    _ai => '/tab/discover/ai-assistant/',
+    // Recent-work shortcuts land on the continue
+    // list headed by that work (entries carry no
+    // serializable route of their own).
+    _ when type.startsWith(recentPrefix) => '/tab/discover/cross-continue/',
+    _ => '/',
+  };
+
+  /// Pure item shaping, unit-tested: static entries
+  /// plus up to two recent works, titles trimmed and
+  /// capped so the launcher menu stays readable.
+  static List<({String type, String title})> shortcutSpecs(
+    List<String> recentTitles,
+  ) {
+    final seen = <String>{};
+    final recent = <({String type, String title})>[];
+    for (final raw in recentTitles) {
+      final title = raw.trim();
+      if (title.isEmpty || !seen.add(title)) continue;
+      recent.add((
+        type: '$recentPrefix${recent.length}',
+        title: title.length > 24 ? '${title.substring(0, 24)}…' : title,
+      ));
+      if (recent.length >= 2) break;
+    }
+    return [
+      (type: _continue, title: S.t('继续观看')),
+      ...recent,
+      (type: _search, title: S.t('搜索')),
+      (type: _ai, title: S.t('AI 助手')),
+    ];
+  }
+
+  static String _iconFor(String type) => switch (type) {
+    _search => 'ic_shortcut_search',
+    _ai => 'ic_shortcut_ai',
+    _ => 'ic_shortcut_continue',
+  };
+
+  /// Republishes launcher shortcuts with the freshest
+  /// recent works. Signature-deduped; failure-silent
+  /// (desktop platforms no-op in the plugin).
+  static Future<void> refreshRecentWorks(List<String> titles) async {
+    final specs = shortcutSpecs(titles);
+    final signature = specs.map((e) => '${e.type}:${e.title}').join('|');
+    if (signature == _recentSignature) return;
+    _recentSignature = signature;
+    try {
+      await _actions.setShortcutItems([
+        for (final spec in specs)
+          ShortcutItem(
+            type: spec.type,
+            localizedTitle: spec.title,
+            icon: _iconFor(spec.type),
+          ),
+      ]);
+    } catch (e) {
+      AnikumoLogger().w('Shortcuts: refresh failed', error: e);
+    }
+  }
 
   static void initialize() {
     if (_initialized) return;
@@ -43,27 +104,7 @@ abstract final class AppShortcuts {
           _pendingType = type;
         }
       });
-      unawaited(
-        _actions.setShortcutItems([
-          ShortcutItem(
-            type: _continue,
-            localizedTitle: S.t('继续观看'),
-            icon: 'ic_shortcut_continue',
-          ),
-          ShortcutItem(
-            type: _search,
-            localizedTitle: S.t('搜索'),
-            icon: 'ic_shortcut_search',
-          ),
-          ShortcutItem(
-            type: _ai,
-            localizedTitle: S.t('AI 助手'),
-            icon: 'ic_shortcut_ai',
-          ),
-        ]).catchError((Object e) {
-          AnikumoLogger().w('Shortcuts: set items failed', error: e);
-        }),
-      );
+      unawaited(refreshRecentWorks(const []));
     } catch (e) {
       AnikumoLogger().w('Shortcuts: initialize failed', error: e);
     }

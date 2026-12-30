@@ -443,7 +443,13 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
                     ),
               title: Row(
                 children: [
-                  Flexible(child: Text(source.name)),
+                  Flexible(
+                    child: Text(
+                      source.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   if (NovelSources.isPinned(source.id)) ...[
                     const SizedBox(width: 8),
                     Container(
@@ -542,8 +548,11 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
                   importedIds.length,
                 ]),
               ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
+              // B378: the three actions wrap under the
+              // count instead of squeezing it off-screen.
+              subtitle: Wrap(
+                spacing: 4,
+                runSpacing: 4,
                 children: [
                   TextButton(
                     onPressed: () =>
@@ -604,7 +613,11 @@ class _NovelSourcesTabState extends State<NovelSourcesTab> {
           for (final rss in RssSources.all())
             ListTile(
               leading: const Icon(AnikumoIcons.public_rounded),
-              title: Text(rss.name),
+              title: Text(
+                rss.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(
                 rss.hasArticleRules ? S.t('订阅源 · 文章列表') : S.t('目录型 · 打开网页'),
                 style: theme.textTheme.bodySmall,

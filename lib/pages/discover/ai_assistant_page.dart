@@ -143,6 +143,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
 
   Future<void> _attachSheet() async {
     final source = await showModalBottomSheet<ImageSource>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       builder: (sheetContext) => Theme(
         data: immersiveHomeTheme(Theme.of(context)),
@@ -312,6 +313,7 @@ class _AiAssistantPageState extends State<AiAssistantPage> {
   /// Conversation list: switch / new / rename / delete.
   Future<void> _conversationSheet() async {
     await showModalBottomSheet<void>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) {

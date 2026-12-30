@@ -268,7 +268,11 @@ class _LocalPosterEpisodesPageState extends State<LocalPosterEpisodesPage> {
 }
 
 String _matchSource(LocalPosterMatch match) => [
-  match.source == LocalPosterSource.bangumi ? 'Bangumi' : 'TMDB',
+  switch (match.source) {
+    LocalPosterSource.bangumi => 'Bangumi',
+    LocalPosterSource.tmdb => 'TMDB',
+    LocalPosterSource.custom => S.t('自填刮削源'),
+  },
   if (match.year != null) '${match.year}',
 ].join(' · ');
 

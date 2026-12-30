@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:crypto/crypto.dart';
 
 import 'package:anikumo/services/collect/collect_groups.dart';
+import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// B372 (#27): privacy space — chosen works / collect
@@ -111,12 +113,85 @@ abstract final class PrivacySpace {
   /// already-built lists re-filter immediately instead of
   /// showing hidden works until the page is reopened.
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
-  static void _bump() => revision.value++;
+
+  /// B387 (#7/#14): fired on every visibility change
+  /// (lock / unlock / hidden-set edit, guest flip, app
+  /// lock) so home-screen widgets and launcher shortcuts
+  /// republish at once and never keep personal titles
+  /// from before the switch. Registered by the shell;
+  /// kept as a plain callback so this layer does not
+  /// import the widget publisher.
+  static void Function()? onVisibilityChanged;
+
+  static void notifyVisibilityChanged() {
+    try {
+      onVisibilityChanged?.call();
+    } catch (_) {}
+  }
+
+  static void _bump({bool visibility = true}) {
+    revision.value++;
+    if (visibility) notifyVisibilityChanged();
+  }
 
   static void lock() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
     if (!_unlocked) return;
     _unlocked = false;
     _bump();
+  }
+
+  /// B392 (#17): foreground idle auto-lock. While the
+  /// space is unlocked, [idleLockMinutes] of no pointer
+  /// activity relocks it (0 = off, the default). The
+  /// shell reports activity via [noteActivity]; unlock
+  /// and activity (re)arm the timer.
+  static Timer? _idleTimer;
+  static DateTime? _lastActivityAt;
+
+  static int get idleLockMinutes {
+    try {
+      return readSettingOrDefault(SettingsKeys.privacyIdleLockMinutes);
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Pure idle decision, unit-tested.
+  static bool shouldIdleLock({
+    required DateTime? lastActivityAt,
+    required DateTime now,
+    required int idleMinutes,
+  }) {
+    if (idleMinutes <= 0 || lastActivityAt == null) return false;
+    return now.difference(lastActivityAt) >=
+        Duration(minutes: idleMinutes);
+  }
+
+  static void noteActivity() {
+    if (!_unlocked) return;
+    _lastActivityAt = DateTime.now();
+    _armIdleTimer();
+  }
+
+  static void _armIdleTimer() {
+    _idleTimer?.cancel();
+    _idleTimer = null;
+    final minutes = idleLockMinutes;
+    if (!_unlocked || minutes <= 0) return;
+    _lastActivityAt ??= DateTime.now();
+    _idleTimer = Timer(Duration(minutes: minutes), () {
+      if (shouldIdleLock(
+        lastActivityAt: _lastActivityAt,
+        now: DateTime.now(),
+        idleMinutes: idleLockMinutes,
+      )) {
+        lock();
+      } else if (_unlocked) {
+        _armIdleTimer();
+      }
+    });
   }
 
   static PrivacySpaceState load() {
@@ -130,13 +205,22 @@ abstract final class PrivacySpace {
   }
 
   static Future<void> save(PrivacySpaceState state) async {
+    // B387: only a hidden-set change is a visibility
+    // change; PIN attempt bookkeeping saves must not
+    // republish widgets (calendar refetch) per try.
+    final before = load();
+    final visibilityChanged =
+        before.hiddenKeys.length != state.hiddenKeys.length ||
+        !before.hiddenKeys.containsAll(state.hiddenKeys) ||
+        before.hiddenGroupIds.length != state.hiddenGroupIds.length ||
+        !before.hiddenGroupIds.containsAll(state.hiddenGroupIds);
     try {
       await GStorage.putSetting(
         SettingsKeys.privacySpaceJson,
         state.encode(),
       );
     } catch (_) {}
-    _bump();
+    _bump(visibility: visibilityChanged);
   }
 
   /// Seconds left on the PIN lockout, 0 when entry is open.
@@ -163,6 +247,8 @@ abstract final class PrivacySpace {
       await save(state);
       if (unlock) {
         _unlocked = true;
+        _lastActivityAt = DateTime.now();
+        _armIdleTimer();
         _bump();
       }
     } else {
@@ -182,6 +268,8 @@ abstract final class PrivacySpace {
   static void markUnlocked() {
     if (_unlocked) return;
     _unlocked = true;
+    _lastActivityAt = DateTime.now();
+    _armIdleTimer();
     _bump();
   }
 
@@ -230,4 +318,24 @@ abstract final class PrivacySpace {
 
   static bool isHiddenGroup(String groupId) =>
       !_unlocked && load().hiddenGroupIds.contains(groupId);
+
+  /// B387 (#13): disguise state shared by every surface
+  /// that names the privacy space (My entry, landing
+  /// page title, settings tiles, command palette).
+  static bool get disguiseEnabled {
+    try {
+      return readSettingOrDefault(SettingsKeys.privacyDisguiseEnabled);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Custom disguise name, '' = the default plain name.
+  static String get disguiseName {
+    try {
+      return readSettingOrDefault(SettingsKeys.privacyDisguiseName).trim();
+    } catch (_) {
+      return '';
+    }
+  }
 }

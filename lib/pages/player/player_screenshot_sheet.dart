@@ -18,6 +18,7 @@ import 'package:anikumo/services/player/scene_moments.dart';
 import 'package:mobx/mobx.dart' as mobx;
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 Future<void> showPlayerScreenshotSheet(
   BuildContext context, {
@@ -25,27 +26,33 @@ Future<void> showPlayerScreenshotSheet(
 }) => showDialog<void>(
   context: context,
   barrierDismissible: true,
-  builder: (context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final inset = constraints.maxWidth < 700 || constraints.maxHeight < 500
-          ? 16.0
-          : 24.0;
-      return Dialog(
-        clipBehavior: Clip.antiAlias,
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
-        insetPadding: EdgeInsets.all(inset),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-        child: SizedBox(
-          width: 1120,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: math.min(840, constraints.maxHeight - inset * 2),
-            ),
-            child: _PlayerScreenshotSheet(controller: controller),
+  // B378: immersive dark dialog (colours/theme only).
+  builder: (context) => Theme(
+    data: immersiveHomeTheme(Theme.of(context)),
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final inset = constraints.maxWidth < 700 || constraints.maxHeight < 500
+            ? 16.0
+            : 24.0;
+        return Dialog(
+          clipBehavior: Clip.antiAlias,
+          backgroundColor: Theme.of(context).colorScheme.surfaceContainerHigh,
+          insetPadding: EdgeInsets.all(inset),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(28),
           ),
-        ),
-      );
-    },
+          child: SizedBox(
+            width: 1120,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: math.min(840, constraints.maxHeight - inset * 2),
+              ),
+              child: _PlayerScreenshotSheet(controller: controller),
+            ),
+          ),
+        );
+      },
+    ),
   ),
 );
 
@@ -233,7 +240,9 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
       context: context,
       builder: (context) => AlertDialog(
         title: Text(S.t('清空候选截图？')),
-        content: Text(S.f('这将丢弃 {} 张未保存的截图，无法恢复。', [collection.candidates.length])),
+        content: Text(
+          S.f('这将丢弃 {} 张未保存的截图，无法恢复。', [collection.candidates.length]),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -523,7 +532,9 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
             tooltip: _zoomed ? S.t('还原大小') : S.t('放大查看'),
             onPressed: _toggleZoom,
             icon: Icon(
-              _zoomed ? AnikumoIcons.zoom_out_rounded : AnikumoIcons.zoom_in_rounded,
+              _zoomed
+                  ? AnikumoIcons.zoom_out_rounded
+                  : AnikumoIcons.zoom_in_rounded,
             ),
           ),
         Observer(
@@ -638,47 +649,49 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
   // B361 (#50): save this frame as a scene moment
   // (screenshot + timestamp; no real clip cutting).
   Widget _sceneButton() => FilledButton.tonalIcon(
-        style: _actionStyle(),
-        onPressed: collection.saving || current == null
-            ? null
-            : () async {
-                final item = current!;
-                final now = DateTime.now().millisecondsSinceEpoch;
-                await SceneMomentStore.add(SceneMoment(
-                  id: 'scene-$now',
-                  bangumiId: 0,
-                  title: item.title,
-                  episode: item.episode,
-                  positionSeconds: item.position.inSeconds,
-                  createdAtMs: now,
-                ));
-                await ScreenshotAlbum.add(
-                  id: 'scene-$now',
-                  bytes: item.bytes,
-                  title: item.title,
-                  episode: item.episode,
-                  kind: 'scene',
-                );
-                if (mounted) {
-                  setState(() {
-                    _notice = S.t('已收藏名场面');
-                    _noticeError = false;
-                  });
-                }
-              },
-        icon: const Icon(Icons.bookmark_add_outlined, size: 20),
-        label: Text(S.t('收藏名场面')),
-      );
+    style: _actionStyle(),
+    onPressed: collection.saving || current == null
+        ? null
+        : () async {
+            final item = current!;
+            final now = DateTime.now().millisecondsSinceEpoch;
+            await SceneMomentStore.add(
+              SceneMoment(
+                id: 'scene-$now',
+                bangumiId: 0,
+                title: item.title,
+                episode: item.episode,
+                positionSeconds: item.position.inSeconds,
+                createdAtMs: now,
+              ),
+            );
+            await ScreenshotAlbum.add(
+              id: 'scene-$now',
+              bytes: item.bytes,
+              title: item.title,
+              episode: item.episode,
+              kind: 'scene',
+            );
+            if (mounted) {
+              setState(() {
+                _notice = S.t('已收藏名场面');
+                _noticeError = false;
+              });
+            }
+          },
+    icon: const Icon(Icons.bookmark_add_outlined, size: 20),
+    label: Text(S.t('收藏名场面')),
+  );
 
   // B332 (#28): quote card from the current frame.
   Widget _quoteButton() => FilledButton.tonalIcon(
-        style: _actionStyle(),
-        onPressed: collection.saving || current == null
-            ? null
-            : () => showQuoteCardDialog(context, item: current!),
-        icon: const Icon(Icons.format_quote_rounded, size: 20),
-        label: Text(S.t('台词卡')),
-      );
+    style: _actionStyle(),
+    onPressed: collection.saving || current == null
+        ? null
+        : () => showQuoteCardDialog(context, item: current!),
+    icon: const Icon(Icons.format_quote_rounded, size: 20),
+    label: Text(S.t('台词卡')),
+  );
 
   Widget _thumbnails({required bool compact}) => _ScreenshotFilmstrip(
     controller: collection,
@@ -759,8 +772,8 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
             collection.saving
                 ? '${collection.saveCompleted}/${collection.saveTotal}'
                 : collection.selectedCount > 0
-                    ? S.f('保存 {} 张', [collection.selectedCount])
-                    : S.t('保存所选'),
+                ? S.f('保存 {} 张', [collection.selectedCount])
+                : S.t('保存所选'),
             maxLines: 1,
           ),
         ),
@@ -856,7 +869,9 @@ class _PlayerScreenshotSheetState extends State<_PlayerScreenshotSheet> {
               style: style,
               onPressed: onPressed,
               icon: Icon(
-                all ? AnikumoIcons.deselect_rounded : AnikumoIcons.select_all_rounded,
+                all
+                    ? AnikumoIcons.deselect_rounded
+                    : AnikumoIcons.select_all_rounded,
                 size: 20,
               ),
               label: label,
@@ -1052,7 +1067,8 @@ class _FrameThumbnail extends StatelessWidget {
     return Semantics(
       button: true,
       selected: active,
-      label: S.f('查看第 {} 张，{} {}', [index + 1, item.episode, item.timeLabel]) +
+      label:
+          S.f('查看第 {} 张，{} {}', [index + 1, item.episode, item.timeLabel]) +
           (selected ? S.t('，已选中') : ''),
       child: Material(
         color: Colors.transparent,

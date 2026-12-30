@@ -50,6 +50,20 @@ abstract final class TtsSleep {
     return left.isNegative ? Duration.zero : left;
   }
 
+  /// B393 (#23): a user-typed minute count, clamped
+  /// to the same 1–600 window [normalize] accepts.
+  /// Null for non-numeric / non-positive input.
+  static int? customMinutes(String raw) {
+    final value = int.tryParse(raw.trim());
+    if (value == null || value <= 0) return null;
+    return value > 600 ? 600 : value;
+  }
+
+  /// B393 (#23): armed-at shifted so the deadline
+  /// moves [extraMinutes] later (extend button).
+  static DateTime extendedArmedAt(DateTime armedAt, int extraMinutes) =>
+      armedAt.add(Duration(minutes: extraMinutes));
+
   /// Whole minutes left, rounded up, for compact labels.
   static int? remainingMinutes(String mode, DateTime armedAt, DateTime now) {
     final left = remaining(mode, armedAt, now);

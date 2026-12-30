@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -28,9 +30,16 @@ class MangaDiagnosticsPage extends StatefulWidget {
 class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
   bool _running = false;
   String _report = '';
+  // B379: per-step timeout + cancel + live progress. A
+  // hung source used to stall the whole run with no way
+  // out and no partial report.
+  bool _cancelRequested = false;
+  String _progress = '';
+  int _doneSources = 0;
+  int _totalSources = 0;
+  static const _stepTimeout = Duration(seconds: 30);
 
-  String _stamp() =>
-      '${DateTime.now().toIso8601String().substring(11, 19)}';
+  String _stamp() => '${DateTime.now().toIso8601String().substring(11, 19)}';
 
   Future<String> _step(
     String label,
@@ -39,7 +48,11 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
   ) async {
     final watch = Stopwatch()..start();
     try {
-      final value = await run();
+      final value = await run().timeout(
+        _stepTimeout,
+        onTimeout: () =>
+            throw TimeoutException('步骤超时（${_stepTimeout.inSeconds} 秒）'),
+      );
       watch.stop();
       return '  [$label] 成功 · ${describe(value)} · '
           '${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s';
@@ -50,48 +63,94 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
     }
   }
 
+  void _publish(List<String> lines) {
+    if (!mounted) return;
+    setState(() => _report = lines.join('\n'));
+  }
+
   Future<void> _run() async {
+    final sources = MangaSources.all();
     setState(() {
       _running = true;
+      _cancelRequested = false;
       _report = '';
+      _doneSources = 0;
+      _totalSources = sources.length;
+      _progress = '';
     });
     final lines = <String>[
       'anikumo 漫画源诊断 · 构建 $kAnikumoBuildStamp · ${_stamp()}',
+      '已装源 ${sources.length} 个',
     ];
-    final sources = MangaSources.all();
-    lines.add('已装源 ${sources.length} 个');
-    for (final source in sources) {
+    _publish(lines);
+    var cancelled = false;
+    for (var i = 0; i < sources.length; i++) {
+      if (_cancelRequested) {
+        cancelled = true;
+        break;
+      }
+      final source = sources[i];
+      if (mounted) {
+        setState(() {
+          _progress = S.f('正在诊断 {}（{}/{}）', [
+            source.name,
+            i + 1,
+            sources.length,
+          ]);
+        });
+      }
       lines.add('');
       lines.add('== ${source.name}（${source.id}）==');
       dynamic first;
-      lines.add(await _step('热门/推荐', () async {
-        final items = await source.popular(limit: 3);
-        if (items.isNotEmpty) first = items.first;
-        return items;
-      }, (v) => '${(v as List).length} 条'));
+      lines.add(
+        await _step('热门/推荐', () async {
+          final items = await source.popular(limit: 3);
+          if (items.isNotEmpty) first = items.first;
+          return items;
+        }, (v) => '${(v as List).length} 条'),
+      );
+      _doneSources = i + 1;
+      _publish(lines);
+      if (_cancelRequested) {
+        cancelled = true;
+        break;
+      }
       if (first == null) {
         lines.add('  （无条目，后续步骤跳过）');
+        _publish(lines);
         continue;
       }
       dynamic chapters;
-      lines.add(await _step('章节列表', () async {
-        chapters = await source.chapters(first);
-        return chapters;
-      }, (v) => '${(v as List).length} 章'));
+      lines.add(
+        await _step('章节列表', () async {
+          chapters = await source.chapters(first);
+          return chapters;
+        }, (v) => '${(v as List).length} 章'),
+      );
+      _publish(lines);
+      if (_cancelRequested) {
+        cancelled = true;
+        break;
+      }
       if (chapters == null || (chapters as List).isEmpty) {
         lines.add('  （无章节，后续步骤跳过）');
+        _publish(lines);
         continue;
       }
-      lines.add(await _step('第一章页图', () async {
-        final chapter = (chapters as List).first;
-        return source.pages(first, chapter);
-      }, (v) => '${(v as List).length} 页'));
+      lines.add(
+        await _step('第一章页图', () async {
+          final chapter = (chapters as List).first;
+          return source.pages(first, chapter);
+        }, (v) => '${(v as List).length} 页'),
+      );
+      _publish(lines);
     }
     lines.add('');
-    lines.add('（完）');
+    lines.add(cancelled ? '（已取消，以上为已完成部分）' : '（完）');
     if (!mounted) return;
     setState(() {
       _running = false;
+      _progress = '';
       _report = lines.join('\n');
     });
   }
@@ -177,7 +236,9 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
           ..._buildHealthSection(context),
           const SizedBox(height: 8),
           Text(
-            S.t('逐个源跑完整阅读链（热门 → 详情 → 章节 → 页图），每步显示真实结果或真实错误。跑完可点「复制报告」，把报告发给开发者协助排查。'),
+            S.t(
+              '逐个源跑完整阅读链（热门 → 详情 → 章节 → 页图），每步显示真实结果或真实错误。跑完可点「复制报告」，把报告发给开发者协助排查。',
+            ),
           ),
           const SizedBox(height: 16),
           Row(
@@ -198,16 +259,36 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
                 onPressed: _report.isEmpty
                     ? null
                     : () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: _report),
-                        );
+                        await Clipboard.setData(ClipboardData(text: _report));
                         AnikumoDialog.showToast(message: S.t('报告已复制'));
                       },
                 icon: const Icon(AnikumoIcons.copy_rounded),
                 label: Text(S.t('复制报告')),
               ),
+              if (_running) ...[
+                const SizedBox(width: 12),
+                OutlinedButton(
+                  onPressed: _cancelRequested
+                      ? null
+                      : () => setState(() => _cancelRequested = true),
+                  child: Text(S.t('取消诊断')),
+                ),
+              ],
             ],
           ),
+          if (_running) ...[
+            const SizedBox(height: 12),
+            LinearProgressIndicator(
+              value: _totalSources == 0 ? null : _doneSources / _totalSources,
+            ),
+            if (_progress.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                _cancelRequested ? S.t('正在取消…') : _progress,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ],
           const SizedBox(height: 16),
           if (_report.isNotEmpty)
             Container(
@@ -219,9 +300,9 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
               child: SelectableText(
                 _report,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace',
-                      height: 1.5,
-                    ),
+                  fontFamily: 'monospace',
+                  height: 1.5,
+                ),
               ),
             ),
         ],

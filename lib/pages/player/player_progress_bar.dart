@@ -352,10 +352,17 @@ class _ProgressPainter extends CustomPainter {
       // the top edge of the track area.
       const stripHeight = 9.0;
       final slot = (track.end - track.start) / heatmap.length;
-      final paint = Paint()..color = color.withValues(alpha: 0.55);
+      final paint = Paint();
       for (var i = 0; i < heatmap.length; i++) {
         final value = heatmap[i].clamp(0.0, 1.0);
         if (value <= 0) continue;
+        // B380 (#3): density also drives colour heat —
+        // sparse buckets faint, dense buckets warm.
+        paint.color = Color.lerp(
+          color.withValues(alpha: 0.25),
+          const Color(0xFFE08A4C),
+          value,
+        )!;
         final barHeight = math.max(1.5, stripHeight * value);
         canvas.drawRect(
           Rect.fromLTWH(

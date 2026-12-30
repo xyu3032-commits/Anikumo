@@ -74,7 +74,9 @@ class _CircleSearchPickerState extends State<CircleSearchPicker> {
         Text(S.t('在图片上画圈选中区域'), style: theme.textTheme.bodyMedium),
         const SizedBox(height: 8),
         SizedBox(
-          height: 260,
+          // B378: keep the picker + buttons reachable
+          // on short (landscape) screens.
+          height: MediaQuery.sizeOf(context).height < 500 ? 150 : 260,
           width: double.infinity,
           child: size == null
               ? Image.memory(widget.bytes, fit: BoxFit.contain)

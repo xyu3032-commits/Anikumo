@@ -26,6 +26,7 @@ class ThemeSongsSheet extends StatefulWidget {
 
   static void show(BuildContext context, {required BangumiItem bangumiItem}) {
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       maxHeightFactor: 0.85,
       builder: (_) => ThemeSongsSheet(bangumiItem: bangumiItem),
@@ -351,8 +352,14 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
         builder: (context) {
           final songs = _songs;
           return Padding(
-            padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-            child: Column(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              8,
+              20,
+              24 + MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -438,6 +445,7 @@ class _ThemeSongsSheetState extends State<ThemeSongsSheet> {
                   Text(_recognizeNote, style: theme.textTheme.bodySmall),
                 ],
               ],
+              ),
             ),
           );
         },

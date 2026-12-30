@@ -5,6 +5,7 @@ import '../../services/i18n/app_strings.dart';
 import '../../services/novel/novel_purification.dart';
 import '../../services/novel/novel_purification_subs.dart';
 import 'novel_purification_subs_section.dart';
+import '../../services/ui/immersive_home.dart';
 
 class NovelPurificationPage extends StatefulWidget {
   const NovelPurificationPage({super.key});
@@ -38,7 +39,12 @@ class _NovelPurificationPageState extends State<NovelPurificationPage> {
   Future<void> _edit([NovelPurificationRule? rule]) async {
     final updated = await showDialog<NovelPurificationRule>(
       context: context,
-      builder: (_) => _RuleDialog(rule: rule),
+      // B378: dialog from the State context (above the
+      // page Theme) — wrap immersive explicitly.
+      builder: (dialogContext) => Theme(
+        data: immersiveHomeTheme(Theme.of(dialogContext)),
+        child: _RuleDialog(rule: rule),
+      ),
     );
     if (updated != null && mounted) {
       await _save([
@@ -50,72 +56,81 @@ class _NovelPurificationPageState extends State<NovelPurificationPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(S.t('小说净化规则')),
-      actions: [
-        IconButton(
-          tooltip: S.t('添加规则'),
-          onPressed: _busy ? null : _edit,
-          icon: const Icon(Icons.add),
-        ),
-      ],
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Text(S.t('匹配内容将删除，不修改原始章节缓存')),
-        for (final rule in _rules)
-          ListTile(
-            title: Text(rule.pattern),
-            subtitle: Text(
-              rule.builtIn
-                  ? S.t('内置净化规则')
-                  : rule.regex
-                  ? S.t('正则表达式')
-                  : S.t('关键词规则'),
-            ),
-            leading: Switch(
-              value: rule.enabled,
-              onChanged: _busy
-                  ? null
-                  : (value) => _save([
-                      for (final r in _rules)
-                        r.id == rule.id ? r.withEnabled(value) : r,
-                    ]),
-            ),
-            onTap: rule.builtIn || _busy ? null : () => _edit(rule),
-            trailing: rule.builtIn
-                ? null
-                : IconButton(
-                    tooltip: S.t('删除'),
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: _busy
-                        ? null
-                        : () => _save(
-                            _rules.where((r) => r.id != rule.id).toList(),
-                          ),
-                  ),
+  // B378: direct push — immersive shell (B377 shape).
+  Widget build(BuildContext context) => Theme(
+    data: immersiveHomeTheme(Theme.of(context)),
+    child: Scaffold(
+      backgroundColor: ImmersivePalette.background,
+      appBar: AppBar(
+        backgroundColor: ImmersivePalette.background,
+        foregroundColor: ImmersivePalette.ink,
+        title: Text(S.t('小说净化规则')),
+        actions: [
+          IconButton(
+            tooltip: S.t('添加规则'),
+            onPressed: _busy ? null : _edit,
+            icon: const Icon(Icons.add),
           ),
-        const Divider(),
-        NovelPurificationSubsSection(onChanged: () => setState(() {})),
-        const Divider(),
-        TextField(
-          controller: _preview,
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(labelText: S.t('测试预览一句')),
-        ),
-        const SizedBox(height: 12),
-        SelectableText(
-          NovelPurification.apply(
-            _preview.text,
-            NovelPurificationSubs.mergeRules(
-              _rules,
-              NovelPurificationSubs.load(),
+        ],
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Text(S.t('匹配内容将删除，不修改原始章节缓存')),
+            for (final rule in _rules)
+              ListTile(
+                title: Text(rule.pattern),
+                subtitle: Text(
+                  rule.builtIn
+                      ? S.t('内置净化规则')
+                      : rule.regex
+                      ? S.t('正则表达式')
+                      : S.t('关键词规则'),
+                ),
+                leading: Switch(
+                  value: rule.enabled,
+                  onChanged: _busy
+                      ? null
+                      : (value) => _save([
+                          for (final r in _rules)
+                            r.id == rule.id ? r.withEnabled(value) : r,
+                        ]),
+                ),
+                onTap: rule.builtIn || _busy ? null : () => _edit(rule),
+                trailing: rule.builtIn
+                    ? null
+                    : IconButton(
+                        tooltip: S.t('删除'),
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: _busy
+                            ? null
+                            : () => _save(
+                                _rules.where((r) => r.id != rule.id).toList(),
+                              ),
+                      ),
+              ),
+            const Divider(),
+            NovelPurificationSubsSection(onChanged: () => setState(() {})),
+            const Divider(),
+            TextField(
+              controller: _preview,
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(labelText: S.t('测试预览一句')),
             ),
-          ).text,
+            const SizedBox(height: 12),
+            SelectableText(
+              NovelPurification.apply(
+                _preview.text,
+                NovelPurificationSubs.mergeRules(
+                  _rules,
+                  NovelPurificationSubs.load(),
+                ),
+              ).text,
+            ),
+          ],
         ),
-      ],
+      ),
     ),
   );
 }

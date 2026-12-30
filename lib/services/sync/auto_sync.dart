@@ -8,6 +8,7 @@ import 'package:anikumo/services/profile/github_sync.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/sync/webdav.dart';
 import 'package:anikumo/services/sync/zone_sync.dart';
+import 'package:anikumo/utils/date_time.dart';
 
 /// Batch 282 (#24): timed automatic sync.
 ///
@@ -40,12 +41,15 @@ abstract final class AutoSyncService {
     required int intervalHours,
   }) {
     if (!enabled) return false;
-    if (lastMs <= 0) return true;
+    // B387 (low): a dirty/future last-sync stamp must
+    // not suppress sync until that future date.
+    final saneLastMs = saneLastSyncMs(lastMs, nowMs: nowMs);
+    if (saneLastMs == null) return true;
     // B348: a corrupt/zero interval must not make every
     // 30-minute re-check a full sync (retry storm).
     final hours = intervalHours < 1 ? 1 : intervalHours;
     final intervalMs = hours * Duration.millisecondsPerHour;
-    return nowMs - lastMs >= intervalMs;
+    return nowMs - saneLastMs >= intervalMs;
   }
 
   /// Starts the while-running re-check. Idempotent;

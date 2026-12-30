@@ -36,12 +36,18 @@ Future<void> exportMangaPack(
   if (manga.length > 1) {
     final choice = await showModalBottomSheet<MangaDownloadEntry>(
       context: context,
+      isScrollControlled: true,
       builder: (sheetContext) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(title: Text(S.t('选择要导出的漫画'))),
-            for (final entry in manga)
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ListTile(title: Text(S.t('选择要导出的漫画'))),
+                for (final entry in manga)
               ListTile(
                 title: Text(
                   entry.mangaTitle,
@@ -61,7 +67,9 @@ Future<void> exportMangaPack(
                 ),
                 onTap: () => Navigator.pop(sheetContext, entry),
               ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );

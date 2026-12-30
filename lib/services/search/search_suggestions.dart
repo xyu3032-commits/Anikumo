@@ -20,12 +20,18 @@ class SearchSuggestion {
     required this.text,
     required this.zone,
     required this.score,
+    this.completion = '',
   });
 
   final String text;
   final SuggestionZone zone;
 
   final int score;
+
+  /// B395 (#35): the part after what the user typed,
+  /// for inline completion rendering ('' when the
+  /// match is not a plain prefix).
+  final String completion;
 }
 
 class SuggestionCandidate {
@@ -150,7 +156,57 @@ int suggestionScore(String query, String candidate) {
     if (romaji.contains(q)) return 55;
   }
   if (q.length >= 2 && _isSubsequence(q, c)) return 40;
+  // B395 (#35): typo-tolerant completion from local terms.
+  return typoScore(query, candidate);
+}
+
+/// B395 (#35): bounded Levenshtein distance; returns
+/// [limit]+1 early once exceeded. Pure.
+int editDistance(String a, String b, {int limit = 2}) {
+  if ((a.length - b.length).abs() > limit) return limit + 1;
+  var prev = List<int>.generate(b.length + 1, (i) => i);
+  for (var i = 1; i <= a.length; i++) {
+    final cur = <int>[i];
+    var rowMin = i;
+    for (var j = 1; j <= b.length; j++) {
+      final cost = a[i - 1] == b[j - 1] ? 0 : 1;
+      var best = prev[j] + 1;
+      if (cur[j - 1] + 1 < best) best = cur[j - 1] + 1;
+      if (prev[j - 1] + cost < best) best = prev[j - 1] + cost;
+      cur.add(best);
+      if (best < rowMin) rowMin = best;
+    }
+    if (rowMin > limit) return limit + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+
+/// B395 (#35): typo score — one wrong character in a
+/// history/library term still completes. Compares the
+/// query with the candidate and its same-length prefix.
+int typoScore(String query, String candidate) {
+  final q = normalizeForSuggestion(query);
+  final c = normalizeForSuggestion(candidate);
+  if (q.length < 3 || c.isEmpty) return 0;
+  var best = editDistance(q, c);
+  if (c.length > q.length) {
+    final prefix = editDistance(q, c.substring(0, q.length));
+    if (prefix < best) best = prefix;
+  }
+  if (best == 1) return 35;
+  if (best == 2 && q.length >= 5) return 25;
   return 0;
+}
+
+/// B395 (#35): completion suffix when [candidate]
+/// plainly continues [query] (case-insensitive).
+String completionSuffix(String query, String candidate) {
+  final q = query.trim();
+  final c = candidate.trim();
+  if (q.isEmpty || c.length <= q.length) return '';
+  if (!c.toLowerCase().startsWith(q.toLowerCase())) return '';
+  return c.substring(q.length);
 }
 
 /// Ranked, de-duplicated suggestions for [query].
@@ -181,6 +237,7 @@ List<SearchSuggestion> rankSuggestions(
         text: text,
         zone: candidate.zone,
         score: base + candidate.weight.clamp(0, 20),
+        completion: resting ? '' : completionSuffix(query, text),
       ),
     );
   }

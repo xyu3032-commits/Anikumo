@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
+import 'package:anikumo/bean/settings/back_interceptor.dart';
 import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/pages/settings/dlna_media_player_page.dart';
 import 'package:anikumo/services/dlna/dlna_media_client.dart';
@@ -157,6 +158,11 @@ class _DlnaMediaBrowserPageState extends State<DlnaMediaBrowserPage> {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
+        // B379 （高3): shell back goes up one DLNA
+        // directory first instead of leaving the page.
+        actions: [
+          BackInterceptor(active: inServer, onIntercept: _back),
+        ],
         body: inServer ? _entriesView(context) : _serversView(context),
       ),
     );

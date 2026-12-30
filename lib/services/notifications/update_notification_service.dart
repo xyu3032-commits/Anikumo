@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'notification_groups.dart';
+import 'notification_keyword_filter.dart';
 import 'notification_quiet_hours.dart';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -255,14 +257,56 @@ class UpdateNotificationService {
     // With requireExternal the record waits until the
     // external show succeeds, so a retry does not
     // duplicate the inbox row.
+    final category = key.split(':').first;
     if (!requireExternal) {
       await NotificationInbox.record(
         title: title,
         body: body,
-        category: key.split(':').first,
+        category: category,
       );
     }
-    if (NotificationQuietHours.active) return false;
+    // B392 (#19): keyword filter — update pings only
+    // post when title/body contains a keyword; the
+    // inbox record stands, other groups unfiltered.
+    if (NotificationGroups.groupOf(category) ==
+            NotificationGroups.updates &&
+        !NotificationKeywordFilter.allowsUpdate(title, body)) {
+      if (requireExternal) {
+        await NotificationInbox.record(
+          title: title,
+          body: body,
+          category: category,
+        );
+      }
+      return requireExternal;
+    }
+    // B383 (#20): group switch off — inbox record stands,
+    // system ping suppressed. requireExternal callers get
+    // true: the user opted out, retrying would never help.
+    if (!NotificationGroups.categoryEnabled(category)) {
+      if (requireExternal) {
+        await NotificationInbox.record(
+          title: title,
+          body: body,
+          category: category,
+        );
+      }
+      return requireExternal;
+    }
+    // B383 (#20): quiet hours queue instead of dropping;
+    // the queue flushes on the next attempt outside them.
+    if (NotificationQuietHours.active) {
+      if (requireExternal) {
+        await NotificationInbox.record(
+          title: title,
+          body: body,
+          category: category,
+        );
+      }
+      await NotificationGroups.queuePing(key: key, title: title, body: body);
+      return requireExternal;
+    }
+    await flushQueuedPings();
     try {
       await _plugin.show(
         key.hashCode & 0x7fffffff,
@@ -305,6 +349,53 @@ class UpdateNotificationService {
       );
     }
     return true;
+  }
+
+  /// B383 (#20): posts pings queued during quiet hours.
+  /// Entries were inbox-recorded when queued, so this only
+  /// posts. Safe to call anytime; no-op in quiet hours.
+  static Future<void> flushQueuedPings() async {
+    if (NotificationQuietHours.active) return;
+    if (NotificationGroups.queued().isEmpty) return;
+    if (!await _ensurePlugin()) return;
+    final queue = await NotificationGroups.drainQueue();
+    for (final entry in queue) {
+      if (!NotificationGroups.categoryEnabled(
+        entry['k']!.split(':').first,
+      )) {
+        continue;
+      }
+      // B392 (#19): queued update pings obey the
+      // keyword filter too.
+      if (NotificationGroups.groupOf(entry['k']!.split(':').first) ==
+              NotificationGroups.updates &&
+          !NotificationKeywordFilter.allowsUpdate(
+            entry['t'] ?? '',
+            entry['b'] ?? '',
+          )) {
+        continue;
+      }
+      try {
+        await _plugin.show(
+          entry['k'].hashCode & 0x7fffffff,
+          entry['t'],
+          entry['b'],
+          const NotificationDetails(
+            android: AndroidNotificationDetails(
+              _channelId,
+              '更新提醒',
+              channelDescription: '追番、追剧与追更的新内容提醒',
+              importance: Importance.defaultImportance,
+              priority: Priority.defaultPriority,
+            ),
+            iOS: DarwinNotificationDetails(),
+            macOS: DarwinNotificationDetails(),
+          ),
+        );
+      } catch (e) {
+        AnikumoLogger().w('UpdateNotify: queued show failed', error: e);
+      }
+    }
   }
 
   // ---- checks ----

@@ -6,6 +6,7 @@ import 'package:anikumo/services/notifications/update_notification_service.dart'
 import 'package:anikumo/services/social/person_follows.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
+
 class CharacterFollow {
   const CharacterFollow({
     required this.characterId,
@@ -160,9 +161,49 @@ List<BirthdayEntry> birthdaysOn(List<BirthdayEntry> entries, DateTime date) {
   return hits;
 }
 
+/// B395 (#34): days until the next occurrence of a
+/// real birthday (0 = today), or null when the entry
+/// carries no birthday data — never guessed.
+int? daysUntilBirthday(BirthdayEntry entry, DateTime now) {
+  if (!entry.hasBirthday) return null;
+  final today = DateTime(now.year, now.month, now.day);
+  var next = DateTime(now.year, entry.month, entry.day);
+  if (next.isBefore(today)) {
+    next = DateTime(now.year + 1, entry.month, entry.day);
+  }
+  return next.difference(today).inDays;
+}
+
+/// B395 (#34): upcoming birthdays within [advanceDays]
+/// (excluding today, which [birthdaysOn] covers),
+/// soonest first.
+List<({BirthdayEntry entry, int daysUntil})> upcomingBirthdays(
+  List<BirthdayEntry> entries,
+  DateTime now,
+  int advanceDays,
+) {
+  if (advanceDays <= 0) return const [];
+  final out = <({BirthdayEntry entry, int daysUntil})>[];
+  for (final e in entries) {
+    final days = daysUntilBirthday(e, now);
+    if (days != null && days >= 1 && days <= advanceDays) {
+      out.add((entry: e, daysUntil: days));
+    }
+  }
+  out.sort((a, b) {
+    final byDays = a.daysUntil.compareTo(b.daysUntil);
+    return byDays != 0 ? byDays : a.entry.name.compareTo(b.entry.name);
+  });
+  return out;
+}
+
 abstract final class BirthdayReminderStore {
   static bool get enabled =>
       readSettingOrDefault(SettingsKeys.birthdayReminderEnabled);
+
+  /// B395 (#34): advance warning window, clamped.
+  static int get advanceDays =>
+      readSettingOrDefault(SettingsKeys.birthdayAdvanceDays).clamp(0, 30);
 
   static List<CharacterFollow> characterFollows() => decodeCharacterFollows(
     readSettingOrDefault(SettingsKeys.characterFollowsJson),
@@ -205,7 +246,27 @@ abstract final class BirthdayReminderStore {
       final entries = await _refresh();
       final now = DateTime.now();
       final today = birthdaysOn(entries, now);
-      if (today.isEmpty) return today;
+      if (today.isEmpty) {
+        // B395 (#34): advance warning, once per day,
+        // only from real birthday fields.
+        final upcoming = upcomingBirthdays(entries, now, advanceDays);
+        if (upcoming.isNotEmpty) {
+          final advKey = 'adv:${now.year}-${now.month}-${now.day}';
+          if (force ||
+              readSettingOrDefault(SettingsKeys.birthdayNotifiedDay) !=
+                  advKey) {
+            await GStorage.putSetting(SettingsKeys.birthdayNotifiedDay, advKey);
+            await UpdateNotificationService.showExternal(
+              key: 'birthday:$advKey',
+              title: S.t('生日快到了'),
+              body: upcoming
+                  .map((u) => S.f('{} 还有 {} 天生日', [u.entry.name, u.daysUntil]))
+                  .join('、'),
+            );
+          }
+        }
+        return today;
+      }
       final dayKey =
           '${now.year}-${now.month.toString().padLeft(2, '0')}-'
           '${now.day.toString().padLeft(2, '0')}';

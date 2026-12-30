@@ -6,6 +6,7 @@ import 'package:anikumo/bean/settings/settings_detail_scaffold.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/pages/settings/skip_subscription_section.dart';
 import 'package:anikumo/services/player/skip_library.dart';
 
 /// B330 #23: the user's own OP/ED skip marks, browsable and
@@ -177,38 +178,46 @@ class _SkipLibraryPageState extends State<SkipLibraryPage> {
           onPressed: _import,
         ),
       ],
-      body: _entries.isEmpty
-          ? GeneralEmptyState(
-              icon: AnikumoIcons.skip_next_rounded,
-              title: S.t('还没有标记。在播放器里打开「跳过片头片尾」为作品设置后，会出现在这里。'),
-            )
-          : ListView.separated(
-              itemCount: _entries.length,
-              separatorBuilder: (_, _) => const Divider(height: 1),
-              itemBuilder: (context, index) {
-                final entry = _entries[index];
-                return ListTile(
-                  leading: const Icon(AnikumoIcons.skip_next_rounded),
-                  title: Text(
-                    entry.title.isEmpty
-                        ? S.f('作品 #{}', [entry.bangumiId])
-                        : entry.title,
+      body: Column(
+        children: [
+          SkipSubscriptionSection(onChanged: _reload),
+          const Divider(height: 1),
+          Expanded(
+            child: _entries.isEmpty
+                ? GeneralEmptyState(
+                    icon: AnikumoIcons.skip_next_rounded,
+                    title: S.t('还没有标记。在播放器里打开「跳过片头片尾」为作品设置后，会出现在这里。'),
+                  )
+                : ListView.separated(
+                    itemCount: _entries.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final entry = _entries[index];
+                      return ListTile(
+                        leading: const Icon(AnikumoIcons.skip_next_rounded),
+                        title: Text(
+                          entry.title.isEmpty
+                              ? S.f('作品 #{}', [entry.bangumiId])
+                              : entry.title,
+                        ),
+                        subtitle: Text(
+                          S.f('片头 {} 秒 · 片尾 {} 秒', [
+                            entry.opSeconds,
+                            entry.edSeconds,
+                          ]),
+                        ),
+                        trailing: IconButton(
+                          tooltip: S.t('删除'),
+                          icon: const Icon(AnikumoIcons.delete_outline_rounded),
+                          onPressed: () => _delete(entry),
+                        ),
+                        onTap: () => _edit(entry),
+                      );
+                    },
                   ),
-                  subtitle: Text(
-                    S.f('片头 {} 秒 · 片尾 {} 秒', [
-                      entry.opSeconds,
-                      entry.edSeconds,
-                    ]),
-                  ),
-                  trailing: IconButton(
-                    tooltip: S.t('删除'),
-                    icon: const Icon(AnikumoIcons.delete_outline_rounded),
-                    onPressed: () => _delete(entry),
-                  ),
-                  onTap: () => _edit(entry),
-                );
-              },
-            ),
+          ),
+        ],
+      ),
     );
   }
 }

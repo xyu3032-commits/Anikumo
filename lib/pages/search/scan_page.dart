@@ -8,6 +8,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/deep_links/app_deep_links.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/search/scan_dispatch.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 
 /// Batch 284 (#19): the in-app scanner.
 ///
@@ -79,67 +80,81 @@ class _ScanPageState extends State<ScanPage> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Scaffold(
-      appBar: SysAppBar(title: Text(S.t('扫码'))),
-      body: Stack(
-        children: [
-          MobileScanner(controller: _controller, onDetect: _onDetect),
-          Align(
-            alignment: Alignment.topCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(top: 24),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: scheme.surface.withValues(alpha: 0.85),
-                  borderRadius: BorderRadius.circular(20),
-                ),
+    // B378: pushed full-screen — immersive shell (B377
+    // shape); captured scheme/text styles are immersive.
+    final theme = immersiveHomeTheme(Theme.of(context));
+    final scheme = theme.colorScheme;
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        backgroundColor: ImmersivePalette.background,
+        appBar: SysAppBar(
+          title: Text(S.t('扫码')),
+          backgroundColor: ImmersivePalette.background,
+        ),
+        body: SafeArea(
+          child: Stack(
+            children: [
+              MobileScanner(controller: _controller, onDetect: _onDetect),
+              Align(
+                alignment: Alignment.topCenter,
                 child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-                  child: Text(
-                    S.t('将相机对准二维码'),
-                    style: Theme.of(context).textTheme.bodySmall,
+                  padding: const EdgeInsets.only(top: 24),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: scheme.surface.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 7,
+                      ),
+                      child: Text(
+                        S.t('将相机对准二维码'),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 32),
-              child: ValueListenableBuilder<MobileScannerState>(
-                valueListenable: _controller,
-                builder: (context, state, _) {
-                  final torchOn = state.torchState == TorchState.on;
-                  return Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      FloatingActionButton(
-                        heroTag: 'scan-torch',
-                        tooltip: S.t('手电筒'),
-                        onPressed: () => _controller.toggleTorch(),
-                        child: Icon(
-                          torchOn
-                              ? Icons.flashlight_on
-                              : Icons.flashlight_off,
-                        ),
-                      ),
-                      const SizedBox(width: 20),
-                      FloatingActionButton(
-                        heroTag: 'scan-cancel',
-                        tooltip: S.t('取消'),
-                        onPressed: () => Navigator.of(context).pop(),
-                        child: const Icon(AnikumoIcons.close_rounded),
-                      ),
-                    ],
-                  );
-                },
+              Align(
+                alignment: Alignment.bottomCenter,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  child: ValueListenableBuilder<MobileScannerState>(
+                    valueListenable: _controller,
+                    builder: (context, state, _) {
+                      final torchOn = state.torchState == TorchState.on;
+                      return Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          FloatingActionButton(
+                            heroTag: 'scan-torch',
+                            tooltip: S.t('手电筒'),
+                            onPressed: () => _controller.toggleTorch(),
+                            child: Icon(
+                              torchOn
+                                  ? Icons.flashlight_on
+                                  : Icons.flashlight_off,
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          FloatingActionButton(
+                            heroTag: 'scan-cancel',
+                            tooltip: S.t('取消'),
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: const Icon(AnikumoIcons.close_rounded),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }

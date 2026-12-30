@@ -1,5 +1,6 @@
 import 'package:anikumo/services/ui/tv_big_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/anime/random_recommendation.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_modular/flutter_modular.dart';
@@ -41,7 +42,7 @@ class PopularPage extends StatefulWidget {
   State<PopularPage> createState() => _PopularPageState();
 }
 
-class _PopularPageState extends State<PopularPage> {
+class _PopularPageState extends State<PopularPage> with RouteAware {
   late final ScrollController scrollController;
   PopularController get popularController => widget.controller;
 
@@ -84,8 +85,23 @@ class _PopularPageState extends State<PopularPage> {
     _reloadContinue();
   }
 
+  // B379 （中）: returning from a detail / player route
+  // refreshes 继续观看 (loaded once in initState before).
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<void>) {
+      rootRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPopNext() => _reloadContinue();
+
   @override
   void dispose() {
+    rootRouteObserver.unsubscribe(this);
     PrivacySpace.revision.removeListener(_onPrivacyChanged);
     PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
     scrollController.removeListener(scrollListener);

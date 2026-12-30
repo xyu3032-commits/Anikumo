@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/player/voice_command.dart';
+import 'package:anikumo/services/player/voice_phrases.dart';
 import 'package:anikumo/services/search/voice_search.dart';
 import 'package:anikumo/services/storage/settings_keys.dart';
 import 'package:anikumo/services/storage/storage.dart';
@@ -33,6 +34,7 @@ class VoiceControlSheet extends StatefulWidget {
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      isScrollControlled: true,
       builder: (_) => VoiceControlSheet(onCommand: onCommand),
     );
   }
@@ -89,7 +91,13 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
           (command.seconds ?? 0) > 120);
 
   Future<void> _run(String text, {bool fromVoice = false}) async {
-    final command = parseVoiceCommand(text);
+    // B393 (#22): custom phrases win over built-ins.
+    final command = parseVoiceCommandWithPhrases(
+      text,
+      VoicePhrases.decode(
+        GStorage.getSetting(SettingsKeys.voiceCustomPhrasesJson),
+      ),
+    );
     if (fromVoice && command.isKnown && _needsConfirm(command)) {
       setState(() {
         _heard = text;
@@ -161,11 +169,24 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
           20,
           20 + MediaQuery.viewInsetsOf(context).bottom,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(S.t('语音控制'), style: theme.textTheme.titleLarge),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            // Padding below already adds the keyboard
+            // inset, so subtract it from the cap.
+            maxHeight:
+                MediaQuery.sizeOf(context).height * 0.92 -
+                        MediaQuery.viewInsetsOf(context).bottom <
+                    80
+                ? 80
+                : MediaQuery.sizeOf(context).height * 0.92 -
+                      MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(S.t('语音控制'), style: theme.textTheme.titleLarge),
             const SizedBox(height: 6),
             Text(
               S.t('可以说：播放、暂停、快进30秒、快退一分钟、下一集、上一集、1.5倍速、关弹幕、全屏、音量大一点'),
@@ -296,16 +317,18 @@ class _VoiceControlSheetState extends State<VoiceControlSheet> {
               const SizedBox(height: 14),
               Text(S.f('听到：{}', [_heard]), style: theme.textTheme.bodyMedium),
             ],
-            if (_feedback.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                _feedback,
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: ImmersivePalette.accent,
-                ),
-              ),
-            ],
-          ],
+                if (_feedback.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    _feedback,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: ImmersivePalette.accent,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

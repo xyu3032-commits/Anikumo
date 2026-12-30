@@ -358,6 +358,95 @@ class SettingsKeys {
     group: SettingGroup.player,
   );
 
+  /// B386 (#35): user-supplied OP/ED skip-mark
+  /// subscription URL ('' = none; no built-in source).
+  static const skipSubscriptionUrl = SettingKey<String>(
+    'skipSubscriptionUrl',
+    '',
+    group: SettingGroup.player,
+  );
+  static const skipSubscriptionLastSyncMs = SettingKey<int>(
+    'skipSubscriptionLastSyncMs',
+    0,
+    group: SettingGroup.player,
+  );
+
+  /// B386 (#40): edge-swipe episode switching in the
+  /// player (off by default; starts inside a band clear
+  /// of the system back gesture).
+  static const edgeSwipeEpisodeEnabled = SettingKey<bool>(
+    'edgeSwipeEpisodeEnabled',
+    false,
+    group: SettingGroup.player,
+  );
+
+  /// B395 (#33): extra OP/ED mark subscription URLs
+  /// (JSON list; the first stays in [skipSubscriptionUrl]
+  /// for older builds). All user-supplied.
+  static const skipSubscriptionUrlsJson = SettingKey<String>(
+    'skipSubscriptionUrlsJson',
+    '',
+    group: SettingGroup.player,
+  );
+
+  /// B395 (#38): edge-swipe sensitivity multiplier
+  /// (0.5 slow/heavy .. 2.0 fast/light).
+  static const edgeSwipeSensitivity = SettingKey<double>(
+    'edgeSwipeSensitivity',
+    1.0,
+    group: SettingGroup.player,
+  );
+
+  /// B395 (#37): user-supplied offline-pack update index
+  /// URL ('' = none; no built-in source).
+  static const offlinePackUpdateUrl = SettingKey<String>(
+    'offlinePackUpdateUrl',
+    '',
+    group: SettingGroup.download,
+  );
+  static const offlinePackUpdateAutoCheck = SettingKey<bool>(
+    'offlinePackUpdateAutoCheck',
+    true,
+    group: SettingGroup.download,
+  );
+  static const offlinePackUpdateLastCheckMs = SettingKey<int>(
+    'offlinePackUpdateLastCheckMs',
+    0,
+    group: SettingGroup.download,
+  );
+
+  /// B395 (#34): days ahead to warn about a followed
+  /// voice actor / character birthday (0 = same day only).
+  static const birthdayAdvanceDays = SettingKey<int>(
+    'birthdayAdvanceDays',
+    3,
+    group: SettingGroup.misc,
+  );
+
+  /// B395 (#39): screen-reader mode — forces accessible
+  /// navigation semantics and stills animation.
+  static const a11yScreenReaderMode = SettingKey<bool>(
+    'a11yScreenReaderMode',
+    false,
+    group: SettingGroup.interface,
+  );
+
+  /// B395 (#40): custom gamepad bindings JSON
+  /// (key label -> action name; empty = defaults).
+  static const gamepadBindingsJson = SettingKey<String>(
+    'gamepadBindingsJson',
+    '',
+    group: SettingGroup.player,
+  );
+
+  /// B386 (#39): last offline-pack export signatures per
+  /// work, for incremental export diffing.
+  static const offlinePackExportStateJson = SettingKey<String>(
+    'offlinePackExportStateJson',
+    '',
+    group: SettingGroup.download,
+  );
+
   /// Last known-good road per plugin name, stored as one JSON string.
   static const roadPreferenceJson = SettingKey<String>(
     'roadPreferenceJson',
@@ -370,6 +459,59 @@ class SettingsKeys {
     'weeklyGoalEpisodes',
     7,
     group: SettingGroup.misc,
+  );
+
+  /// B390 (#6): stale-collection reminder thresholds.
+  static const collectStaleDays = SettingKey<int>(
+    'collectStaleDays',
+    30,
+    group: SettingGroup.misc,
+  );
+  static const collectStaleWantedDays = SettingKey<int>(
+    'collectStaleWantedDays',
+    90,
+    group: SettingGroup.misc,
+  );
+
+  /// B391 (#11): user-supplied local-poster scrape source.
+  static const localPosterCustomSourceUrl = SettingKey<String>(
+    'localPosterCustomSourceUrl',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// B391 (#12): post-download transcode plan + queue.
+  static const downloadTranscodeEnabled = SettingKey<bool>(
+    'downloadTranscodeEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const downloadTranscodeHeight = SettingKey<int>(
+    'downloadTranscodeHeight',
+    720,
+    group: SettingGroup.misc,
+  );
+  static const downloadTranscodeBitrateKbps = SettingKey<int>(
+    'downloadTranscodeBitrateKbps',
+    1500,
+    group: SettingGroup.misc,
+  );
+  static const downloadTranscodeCodec = SettingKey<String>(
+    'downloadTranscodeCodec',
+    'h264',
+    group: SettingGroup.misc,
+  );
+  static const downloadTranscodeQueueJson = SettingKey<String>(
+    'downloadTranscodeQueueJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// B391 (#15): manual folder backups kept by rotation.
+  static const backupRotationKeepCount = SettingKey<int>(
+    'backupRotationKeepCount',
+    5,
+    group: SettingGroup.sync,
   );
 
   /// Bangumi card visual style: 0 classic, 1 wide, 2 magazine,
@@ -2101,6 +2243,13 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B381 (#8): same-day update conflict threshold.
+  static const calendarConflictThreshold = SettingKey<int>(
+    'calendarConflictThreshold',
+    3,
+    group: SettingGroup.misc,
+  );
+
   /// Batch 283 (#23): move watching anime whose final
   /// episode has aired (and been watched) to 看过
   /// automatically. On by default — the rule only
@@ -2627,6 +2776,62 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B382 (#11): rename finished episode folders by
+  /// template ({title}/{ep}/{episode}/{source}).
+  static const downloadOrganizeEnabled = SettingKey<bool>(
+    'downloadOrganizeEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const downloadOrganizeTemplate = SettingKey<String>(
+    'downloadOrganizeTemplate',
+    '{title} - EP{ep}',
+    group: SettingGroup.misc,
+  );
+
+  /// B382 (#13): storage cleanup policy. Threshold 0
+  /// and retention 0 disable that trigger.
+  static const storageCleanupEnabled = SettingKey<bool>(
+    'storageCleanupEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const storageCleanupThresholdGb = SettingKey<int>(
+    'storageCleanupThresholdGb',
+    20,
+    group: SettingGroup.misc,
+  );
+  static const storageCleanupRetentionDays = SettingKey<int>(
+    'storageCleanupRetentionDays',
+    30,
+    group: SettingGroup.misc,
+  );
+
+  /// B382 (#14): pause running downloads outside the
+  /// window (minutes from midnight), not just gate starts.
+  static const downloadWindowPauseOutside = SettingKey<bool>(
+    'downloadWindowPauseOutside',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const downloadWindowStartMinute = SettingKey<int>(
+    'downloadWindowStartMinute',
+    1380,
+    group: SettingGroup.misc,
+  );
+  static const downloadWindowEndMinute = SettingKey<int>(
+    'downloadWindowEndMinute',
+    420,
+    group: SettingGroup.misc,
+  );
+
+  /// B382 (#15): WebDAV manifest incremental sync.
+  static const webDavIncrementalSync = SettingKey<bool>(
+    'webDavIncrementalSync',
+    true,
+    group: SettingGroup.misc,
+  );
+
   /// Batch 352 (#15): offline smart prefetch of the
   /// next episode while watching.
   static const offlinePrefetchEnabled = SettingKey<bool>(
@@ -2854,6 +3059,18 @@ class SettingsKeys {
     'playerGestureSeekSeconds',
     10,
     group: SettingGroup.player,
+  );
+  // B389 #3: bilingual subtitle learning mode.
+  static const subtitleLearningMode = SettingKey<bool>(
+    'subtitleLearningMode',
+    false,
+    group: SettingGroup.player,
+  );
+  // B389 #5: seen cross-device handoff prompt keys (JSON).
+  static const handoffPromptSeenJson = SettingKey<String>(
+    'handoffPromptSeenJson',
+    '',
+    group: SettingGroup.sync,
   );
   static const subtitleFontFamily = SettingKey<String>(
     'subtitleFontFamily',
@@ -3754,7 +3971,6 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
-
   // B374 (#34): user-supplied S3-compatible backup target.
   // Keys live only in local settings, never in logs/UI echo.
   static const s3BackupEndpoint = SettingKey<String>(
@@ -3825,7 +4041,274 @@ class SettingsKeys {
     group: SettingGroup.player,
   );
 
+  // B380 (#1/#3/#4): frame-step fps, danmaku heatmap
+  // strip toggle, sleep fade-out before timed pause.
+  static const frameStepFps = SettingKey<int>(
+    'frameStepFps',
+    24,
+    group: SettingGroup.player,
+  );
+  static const danmakuHeatmapEnabled = SettingKey<bool>(
+    'danmakuHeatmapEnabled',
+    true,
+    group: SettingGroup.player,
+  );
+  static const sleepFadeEnabled = SettingKey<bool>(
+    'sleepFadeEnabled',
+    true,
+    group: SettingGroup.player,
+  );
+  static const sleepFadeSeconds = SettingKey<int>(
+    'sleepFadeSeconds',
+    30,
+    group: SettingGroup.player,
+  );
+
+  // B383 (#18/#19/#20): privacy-entry disguise, guest
+  // temporary favorites, notification group switches +
+  // quiet-hours queue.
+  static const privacyDisguiseEnabled = SettingKey<bool>(
+    'privacyDisguiseEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const privacyDisguiseName = SettingKey<String>(
+    'privacyDisguiseName',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const guestTempFavoritesJson = SettingKey<String>(
+    'guestTempFavoritesJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const notificationGroupsJson = SettingKey<String>(
+    'notificationGroupsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const notificationQueueJson = SettingKey<String>(
+    'notificationQueueJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  // B384 (#23/#24/#26): car voice broadcast switch and
+  // user-supplied TTS / manga OCR endpoints. Keys are
+  // stored only on this device and never logged.
+  static const carVoiceBroadcastEnabled = SettingKey<bool>(
+    'carVoiceBroadcastEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const novelTtsEndpoint = SettingKey<String>(
+    'novelTtsEndpoint',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const novelTtsApiKey = SettingKey<String>(
+    'novelTtsApiKey',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const novelTtsModel = SettingKey<String>(
+    'novelTtsModel',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const novelTtsNarrationVoice = SettingKey<String>(
+    'novelTtsNarrationVoice',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const novelTtsDialogueVoice = SettingKey<String>(
+    'novelTtsDialogueVoice',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const mangaOcrEndpoint = SettingKey<String>(
+    'mangaOcrEndpoint',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const mangaOcrApiKey = SettingKey<String>(
+    'mangaOcrApiKey',
+    '',
+    group: SettingGroup.misc,
+  );
+  // B387 (#15): explicit opt-in for insecure http
+  // TTS/OCR endpoints (mirrors s3BackupAllowHttp).
+  // Default false: http is refused until the user
+  // confirms the cleartext risk in settings.
+  static const novelTtsAllowHttp = SettingKey<bool>(
+    'novelTtsAllowHttp',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const mangaOcrAllowHttp = SettingKey<bool>(
+    'mangaOcrAllowHttp',
+    false,
+    group: SettingGroup.misc,
+  );
+
+  static const watchGoalMinutes = SettingKey<int>(
+    'watchGoalMinutes',
+    60,
+    group: SettingGroup.misc,
+  );
+  static const watchGoalEpisodes = SettingKey<int>(
+    'watchGoalEpisodes',
+    0,
+    group: SettingGroup.misc,
+  );
+  static const pomodoroFocusMinutes = SettingKey<int>(
+    'pomodoroFocusMinutes',
+    25,
+    group: SettingGroup.misc,
+  );
+  static const pomodoroBreakMinutes = SettingKey<int>(
+    'pomodoroBreakMinutes',
+    5,
+    group: SettingGroup.misc,
+  );
+  static const pomodoroCyclesJson = SettingKey<String>(
+    'pomodoroCyclesJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const watchGoalReachedDay = SettingKey<String>(
+    'watchGoalReachedDay',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const sourceSpeedHistoryJson = SettingKey<String>(
+    'sourceSpeedHistoryJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  // B392 (#17): foreground idle minutes before an
+  // unlocked privacy space relocks (0 = off).
+  static const privacyIdleLockMinutes = SettingKey<int>(
+    'privacyIdleLockMinutes',
+    0,
+    group: SettingGroup.misc,
+  );
+  // B392 (#18): guest-mode time limit in minutes
+  // (0 = unlimited) and when the current guest session
+  // started (epoch ms, 0 = not in guest mode).
+  static const guestModeLimitMinutes = SettingKey<int>(
+    'guestModeLimitMinutes',
+    0,
+    group: SettingGroup.misc,
+  );
+  static const guestModeStartedAtMs = SettingKey<int>(
+    'guestModeStartedAtMs',
+    0,
+    group: SettingGroup.misc,
+  );
+  // B392 (#19): update notifications only ping when the
+  // title/body contains one of these keywords
+  // (comma/space separated; empty = no filtering).
+  static const notificationKeywords = SettingKey<String>(
+    'notificationKeywords',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  // B393 (#21): lock-screen media style — button set
+  // (episode/seek/minimal), artwork and album line.
+  // The OS renders the lock screen; these only choose
+  // what the app publishes.
+  static const lockScreenControlsStyle = SettingKey<String>(
+    'lockScreenControlsStyle',
+    'episode',
+    group: SettingGroup.player,
+  );
+  static const lockScreenShowArtwork = SettingKey<bool>(
+    'lockScreenShowArtwork',
+    true,
+    group: SettingGroup.player,
+  );
+  static const lockScreenShowAlbum = SettingKey<bool>(
+    'lockScreenShowAlbum',
+    true,
+    group: SettingGroup.player,
+  );
+  // B393 (#22): custom voice phrases JSON
+  // {phrase: actionName}, wins over built-in parsing.
+  static const voiceCustomPhrasesJson = SettingKey<String>(
+    'voiceCustomPhrasesJson',
+    '',
+    group: SettingGroup.player,
+  );
+  // B393 (#25): double-page fit mode ('' = derive
+  // from legacy mangaDoublePage, else off/auto/always).
+  static const mangaDoublePageMode = SettingKey<String>(
+    'mangaDoublePageMode',
+    '',
+    group: SettingGroup.misc,
+  );
+  // B393 (#26): manga progress rides the existing
+  // WebDAV zone sync as a cloud bookmark.
+  static const mangaCloudBookmarkEnabled = SettingKey<bool>(
+    'mangaCloudBookmarkEnabled',
+    true,
+    group: SettingGroup.sync,
+  );
+
+  // B394 (#27): per-list collab sync state JSON
+  // {listId: {url, base, sync, remote}}; address is
+  // user-supplied, credentials refused at entry.
+  static const listCollabJson = SettingKey<String>(
+    'listCollabJson',
+    '',
+    group: SettingGroup.sync,
+  );
+  // B394 (#30): weekly watch-goal report push toggle
+  // and the ISO week key last notified.
+  static const watchGoalWeeklyReportEnabled = SettingKey<bool>(
+    'watchGoalWeeklyReportEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+  static const watchGoalWeeklyReportLastWeek = SettingKey<String>(
+    'watchGoalWeeklyReportLastWeek',
+    '',
+    group: SettingGroup.misc,
+  );
+
   static final List<SettingKey<Object?>> all = [
+    listCollabJson,
+    watchGoalWeeklyReportEnabled,
+    watchGoalWeeklyReportLastWeek,
+    lockScreenControlsStyle,
+    lockScreenShowArtwork,
+    lockScreenShowAlbum,
+    voiceCustomPhrasesJson,
+    mangaDoublePageMode,
+    mangaCloudBookmarkEnabled,
+    privacyIdleLockMinutes,
+    guestModeLimitMinutes,
+    guestModeStartedAtMs,
+    notificationKeywords,
+    watchGoalMinutes,
+    watchGoalEpisodes,
+    pomodoroFocusMinutes,
+    pomodoroBreakMinutes,
+    pomodoroCyclesJson,
+    watchGoalReachedDay,
+    sourceSpeedHistoryJson,
+    carVoiceBroadcastEnabled,
+    novelTtsEndpoint,
+    novelTtsApiKey,
+    novelTtsModel,
+    novelTtsNarrationVoice,
+    novelTtsDialogueVoice,
+    mangaOcrEndpoint,
+    mangaOcrApiKey,
+    novelTtsAllowHttp,
+    mangaOcrAllowHttp,
     s3BackupEndpoint,
     s3BackupBucket,
     s3BackupRegion,
@@ -3838,6 +4321,15 @@ class SettingsKeys {
     dailyDigestMinute,
     dailyDigestLastDay,
     playbackDndEnabled,
+    frameStepFps,
+    danmakuHeatmapEnabled,
+    sleepFadeEnabled,
+    sleepFadeSeconds,
+    privacyDisguiseEnabled,
+    privacyDisguiseName,
+    guestTempFavoritesJson,
+    notificationGroupsJson,
+    notificationQueueJson,
     restReminderEnabled,
     restReminderMinutes,
     privacySpaceJson,
@@ -3876,6 +4368,18 @@ class SettingsKeys {
     moodPromptEnabled,
     subtitleOffsetsJson,
     skipLibraryTitlesJson,
+    skipSubscriptionUrl,
+    skipSubscriptionLastSyncMs,
+    edgeSwipeEpisodeEnabled,
+    skipSubscriptionUrlsJson,
+    edgeSwipeSensitivity,
+    offlinePackUpdateUrl,
+    offlinePackUpdateAutoCheck,
+    offlinePackUpdateLastCheckMs,
+    birthdayAdvanceDays,
+    a11yScreenReaderMode,
+    gamepadBindingsJson,
+    offlinePackExportStateJson,
     spoilerGuardEnabled,
     spoilerExemptJson,
     spoilerTextGuardEnabled,
@@ -3971,6 +4475,8 @@ class SettingsKeys {
     catchupPlanJson,
     catchupCelebratedIdsJson,
     playerGestureMapJson,
+    subtitleLearningMode,
+    handoffPromptSeenJson,
     playerGestureSeekSeconds,
     subtitleFontFamily,
     screenshotWatermarkEnabled,
@@ -4034,6 +4540,15 @@ class SettingsKeys {
     downloadNightStartHour,
     downloadNightEndHour,
     downloadAutoCleanWatched,
+    downloadOrganizeEnabled,
+    downloadOrganizeTemplate,
+    storageCleanupEnabled,
+    storageCleanupThresholdGb,
+    storageCleanupRetentionDays,
+    downloadWindowPauseOutside,
+    downloadWindowStartMinute,
+    downloadWindowEndMinute,
+    webDavIncrementalSync,
     offlinePrefetchEnabled,
     offlinePrefetchWifiOnly,
     offlinePrefetchCapMb,
@@ -4184,6 +4699,7 @@ class SettingsKeys {
     wifiOnlyDownloads,
     downloadRateLimitKbps,
     favoriteTagsJson,
+    calendarConflictThreshold,
     autoArchiveFinished,
     autoArchiveLastMs,
     cacheCapMb,
@@ -4224,6 +4740,180 @@ class SettingsKeys {
     themeCoverRadius,
     themeDensityLevel,
     themeBackgroundTone,
+    // B379 （高6): registry completion — every defined
+    // key is listed here; byGroup() (player/danmaku
+    // reset, webdav reset) filters this list, so an
+    // unlisted key silently escaped its group's reset.
+    danmakuAppId,
+    danmakuAppKey,
+    danmakuLocalSentJson,
+    tmdbApiKey,
+    tmdbMatchCache,
+    onlineSubtitleApiKey,
+    glassEffectLevel,
+    userListsJson,
+    bangumiNotesJson,
+    playbackMode,
+    bufferProfile,
+    defaultOpSkipSeconds,
+    defaultEdSkipSeconds,
+    skipMemoryJson,
+    roadPreferenceJson,
+    weeklyGoalEpisodes,
+    collectStaleDays,
+    collectStaleWantedDays,
+    localPosterCustomSourceUrl,
+    downloadTranscodeEnabled,
+    downloadTranscodeHeight,
+    downloadTranscodeBitrateKbps,
+    downloadTranscodeCodec,
+    downloadTranscodeQueueJson,
+    backupRotationKeepCount,
+    cardStyle,
+    mangaFavoritesJson,
+    mangaProgressJson,
+    novelFavoritesJson,
+    novelProgressJson,
+    notifyAnimeUpdates,
+    notifyNovelUpdates,
+    notifyFilmUpdates,
+    notifyKnownAnimeJson,
+    notifyKnownNovelJson,
+    notifyKnownFilmJson,
+    notifyLastCheckMs,
+    novelSearchHistoryJson,
+    novelBookmarksJson,
+    novelTtsRate,
+    novelTtsPitch,
+    novelTtsVoice,
+    novelTtsRateByBookJson,
+    novelTtsMultiVoice,
+    novelInstalledSourcesJson,
+    novelRssSourcesJson,
+    novelLoginInfoJson,
+    novelSourceVarsJson,
+    novelCookieJarJson,
+    novelActiveSource,
+    videoInstalledSourcesJson,
+    videoRepositoriesJson,
+    videoSourceHealthJson,
+    novelUpdateCheckJson,
+    filmHomeSourceJson,
+    filmSourceSpeedJson,
+    filmPlaybackSourceId,
+    filmDiscoverSourceId,
+    zoneSwitcherStyle,
+    zoneOrderCsv,
+    appLanguage,
+    announcementDismissedId,
+    novelReaderTheme,
+    animeFeatureInstallsJson,
+    animeFeatureReposJson,
+    animeBgmSyncedJson,
+    animeUpdateCheckJson,
+    animeDanmakuPrefsJson,
+    mangaFeatureInstallsJson,
+    mangaFeatureReposJson,
+    mangaReaderFilter,
+    filmFeatureInstallsJson,
+    filmFeatureReposJson,
+    filmLineSpeedJson,
+    filmLinePinsJson,
+    filmUpdateCheckJson,
+    videoTvmazeCoverCacheJson,
+    tvmazeCalendarShowIdsJson,
+    filmSourceHistoryJson,
+    videoTmdbEnrichCacheJson,
+    videoTmdbPosterCacheJson,
+    filmTmdbOverseas,
+    filmTmdbSessionId,
+    filmTmdbAccountId,
+    filmTmdbUsername,
+    filmBangumiUsername,
+    profileDisplayName,
+    githubAccessToken,
+    githubUsername,
+    githubAvatarUrl,
+    githubSyncRepo,
+    githubLastKnownExportedAt,
+    githubLastSyncAt,
+    videoBangumiFilmCacheJson,
+    videoTmdbEpisodeNamesCacheJson,
+    videoSourcePosterCacheJson,
+    videoSkipIntroSeconds,
+    videoSkipOutroSeconds,
+    videoDefaultSpeed,
+    videoDanmakuEnabled,
+    videoFavoriteStampsJson,
+    novelFeatureInstallsJson,
+    novelFeatureReposJson,
+    novelLocalBooksJson,
+    novelDeadSourceIds,
+    novelAutoDeleteDeadSources,
+    novelDeadStrikeCounts,
+    novelPinnedSourceIds,
+    novelFontSize,
+    mangaReaderMode,
+    mangaReaderModeByWorkJson,
+    mangaSourceHealthJson,
+    mangaTapToTurn,
+    mangaReverseTap,
+    mangaPageAnimation,
+    mangaShowPageNumber,
+    mangaKeepScreenOn,
+    mangaAutoTrim,
+    mangaAutoPageSeconds,
+    mangaAllowSuggestive,
+    mangaHistoryRailCount,
+    mangaGridColumns,
+    mangaImageQuality,
+    mangaActiveSource,
+    mangaJsSourcesJson,
+    mangaSourceRepos,
+    mangaPinnedSourceIds,
+    mangaCabinetsJson,
+    novelCabinetsJson,
+    mangaAccountSessionsJson,
+    mangaCrossSearchSourceIds,
+    novelCrossSearchSourceIds,
+    mangaJsDataJson,
+    mangaEngineKind,
+    mangaJsCookiesJson,
+    mangaPopularSnapshotsJson,
+    mangaRatingsJson,
+    mangaPinnedJson,
+    mangaKnownChaptersJson,
+    mangaReadingStatsJson,
+    mangaSearchHistoryJson,
+    textScaleFactor,
+    customFontName,
+    customFontFamily,
+    customFontSerial,
+    startTabIndex,
+    navTabsV2Migrated,
+    ruleRepositoryUrl,
+    navTabsV3Migrated,
+    scheduledDark,
+    pinLockHash,
+    perAnimePlayJson,
+    titleFilterJson,
+    savedAnimeSearchesJson,
+    smoothMode,
+    glassLevelBackup,
+    mangaReaderDim,
+    readerChromeHideSeconds,
+    webDavSyncRootMigrated,
+    audioEqJson,
+    videoBookmarksJson,
+    playQueueJson,
+    doubleTapAction,
+    zoneSyncStateJson,
+    syncConflictsJson,
+    appLockEnabled,
+    guestMode,
+    autoBackupEnabled,
+    autoBackupIntervalDays,
+    lastAutoBackupMs,
   ];
 
   static List<SettingKey<Object?>> byGroup(SettingGroup group) {

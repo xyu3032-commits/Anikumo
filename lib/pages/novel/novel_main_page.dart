@@ -7,6 +7,7 @@ import 'dart:ui' as ui;
 
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:flutter/material.dart';
+import 'package:anikumo/navigation.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/services/ui/capsule_dock.dart';
@@ -54,7 +55,7 @@ class NovelMainPage extends StatefulWidget {
   State<NovelMainPage> createState() => _NovelMainPageState();
 }
 
-class _NovelMainPageState extends State<NovelMainPage> {
+class _NovelMainPageState extends State<NovelMainPage> with RouteAware {
   @override
   void initState() {
     super.initState();
@@ -74,6 +75,29 @@ class _NovelMainPageState extends State<NovelMainPage> {
         }
       });
     });
+  }
+
+  // B379 （中）: returning from a detail / reader route
+  // rebuilds the shell so the home tab re-reads the
+  // continue-reading progress it loads in build.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<void>) {
+      rootRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPopNext() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    rootRouteObserver.unsubscribe(this);
+    super.dispose();
   }
 
   int _index = 0;

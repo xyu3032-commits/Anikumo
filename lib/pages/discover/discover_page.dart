@@ -55,6 +55,12 @@ class _DiscoverPageState extends State<DiscoverPage> {
   bool _loadingMore = false;
   bool _failed = false;
 
+  // B379 (#8): load generation. A fresh (non-append) load
+  // bumps it, invalidating any in-flight append; the
+  // append's finally then must not touch the flags the
+  // newer load owns.
+  int _loadGeneration = 0;
+
   @override
   void initState() {
     super.initState();
@@ -97,44 +103,70 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   Future<void> _loadTag(String tag, {bool append = false}) async {
-    if (append) {
-      if (_loadingMore) return;
-      setState(() => _loadingMore = true);
-    } else {
-      setState(() {
-        _loading = true;
-        _failed = false;
-      });
-    }
-    final mirror = BangumiAcceleration.current == BangumiAcceleration.mirror;
-    // Same query shape as PopularController.queryBangumiByTag.
-    final result = mirror
-        ? await BangumiApi.getBangumiMirrorPopularSubjects(
-            tag: tag,
-            offset: append ? _items.length : 0,
-          )
-        : await BangumiApi.getBangumiList(
-            rank: Random().nextInt(8000) + 1,
-            tag: tag,
-          );
-    if (!mounted || tag != _selectedTag) return;
-    _cachedChipTags = _chipTags;
-    _cachedSelectedTag = tag;
+    if (append && _loadingMore) return;
+    // B379 (#8): switching tags while an append is in
+    // flight used to strand _loadingMore=true forever
+    // (the stale append returned early without resetting
+    // it), killing pagination and leaving the spinner up.
+    // A fresh load bumps the generation and resets both
+    // flags; every path resets its own flag in finally,
+    // but only while its generation is still current.
+    final generation = append ? _loadGeneration : ++_loadGeneration;
     setState(() {
       if (append) {
-        final existingIds = _items.map((item) => item.id).toSet();
-        _items = [
-          ..._items,
-          ...result.where((item) => existingIds.add(item.id)),
-        ];
-        _loadingMore = false;
+        _loadingMore = true;
       } else {
-        _items = result;
-        _loading = false;
-        _failed = result.isEmpty;
+        _loading = true;
+        _loadingMore = false;
+        _failed = false;
       }
     });
-    _cachedItems = _items;
+    bool isCurrent() =>
+        mounted && generation == _loadGeneration && tag == _selectedTag;
+    try {
+      final mirror =
+          BangumiAcceleration.current == BangumiAcceleration.mirror;
+      // Same query shape as PopularController.queryBangumiByTag.
+      final result = mirror
+          ? await BangumiApi.getBangumiMirrorPopularSubjects(
+              tag: tag,
+              offset: append ? _items.length : 0,
+            )
+          : await BangumiApi.getBangumiList(
+              rank: Random().nextInt(8000) + 1,
+              tag: tag,
+            );
+      if (!isCurrent()) return;
+      _cachedChipTags = _chipTags;
+      _cachedSelectedTag = tag;
+      setState(() {
+        if (append) {
+          final existingIds = _items.map((item) => item.id).toSet();
+          _items = [
+            ..._items,
+            ...result.where((item) => existingIds.add(item.id)),
+          ];
+        } else {
+          _items = result;
+          _failed = result.isEmpty;
+        }
+      });
+      _cachedItems = _items;
+    } catch (_) {
+      if (isCurrent() && !append) {
+        setState(() => _failed = true);
+      }
+    } finally {
+      if (mounted && generation == _loadGeneration) {
+        setState(() {
+          if (append) {
+            _loadingMore = false;
+          } else {
+            _loading = false;
+          }
+        });
+      }
+    }
   }
 
   void _rotateTags() {
@@ -300,6 +332,15 @@ class _DiscoverPageState extends State<DiscoverPage> {
                         subtitle: S.t('四个专区的收藏放在一页看'),
                         onTap: () =>
                             context.pushNamed('/tab/discover/cross-favorites/'),
+                      ),
+                      const EditorialHairline(),
+                      EditorialIndexRow(
+                        index: '08b',
+                        icon: AnikumoIcons.favorite_rounded,
+                        title: S.t('收藏整理'),
+                        subtitle: S.t('查重合并、标签筛选与跨区同名'),
+                        onTap: () => context
+                            .pushNamed('/tab/discover/collect-insights/'),
                       ),
                       const EditorialHairline(),
                       // Batch 276 (#58): cross-zone hot chart.

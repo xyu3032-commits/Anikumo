@@ -9,6 +9,7 @@ import 'package:anikumo/repositories/download_repository.dart';
 import 'package:anikumo/services/download/background_download_service.dart';
 import 'package:anikumo/services/download/download_manager.dart';
 import 'package:anikumo/services/download/offline_prefetch.dart';
+import 'package:anikumo/services/download/storage_cleanup.dart';
 import 'package:anikumo/utils/format.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -151,6 +152,12 @@ abstract class _DownloadController with Store {
       _fetchAndCacheDanmakuAsync(record.bangumiId, episodeNumber,
           episode.downloadDirectory,
           animeTitle: record.bangumiName);
+    }
+    // B387 (#11): a finished download is when the
+    // storage total grows — re-check the auto-cleanup
+    // policy (throttled inside, no-op when switched off).
+    if (episode.status == DownloadStatus.completed) {
+      unawaited(StorageCleanup.runAutoIfEnabled());
     }
 
     final key = '${recordKey}_$episodeNumber';
@@ -390,17 +397,22 @@ abstract class _DownloadController with Store {
       final content = await file.readAsString();
       final decoded = jsonDecode(content);
       if (decoded is List) {
-        // 旧格式：纯弹幕数组
-        final danmakus =
-            decoded.map((json) => DanmakuEntry.fromJson(json)).toList();
-        return (danmakus: danmakus, danDanBangumiID: 0);
+        // 旧格式：纯弹幕数组 (B379: bad entries skipped,
+        // not the whole file discarded)
+        return (
+          danmakus: DanmakuEntry.listFromJson(decoded),
+          danDanBangumiID: 0,
+        );
       } else if (decoded is Map<String, dynamic>) {
         // 新格式：带 danDanBangumiID 的 wrapper
-        final danDanBangumiID = decoded['danDanBangumiID'] as int? ?? 0;
-        final List<dynamic> jsonList = decoded['danmakus'] as List? ?? [];
-        final danmakus =
-            jsonList.map((json) => DanmakuEntry.fromJson(json)).toList();
-        return (danmakus: danmakus, danDanBangumiID: danDanBangumiID);
+        final rawId = decoded['danDanBangumiID'];
+        final danDanBangumiID = rawId is num
+            ? rawId.toInt()
+            : int.tryParse('${rawId ?? ''}') ?? 0;
+        return (
+          danmakus: DanmakuEntry.listFromJson(decoded['danmakus']),
+          danDanBangumiID: danDanBangumiID,
+        );
       }
       return null;
     } catch (e) {

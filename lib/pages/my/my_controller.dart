@@ -169,7 +169,8 @@ abstract class _MyController with Store {
     });
   }
 
-  Future<bool> addShieldList(String item) async {
+  Future<bool> addShieldList(String rawItem) async {
+    final item = rawItem.trim();
     final error = DanmakuShieldRule.validate(item);
     if (error != null) {
       AnikumoDialog.showToast(
@@ -177,6 +178,14 @@ abstract class _MyController with Store {
           DanmakuShieldRuleError.empty => S.t('请输入关键词'),
           DanmakuShieldRuleError.tooLong => S.t('关键词过长'),
         },
+      );
+      return false;
+    }
+    // B389: /regex/ rules must compile (and be non-empty)
+    // before entering the list; inert rules only confuse.
+    if (ShieldWordListCodec.isInvalidRegexRule(item)) {
+      AnikumoDialog.showToast(
+        message: S.t('正则表达式无效，请检查 /…/ 格式'),
       );
       return false;
     }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'package:anikumo/services/download/storage_cleanup.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/logging/logger.dart';
@@ -96,6 +97,10 @@ abstract final class LibraryHousekeeping {
   static Future<void> runStartupChecks() async {
     await _trimCachesToCap();
     await _expireHistories();
+    // B387 (#11): the storage auto-cleanup policy runs
+    // at startup when its switch is on (it previously
+    // had no trigger at all).
+    await StorageCleanup.runAutoIfEnabled(force: true);
   }
 
   static Future<List<CacheFileEntry>> _cacheFiles() async {

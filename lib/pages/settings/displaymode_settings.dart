@@ -25,35 +25,50 @@ class _SetDisplayModeState extends State<SetDisplayMode> {
   void initState() {
     super.initState();
     init();
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      fetchAll();
-    });
   }
 
+  /// B379 （中）: read-only refresh. This used to also
+  /// WRITE the platform's current preferred mode back
+  /// into the stored setting, racing init(): whichever
+  /// landed last won, so merely opening the page could
+  /// overwrite the user's saved choice with auto.
   Future<void> fetchAll() async {
-    preferred = await FlutterDisplayMode.preferred;
-    active = await FlutterDisplayMode.active;
-    await GStorage.putSetting(SettingsKeys.displayMode, preferred.toString());
-    setState(() {});
+    final nextPreferred = await FlutterDisplayMode.preferred;
+    final nextActive = await FlutterDisplayMode.active;
+    if (!mounted) return;
+    setState(() {
+      preferred = nextPreferred;
+      active = nextActive;
+    });
   }
 
   Future<void> init() async {
     try {
       modes = await FlutterDisplayMode.supported;
     } on PlatformException catch (_) {}
-    var res = await getDisplayModeType(modes);
-
-    preferred = modes.toList().firstWhere((el) => el == res);
-    FlutterDisplayMode.setPreferredMode(preferred!);
+    final res = getDisplayModeType(modes);
+    // A stored mode the panel no longer offers (or an
+    // empty supported list) falls back to auto instead
+    // of throwing in firstWhere.
+    preferred = modes.firstWhere(
+      (el) => el == res,
+      orElse: () => DisplayMode.auto,
+    );
+    await FlutterDisplayMode.setPreferredMode(preferred!);
+    if (!mounted) return;
+    setState(() {});
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      fetchAll();
+    });
   }
 
-  Future<DisplayMode> getDisplayModeType(List<DisplayMode> modes) async {
-    var value = GStorage.getSetting(SettingsKeys.displayMode);
-    DisplayMode f = DisplayMode.auto;
-    if (value != null) {
-      f = modes.firstWhere((e) => e.toString() == value);
-    }
-    return f;
+  DisplayMode getDisplayModeType(List<DisplayMode> modes) {
+    final value = GStorage.getSetting(SettingsKeys.displayMode);
+    if (value == null) return DisplayMode.auto;
+    return modes.firstWhere(
+      (e) => e.toString() == value,
+      orElse: () => DisplayMode.auto,
+    );
   }
 
   @override
@@ -68,7 +83,14 @@ class _SetDisplayModeState extends State<SetDisplayMode> {
                   title: Text(S.t('没有生效? 重启app试试')),
                   groupValue: preferred,
                   onChanged: (DisplayMode? newMode) async {
-                    await FlutterDisplayMode.setPreferredMode(newMode!);
+                    if (newMode == null) return;
+                    // Only an explicit pick writes the
+                    // stored setting (B379).
+                    await GStorage.putSetting(
+                      SettingsKeys.displayMode,
+                      newMode.toString(),
+                    );
+                    await FlutterDisplayMode.setPreferredMode(newMode);
                     await Future<dynamic>.delayed(
                       const Duration(milliseconds: 100),
                     );

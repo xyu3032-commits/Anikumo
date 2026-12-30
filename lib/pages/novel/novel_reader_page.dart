@@ -25,6 +25,7 @@ import 'novel_layout_preset_sheet.dart';
 import '../../services/novel/novel_bookmarks.dart';
 import '../../services/novel/tts_presets.dart';
 import '../../services/novel/tts_service.dart';
+import '../../bean/widget/endpoint_fields.dart';
 import '../../services/novel/tts_sleep.dart';
 import '../../services/player/audio_controller.dart';
 import '../../services/novel/novel_sources.dart';
@@ -240,6 +241,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     // B364 (#62): layout presets apply in place.
     if (action == 'presets') {
       await showModalBottomSheet<void>(
+        backgroundColor: _chromeTheme.colorScheme.surface,
         context: context,
         isScrollControlled: true,
         builder: (_) => Theme(
@@ -289,6 +291,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
     final chapter = _chapter;
     _chromeTimer?.cancel();
     await showModalBottomSheet<void>(
+      backgroundColor: _chromeTheme.colorScheme.surface,
       context: context,
       isScrollControlled: true,
       constraints: BoxConstraints(
@@ -701,6 +704,10 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
               ('chapter', S.t('读完本章停')),
               for (final m in TtsSleep.minuteChoices)
                 ('$m', S.f('{} 分钟后停', [m])),
+              // B393 (#23): custom minutes + extend.
+              ('custom', S.t('自定义分钟')),
+              if (_ttsSleepTimer != null && _ttsSleepArmedAt != null)
+                ('extend', S.t('延长10分钟')),
             ])
               SimpleDialogOption(
                 onPressed: () => Navigator.pop(ctx, value),
@@ -711,21 +718,94 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       ),
     );
     if (choice == null || !mounted) return;
-    final mode = choice == 'off' ? '' : choice;
+    if (choice == 'extend') {
+      _extendTtsSleep();
+      return;
+    }
+    var picked = choice;
+    if (choice == 'custom') {
+      final minutes = await _pickCustomTtsMinutes();
+      if (minutes == null || !mounted) return;
+      picked = '$minutes';
+    }
+    final mode = picked == 'off' ? '' : picked;
     // B353 (#19): remember the pick as the default for
     // the next listening session.
     await GStorage.putSetting(SettingsKeys.novelTtsSleepMode, mode);
     if (!mounted) return;
-    _applyTtsSleep(mode);
+    // B393 (#23): setting the timer before listening
+    // only persists it — _armPersistedTtsSleep arms
+    // it when reading actually starts, so a preset
+    // never fires into a later session mid-chapter.
+    if (_tts.speaking) {
+      _applyTtsSleep(mode);
+    } else {
+      _ttsSleepTimer?.cancel();
+      _ttsSleepTimer = null;
+      _ttsSleepAfterChapter = false;
+      _ttsSleepArmedAt = null;
+      _ttsSleepMode = mode;
+    }
     final minutes = TtsSleep.minutesOf(mode);
     setState(() {});
     AnikumoDialog.showToast(
-      message: switch (choice) {
+      message: switch (picked) {
         'off' => S.t('已关闭定时'),
         'chapter' => S.t('将读完本章后停止'),
         _ => S.f('将在 {} 分钟后停止朗读', [minutes]),
       },
     );
+  }
+
+  /// B393 (#23): extend the running sleep timer by
+  /// ten minutes without changing the remembered mode.
+  void _extendTtsSleep() {
+    final armedAt = _ttsSleepArmedAt;
+    if (armedAt == null || _ttsSleepTimer == null) return;
+    _ttsSleepArmedAt = TtsSleep.extendedArmedAt(armedAt, 10);
+    final remaining = TtsSleep.remaining(
+      _ttsSleepMode,
+      _ttsSleepArmedAt!,
+      DateTime.now(),
+    );
+    _ttsSleepTimer?.cancel();
+    _ttsSleepTimer = Timer(remaining ?? Duration.zero, () {
+      if (mounted) _stopTts();
+    });
+    setState(() {});
+    AnikumoDialog.showToast(message: S.t('延长10分钟'));
+  }
+
+  /// B393 (#23): typed minute count for the sleep timer.
+  Future<int?> _pickCustomTtsMinutes() async {
+    final controller = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => Theme(
+        data: _chromeTheme,
+        child: AlertDialog(
+          title: Text(S.t('自定义分钟')),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(hintText: S.t('输入分钟数（1-600）')),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(S.t('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(S.t('保存')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return null;
+    return TtsSleep.customMinutes(controller.text);
   }
 
   String get _cleanChapterUrl => LegadoParse.splitUrlOptions(_chapter.url).$1;
@@ -888,6 +968,16 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   void initState() {
     super.initState();
     unawaited(_reloadFont());
+    // B379: read back the persisted voice preset so its
+    // chip shows selected on re-entry (applyPreset always
+    // wrote novelTtsPreset, nothing ever read it). An id
+    // that no longer exists falls back to no selection.
+    try {
+      final savedPreset = GStorage.getSetting(SettingsKeys.novelTtsPreset);
+      if (ttsPresetById(savedPreset) != null) {
+        _ttsPresetId = savedPreset;
+      }
+    } catch (_) {}
     _statsStamp = DateTime.now();
     _tts.addListener(_onTtsChanged);
     _tts.onQueueFinished = _onTtsQueueFinished;
@@ -1092,6 +1182,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
       initialScrollOffset: (_index * 56.0 - 112).clamp(0.0, double.infinity),
     );
     await showModalBottomSheet<void>(
+      backgroundColor: _chromeTheme.colorScheme.surface,
       context: context,
       builder: (context) => Theme(
         data: _chromeTheme,
@@ -1211,7 +1302,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                             : null,
                       ),
                       tooltip: S.t('定时关闭朗读'),
-                      onPressed: _tts.speaking ? _pickTtsSleep : null,
+                      onPressed: _pickTtsSleep,
                     ),
                 ],
               )
@@ -1685,6 +1776,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   void _showTtsSettings() {
     _ttsVoicesFuture = _tts.fetchVoices();
     showModalBottomSheet<void>(
+      backgroundColor: _chromeTheme.colorScheme.surface,
       context: context,
       isScrollControlled: true,
       // B346: paper-theme colors; scrollable — sliders+chips+voice
@@ -1793,6 +1885,37 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                           refresh();
                         },
                       ),
+                      // B384 (#24): user TTS endpoint with
+                      // separate narration/dialogue voices;
+                      // empty keeps the system engine.
+                      EndpointSectionTitle('朗读引擎（自填端点）'),
+                      EndpointField(
+                        label: S.t('TTS 端点地址'),
+                        settingKey: SettingsKeys.novelTtsEndpoint,
+                        allowHttpKey: SettingsKeys.novelTtsAllowHttp,
+                        hint: 'https://…/v1/audio/speech',
+                      ),
+                      EndpointField(
+                        label: S.t('TTS 密钥（可选）'),
+                        settingKey: SettingsKeys.novelTtsApiKey,
+                        secret: true,
+                      ),
+                      EndpointField(
+                        label: S.t('TTS 模型（可选）'),
+                        settingKey: SettingsKeys.novelTtsModel,
+                      ),
+                      EndpointField(
+                        label: S.t('旁白音色'),
+                        settingKey: SettingsKeys.novelTtsNarrationVoice,
+                      ),
+                      EndpointField(
+                        label: S.t('对话音色'),
+                        settingKey: SettingsKeys.novelTtsDialogueVoice,
+                      ),
+                      Text(
+                        S.t('填写端点后朗读改走该服务，旁白与对话可用不同音色；留空使用系统朗读。密钥只存本机。'),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                       const SizedBox(height: 4),
                       Text(S.t('音色')),
                       FutureBuilder<List<Map<String, String>>>(
@@ -1894,6 +2017,7 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
   /// current chapter, jump, annotate, delete, export.
   void _showBookmarks() {
     showModalBottomSheet<void>(
+      backgroundColor: _chromeTheme.colorScheme.surface,
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => Theme(

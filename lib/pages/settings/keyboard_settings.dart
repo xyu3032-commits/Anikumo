@@ -9,6 +9,7 @@ import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/settings/desktop_hotkeys_section.dart';
+import 'package:anikumo/pages/settings/gamepad_bindings_section.dart';
 
 class _ShortcutGroup {
   const _ShortcutGroup(this.title, this.functions);
@@ -268,7 +269,13 @@ class _KeyboardSettingsPageState extends State<KeyboardSettingsPage> {
                   constraints: const BoxConstraints(maxWidth: 1000),
                   child: Padding(
                     padding: EdgeInsets.only(bottom: 24),
-                    child: DesktopHotkeysSection(),
+                    child: Column(
+                      children: [
+                        GamepadBindingsSection(shortcuts: shortcuts),
+                        const SizedBox(height: 24),
+                        DesktopHotkeysSection(),
+                      ],
+                    ),
                   ),
                 ),
               ),

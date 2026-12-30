@@ -93,7 +93,11 @@ class DanmakuApi {
         'chConvert': conversion.value.toString(),
       },
     );
-    final List<dynamic> comments = jsonData['comments'];
-    return [for (final comment in comments) DanmakuEntry.fromJson(comment)];
+    // B379: missing/non-list comments and malformed
+    // entries degrade to fewer danmaku, never a failure
+    // of the whole fetch.
+    return DanmakuEntry.listFromJson(
+      jsonData is Map ? jsonData['comments'] : null,
+    );
   }
 }

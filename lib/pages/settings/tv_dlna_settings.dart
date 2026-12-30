@@ -3,10 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
-import 'package:anikumo/navigation.dart';
-import 'package:anikumo/pages/settings/dlna_receiver_page.dart';
-import 'package:anikumo/services/dlna/dlna_renderer.dart';
 import 'package:anikumo/services/dlna/dlna_renderer_server.dart';
+import 'package:anikumo/services/dlna/dlna_startup_restore.dart';
 import 'package:anikumo/services/dlna/dlna_server.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
@@ -27,31 +25,10 @@ class _TvDlnaSettingsSectionState extends State<TvDlnaSettingsSection> {
   bool _dlnaBusy = false;
   bool _receiverBusy = false;
 
-  /// One app-wide subscription: when a sender pushes a URI while
-  /// the receiver is on, open the receiver page (once).
-  static bool _receiverHookInstalled = false;
-  static bool _receiverPageOpen = false;
-
-  static void _installReceiverHook() {
-    if (_receiverHookInstalled) return;
-    _receiverHookInstalled = true;
-    DlnaRendererServer.instance.commands.listen((command) {
-      if (command.action != DlnaRendererAction.setUri) return;
-      if (_receiverPageOpen) return;
-      final navigator = rootNavigatorKey.currentState;
-      if (navigator == null) return;
-      _receiverPageOpen = true;
-      navigator
-          .push(
-            MaterialPageRoute<void>(builder: (_) => const DlnaReceiverPage()),
-          )
-          .whenComplete(() => _receiverPageOpen = false);
-    });
-  }
-
   Future<void> _syncReceiver(bool enabled) async {
     if (enabled) {
-      _installReceiverHook();
+      // B379: shared with startup restore — one hook total.
+      installDlnaReceiverHook();
       final ok = await DlnaRendererServer.instance.start();
       if (!ok) {
         await GStorage.putSetting(SettingsKeys.dlnaReceiverEnabled, false);

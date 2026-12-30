@@ -500,6 +500,9 @@ class _ZoneSheetState extends State<_ZoneSheet>
       onVerticalDragEnd: _onDragEnd,
       child: Container(
         width: double.infinity,
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * 0.92,
+        ),
         decoration: BoxDecoration(
           color: scheme.surfaceContainer,
           borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
@@ -513,9 +516,18 @@ class _ZoneSheetState extends State<_ZoneSheet>
         ),
         child: SafeArea(
           top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
-            child: Column(
+          child: SingleChildScrollView(
+            // B378: scroll only when the sheet can
+            // actually overflow, so the drag-to-close
+            // gesture keeps working at normal sizes.
+            physics:
+                MediaQuery.sizeOf(context).height < 640 ||
+                    MediaQuery.textScalerOf(context).scale(10) > 13
+                ? const ClampingScrollPhysics()
+                : const NeverScrollableScrollPhysics(),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 14),
+              child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -622,6 +634,7 @@ class _ZoneSheetState extends State<_ZoneSheet>
                   ),
                 const SizedBox(height: 8),
               ],
+              ),
             ),
           ),
         ),

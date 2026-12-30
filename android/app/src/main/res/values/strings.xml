@@ -3,4 +3,6 @@
     <string name="continue_widget_description">显示最近在看的一部作品，点按打开 Anikumo</string>
     <string name="calendar_widget_description">显示今天放送的番剧与追剧更新，点按打开 Anikumo</string>
     <string name="player_widget_description">显示正在播放的作品，可直接播放、暂停与切集</string>
+    <string name="updates_widget_description">显示最近 24 小时的追番、小说、漫画与影视更新，点按打开 Anikumo</string>
+    <string name="favorites_widget_description">显示动漫、漫画、小说与影视收藏，点按打开 Anikumo</string>
 </resources>

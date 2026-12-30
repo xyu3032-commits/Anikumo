@@ -57,7 +57,7 @@ Iterable<DanmakuEntry> _parseXml(String content) sync* {
     final parts = match.group(1)!.split(',');
     if (parts.length < 3) continue;
     final time = double.tryParse(parts[0]);
-    if (time == null) continue;
+    if (time == null || !time.isFinite) continue;
     final mode = int.tryParse(parts[1]) ?? 1;
     final color = int.tryParse(parts[2]) ?? 16777215;
     final text = _xmlUnescape(match.group(2)!).trim();
@@ -86,18 +86,25 @@ Iterable<DanmakuEntry> _parseJson(String content) sync* {
           ? decoded['comments'] as List
           : null);
   if (list == null) return;
+  // B379: numeric fields may be strings in the wild;
+  // `as num?` cast-crashed the whole file on one entry.
+  double? asDouble(Object? v) =>
+      v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+  int? asInt(Object? v) =>
+      v is num ? v.toInt() : int.tryParse('${v ?? ''}');
   for (final raw in list) {
     if (raw is! Map) continue;
-    final time = (raw['time'] as num?)?.toDouble() ??
-        (raw['t'] as num?)?.toDouble();
+    // DanDanPlay comment shape ({m, p}) rides along too.
+    final dandan = DanmakuEntry.tryFromJson(raw);
+    if (dandan != null) {
+      yield dandan;
+      continue;
+    }
+    final time = asDouble(raw['time']) ?? asDouble(raw['t']);
     final text = (raw['text'] ?? raw['message'] ?? raw['m'])?.toString() ?? '';
-    if (time == null || text.trim().isEmpty) continue;
-    final mode = (raw['mode'] as num?)?.toInt() ??
-        (raw['type'] as num?)?.toInt() ??
-        1;
-    final color = (raw['color'] as num?)?.toInt() ??
-        (raw['c'] as num?)?.toInt() ??
-        16777215;
+    if (time == null || !time.isFinite || text.trim().isEmpty) continue;
+    final mode = asInt(raw['mode']) ?? asInt(raw['type']) ?? 1;
+    final color = asInt(raw['color']) ?? asInt(raw['c']) ?? 16777215;
     yield _entry(
       time: time,
       message: text.trim(),

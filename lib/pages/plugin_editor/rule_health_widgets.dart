@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:anikumo/bean/card/rule_card.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/pages/plugin_editor/rule_fix_section.dart';
 import 'package:anikumo/plugins/plugins.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/plugin/rule_health_check.dart';
+
 /// Batch 321 (#3): shared probe store so results persist
 /// between the rule list page and this health page.
 final RuleHealthStore ruleHealthStore = RuleHealthStore();
+
 class RuleHealthCountChip extends StatelessWidget {
   const RuleHealthCountChip({
     required this.label,
@@ -18,20 +21,21 @@ class RuleHealthCountChip extends StatelessWidget {
   final Color foreground;
   @override
   Widget build(BuildContext context) => Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Text(
-          label,
-          style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: foreground,
-                fontWeight: FontWeight.w600,
-              ),
-        ),
-      );
+    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+    decoration: BoxDecoration(
+      color: background,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: foreground,
+        fontWeight: FontWeight.w600,
+      ),
+    ),
+  );
 }
+
 class RuleHealthCard extends StatelessWidget {
   const RuleHealthCard({
     super.key,
@@ -39,11 +43,16 @@ class RuleHealthCard extends StatelessWidget {
     required this.result,
     required this.running,
     required this.onEdit,
+    this.onApplyFix,
   });
   final Plugin plugin;
   final RuleHealthResult? result;
   final bool running;
   final VoidCallback onEdit;
+
+  /// B385 (#34): saves an auto-fixed copy; null hides
+  /// the one-tap fixes (advice still shows).
+  final Future<bool> Function(Plugin fixed)? onApplyFix;
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -68,11 +77,10 @@ class RuleHealthCard extends StatelessWidget {
     final host = Uri.tryParse(plugin.baseUrl)?.host ?? plugin.baseUrl;
     final suggestion = failed
         ? (value!.status == RuleHealthStatus.timeout && host.isNotEmpty
-            ? S.f(
-                '规则站点响应超时：可检查网络或代理、稍后重测；也可编辑规则，把站点地址（{}）换成可访问的镜像。',
-                [plugin.baseUrl.trim()],
-              )
-            : S.t(ruleHealthSuggestionKey(value!.status)))
+              ? S.f('规则站点响应超时：可检查网络或代理、稍后重测；也可编辑规则，把站点地址（{}）换成可访问的镜像。', [
+                  plugin.baseUrl.trim(),
+                ])
+              : S.t(ruleHealthSuggestionKey(value!.status)))
         : '';
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
@@ -214,6 +222,12 @@ class RuleHealthCard extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (onApplyFix case final applyFix?)
+                    RuleFixSection(
+                      plugin: plugin,
+                      status: value.status,
+                      onApplyFix: applyFix,
+                    ),
                 ],
               ],
             ),
@@ -231,19 +245,18 @@ class RuleHealthBadge extends StatelessWidget {
   final String pluginName;
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: ruleHealthStore,
-        builder: (context, _) {
-          final result = ruleHealthStore.resultFor(pluginName);
-          if (result == null || !result.isFailed) {
-            return const SizedBox.shrink();
-          }
-          final colors = Theme.of(context).colorScheme;
-          return RuleTag(
-            label:
-                '${S.t('失效')} · ${S.t(ruleHealthStatusLabelKey(result.status))}',
-            background: colors.errorContainer,
-            foreground: colors.onErrorContainer,
-          );
-        },
+    listenable: ruleHealthStore,
+    builder: (context, _) {
+      final result = ruleHealthStore.resultFor(pluginName);
+      if (result == null || !result.isFailed) {
+        return const SizedBox.shrink();
+      }
+      final colors = Theme.of(context).colorScheme;
+      return RuleTag(
+        label: '${S.t('失效')} · ${S.t(ruleHealthStatusLabelKey(result.status))}',
+        background: colors.errorContainer,
+        foreground: colors.onErrorContainer,
       );
+    },
+  );
 }

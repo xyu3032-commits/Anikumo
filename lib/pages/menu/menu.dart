@@ -81,13 +81,11 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
         }
         await GStorage.putSetting(SettingsKeys.navTabsV3Migrated, true);
       }
-      if (!mounted) return;
-      final start = GStorage.getSetting(SettingsKeys.startTabIndex);
-      if (start == 7) {
-        context.pushNamed('/manga/');
-      } else if (start > 0 && start < 7 && _selectedIndex == 0) {
-        _selectDestination(start);
-      }
+      // B379 （高5): the start tab is no longer applied
+      // here — StartupPage.resolve() is the single
+      // source and init already navigated to it. The
+      // remaps above stay so a legacy stored index is
+      // normalized for that resolver.
     });
   }
 

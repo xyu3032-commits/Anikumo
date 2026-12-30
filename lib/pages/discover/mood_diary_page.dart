@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'package:anikumo/pages/discover/mood_rating_page.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/privacy/privacy_space.dart';
@@ -135,14 +136,25 @@ class _MoodDiaryPageState extends State<MoodDiaryPage> {
     // Mood work keys use 'anime:id' or the older
     // 'bangumi:id' spelling for the same work.
     final hidden = PrivacySpace.hiddenChecker();
+    // B387 (low): manga mood keys are bare 'source:id'
+    // and need the zone prefix to match hidden keys.
+    String normalize(String workKey) {
+      if (workKey.startsWith('bangumi:')) {
+        return 'anime:${workKey.substring(8)}';
+      }
+      if (workKey.startsWith('anime:') ||
+          workKey.startsWith('manga:') ||
+          workKey.startsWith('novel:') ||
+          workKey.startsWith('film:') ||
+          workKey.startsWith('diary:')) {
+        return workKey;
+      }
+      return 'manga:$workKey';
+    }
+
     final all = [
       for (final e in MoodLog.all())
-        if (!hidden(
-          e.workKey.startsWith('bangumi:')
-              ? 'anime:${e.workKey.substring(8)}'
-              : e.workKey,
-        ))
-          e,
+        if (!hidden(normalize(e.workKey))) e,
     ];
     final stats = moodMonthStats(all, year: _month.year, month: _month.month);
     final streak = moodDiaryStreak(all);
@@ -158,6 +170,15 @@ class _MoodDiaryPageState extends State<MoodDiaryPage> {
               foregroundColor: ImmersivePalette.ink,
               title: Text(S.t('情绪日记')),
               actions: [
+                IconButton(
+                  tooltip: S.t('情绪与评分关联'),
+                  icon: const Icon(Icons.insights_rounded),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => MoodRatingPage(entries: all),
+                    ),
+                  ),
+                ),
                 IconButton(
                   tooltip: S.t('记一笔心情'),
                   icon: const Icon(Icons.add_rounded),
@@ -226,7 +247,20 @@ class _MoodDiaryPageState extends State<MoodDiaryPage> {
                     S.t('曲线只连有记录的日子，空缺不补点。纵轴为心情分 -2 到 2。'),
                     style: theme.textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.insights_rounded),
+                    title: Text(S.t('情绪与评分关联')),
+                    subtitle: Text(S.t('心情越好评分越高吗？看样本量与相关系数')),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => MoodRatingPage(entries: all),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   for (final e in stats.entries)
                     ListTile(
                       contentPadding: EdgeInsets.zero,

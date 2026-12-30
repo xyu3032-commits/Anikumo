@@ -8,6 +8,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/pages/player/player_controller.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/player/clip_export.dart';
 import 'package:anikumo/services/player/scene_moments.dart';
@@ -25,20 +26,20 @@ Future<void> showClipExportSheet(
 }) async {
   await showModalBottomSheet<void>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetContext) => _ClipExportSheet(
-      playerController: playerController,
-      title: title,
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _ClipExportSheet(playerController: playerController, title: title),
     ),
   );
 }
 
 class _ClipExportSheet extends StatefulWidget {
-  const _ClipExportSheet({
-    required this.playerController,
-    required this.title,
-  });
+  const _ClipExportSheet({required this.playerController, required this.title});
 
   final PlayerController playerController;
   final String title;
@@ -158,7 +159,8 @@ class _ClipExportSheetState extends State<_ClipExportSheet> {
       // B375 (#6): the file check lives inside the try —
       // a vanished file is a failed export, not a crash.
       try {
-        ok = !_cancelRequested &&
+        ok =
+            !_cancelRequested &&
             file != null &&
             await file.exists() &&
             await file.length() > 0;
@@ -226,104 +228,109 @@ class _ClipExportSheetState extends State<_ClipExportSheet> {
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(S.t('片段剪辑'), style: theme.textTheme.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              S.t('实时录制所选片段（直切不转码，导出 .ts），录制时长与片段相同；部分源可能不支持。开始后将自动播放，录制中暂停会延长等待，关闭此面板将取消录制。'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(S.t('起点'), style: theme.textTheme.labelLarge),
-            Wrap(
-              spacing: 8,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.85,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final back in [0, 5, 10, 30])
-                  ChoiceChip(
-                    label: Text(
-                      back == 0
-                          ? S.t('从现在开始')
-                          : S.f('回退 {} 秒', [back]),
+                Text(S.t('片段剪辑'), style: theme.textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text(
+                  S.t(
+                    '实时录制所选片段（直切不转码，导出 .ts），录制时长与片段相同；部分源可能不支持。开始后将自动播放，录制中暂停会延长等待，关闭此面板将取消录制。',
+                  ),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(S.t('起点'), style: theme.textTheme.labelLarge),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final back in [0, 5, 10, 30])
+                      ChoiceChip(
+                        label: Text(
+                          back == 0 ? S.t('从现在开始') : S.f('回退 {} 秒', [back]),
+                        ),
+                        selected: _backSeconds == back,
+                        onSelected: _recording
+                            ? null
+                            : (_) => setState(() => _backSeconds = back),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(S.t('时长'), style: theme.textTheme.labelLarge),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    for (final seconds in ClipPlan.durationChoices)
+                      ChoiceChip(
+                        label: Text(S.f('{} 秒', [seconds])),
+                        selected: _durationSeconds == seconds,
+                        onSelected: _recording
+                            ? null
+                            : (_) => setState(() => _durationSeconds = seconds),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  S.f('将录制 {} - {}', [
+                    SceneMomentCodec.formatPosition(plan.start.inSeconds),
+                    SceneMomentCodec.formatPosition(plan.end.inSeconds),
+                  ]),
+                  style: theme.textTheme.bodySmall,
+                ),
+                if (clampedToEnd)
+                  Text(
+                    S.t('已按片尾缩短录制时长，不会录到下一集'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
                     ),
-                    selected: _backSeconds == back,
-                    onSelected: _recording
-                        ? null
-                        : (_) => setState(() => _backSeconds = back),
                   ),
+                if (_recording && !widget.playerController.playback.playing)
+                  Text(
+                    S.t('已暂停，恢复播放后继续录制'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: _recording ? null : _record,
+                      icon: const Icon(Icons.content_cut_rounded, size: 18),
+                      label: Text(
+                        _recording ? S.f('录制中… {} 秒', [_elapsed]) : S.t('开始录制'),
+                      ),
+                    ),
+                    if (_result != null)
+                      FilledButton.tonalIcon(
+                        onPressed: _saving ? null : _saveAs,
+                        icon: const Icon(Icons.save_alt_rounded, size: 18),
+                        label: Text(S.t('另存为')),
+                      ),
+                  ],
+                ),
+                if (_result != null) ...[
+                  const SizedBox(height: 8),
+                  SelectableText(
+                    _result!.path,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
               ],
             ),
-            const SizedBox(height: 8),
-            Text(S.t('时长'), style: theme.textTheme.labelLarge),
-            Wrap(
-              spacing: 8,
-              children: [
-                for (final seconds in ClipPlan.durationChoices)
-                  ChoiceChip(
-                    label: Text(S.f('{} 秒', [seconds])),
-                    selected: _durationSeconds == seconds,
-                    onSelected: _recording
-                        ? null
-                        : (_) => setState(() => _durationSeconds = seconds),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              S.f('将录制 {} - {}', [
-                SceneMomentCodec.formatPosition(plan.start.inSeconds),
-                SceneMomentCodec.formatPosition(plan.end.inSeconds),
-              ]),
-              style: theme.textTheme.bodySmall,
-            ),
-            if (clampedToEnd)
-              Text(
-                S.t('已按片尾缩短录制时长，不会录到下一集'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            if (_recording &&
-                !widget.playerController.playback.playing)
-              Text(
-                S.t('已暂停，恢复播放后继续录制'),
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.error,
-                ),
-              ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                FilledButton.icon(
-                  onPressed: _recording ? null : _record,
-                  icon: const Icon(Icons.content_cut_rounded, size: 18),
-                  label: Text(
-                    _recording
-                        ? S.f('录制中… {} 秒', [_elapsed])
-                        : S.t('开始录制'),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                if (_result != null)
-                  FilledButton.tonalIcon(
-                    onPressed: _saving ? null : _saveAs,
-                    icon: const Icon(Icons.save_alt_rounded, size: 18),
-                    label: Text(S.t('另存为')),
-                  ),
-              ],
-            ),
-            if (_result != null) ...[
-              const SizedBox(height: 8),
-              SelectableText(
-                _result!.path,
-                style: theme.textTheme.bodySmall,
-              ),
-            ],
-          ],
+          ),
         ),
       ),
     );

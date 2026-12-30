@@ -12,8 +12,17 @@ class CharactersResponse {
   });
 
   factory CharactersResponse.fromJson(List list) {
-    List<CharacterItem> resCharactersList =
-        list.map((i) => CharacterItem.fromJson(i)).toList();
+    // B379: per-character isolation — one malformed row
+    // is skipped, the rest of the cast still shows.
+    final resCharactersList = <CharacterItem>[];
+    for (final item in list) {
+      if (item is! Map) continue;
+      try {
+        resCharactersList.add(
+          CharacterItem.fromJson(Map<String, dynamic>.from(item)),
+        );
+      } catch (_) {}
+    }
     return CharactersResponse(
       charactersList: resCharactersList,
     );

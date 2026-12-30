@@ -1,4 +1,5 @@
 import 'package:anikumo/modules/bangumi/bangumi_item.dart';
+import 'package:anikumo/services/privacy/privacy_space.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// B370 (#16/#17): series grouping + watch order.
@@ -27,6 +28,23 @@ class SeriesEntry {
   final int watchedEpisodes;
 
   bool get finished => collectType == 4;
+
+  /// B390 (#10): done watching — marked 看过， or every
+  /// known episode already watched (total unknown never
+  /// counts as done on progress alone).
+  bool get done =>
+      finished ||
+      (item.totalEpisodes > 0 &&
+          watchedEpisodes >= item.totalEpisodes);
+
+  /// B390 (#10): air year from the real airDate field,
+  /// null when the date is missing/unparseable (the UI
+  /// states that instead of guessing).
+  int? get airYear {
+    final match = RegExp(r'^(\d{4})').firstMatch(item.airDate.trim());
+    return match == null ? null : int.parse(match.group(1)!);
+  }
+
   String get title =>
       item.nameCn.isNotEmpty ? item.nameCn : item.name;
 }
@@ -77,6 +95,50 @@ List<SeriesEntry> seriesWatchOrder(List<SeriesEntry> entries) {
   return sorted;
 }
 
+/// B390 (#10): recommended-order modes. Broadcast =
+/// the existing air-date order; story = relation weight
+/// first （前传 before the main line, sequels, then
+/// 外传/剧场版/OVA/总集篇）, air date inside each weight.
+enum SeriesOrderMode { broadcast, story }
+
+/// Pure story order: relation rank, then air date
+/// ascending (unknown last, stated in the UI), then id.
+/// Only the real relation/airDate fields are used.
+List<SeriesEntry> seriesStoryOrder(List<SeriesEntry> entries) {
+  final sorted = [...entries];
+  sorted.sort((a, b) {
+    final byRelation = seriesRelationRank(
+      a.relation,
+    ).compareTo(seriesRelationRank(b.relation));
+    if (byRelation != 0) return byRelation;
+    final da = a.item.airDate.trim();
+    final db = b.item.airDate.trim();
+    if (da.isEmpty != db.isEmpty) return da.isEmpty ? 1 : -1;
+    final byDate = da.compareTo(db);
+    if (byDate != 0) return byDate;
+    return a.item.id.compareTo(b.item.id);
+  });
+  return sorted;
+}
+
+/// Entries of [group] in the chosen recommended order.
+List<SeriesEntry> seriesOrderedEntries(
+  SeriesGroup group,
+  SeriesOrderMode mode,
+) => switch (mode) {
+  SeriesOrderMode.broadcast => seriesWatchOrder(group.entries),
+  SeriesOrderMode.story => seriesStoryOrder(group.entries),
+};
+
+/// B390 (#10): the next title to watch in [ordered] —
+/// the first entry not done; null when all are done.
+SeriesEntry? seriesNextToWatch(List<SeriesEntry> ordered) {
+  for (final entry in ordered) {
+    if (!entry.done) return entry;
+  }
+  return null;
+}
+
 /// Pure union-find grouping. [edges] pairs subject ids
 /// that belong to one franchise; only groups of 2+ are
 /// returned, entries in watch order, biggest first.
@@ -117,7 +179,10 @@ List<SeriesGroup> groupSeries(
 }
 
 /// Local titles from collection + history, merged by id.
+/// B390 (#10): privacy-space hidden titles are excluded
+/// (they must not surface via a series group either).
 List<SeriesEntry> localSeriesEntries() {
+  final hidden = PrivacySpace.hiddenChecker();
   final collectType = <int, int>{};
   final items = <int, BangumiItem>{};
   for (final c in GStorage.collectibles.values) {
@@ -136,7 +201,7 @@ List<SeriesEntry> localSeriesEntries() {
   }
   return [
     for (final item in items.values)
-      if (item.id > 0)
+      if (item.id > 0 && !hidden('anime:${item.id}'))
         SeriesEntry(
           item: item,
           relation: '',

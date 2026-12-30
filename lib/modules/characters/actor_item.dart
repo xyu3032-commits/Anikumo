@@ -13,12 +13,17 @@ class ActorAvator {
 
   factory ActorAvator.fromJson(Map<String, dynamic> json) {
     return ActorAvator(
-      small: json['small'] ?? '',
-      medium: json['medium'] ?? '',
-      grid: json['grid'] ?? '',
-      large: json['large'] ?? '',
+      small: (json['small'] ?? '').toString(),
+      medium: (json['medium'] ?? '').toString(),
+      grid: (json['grid'] ?? '').toString(),
+      large: (json['large'] ?? '').toString(),
     );
   }
+
+  /// B379: images may be null / not a map at all.
+  static ActorAvator fromRaw(Object? raw) => raw is Map
+      ? ActorAvator.fromJson(Map<String, dynamic>.from(raw))
+      : ActorAvator(small: '', medium: '', grid: '', large: '');
 
   Map<String, dynamic> toJson() {
     return {
@@ -44,11 +49,13 @@ class ActorItem {
   });
 
   factory ActorItem.fromJson(Map<String, dynamic> json) {
+    int asInt(Object? v) =>
+        v is num ? v.toInt() : int.tryParse('${v ?? ''}') ?? 0;
     return ActorItem(
-      id: json['id'] ?? 0,
-      type: json['type'] ?? 0,
-      name: json['name'] ?? '',
-      avator: ActorAvator.fromJson(json['images'] as Map<String, dynamic>),
+      id: asInt(json['id']),
+      type: asInt(json['type']),
+      name: (json['name'] ?? '').toString(),
+      avator: ActorAvator.fromRaw(json['images']),
     );
   }
 

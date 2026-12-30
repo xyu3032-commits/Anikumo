@@ -3,6 +3,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/subtitle/custom_subtitle_source.dart';
 import 'package:anikumo/services/subtitle/online_subtitle_service.dart';
@@ -24,10 +25,15 @@ Future<String?> showOnlineSubtitleSheet(
 }) async {
   return showModalBottomSheet<String>(
     context: context,
+    // B378: player sheets wear the immersive dark theme
+    // (colours/theme only; scroll structure unchanged).
+    backgroundColor: ImmersivePalette.soft,
     showDragHandle: true,
     isScrollControlled: true,
-    builder: (sheetContext) =>
-        _OnlineSubtitleSheet(initialQuery: initialQuery, episode: episode),
+    builder: (sheetContext) => Theme(
+      data: immersiveHomeTheme(Theme.of(sheetContext)),
+      child: _OnlineSubtitleSheet(initialQuery: initialQuery, episode: episode),
+    ),
   );
 }
 

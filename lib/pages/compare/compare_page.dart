@@ -2,6 +2,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
+import 'package:anikumo/pages/compare/compare_export_card.dart';
 import 'package:anikumo/services/compare/work_compare.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -34,6 +35,12 @@ class _ComparePageState extends State<ComparePage> {
               title: Text(S.t('条目对比')),
               actions: [
                 if (entries.isNotEmpty)
+                  IconButton(
+                    tooltip: S.t('导出对比图'),
+                    icon: const Icon(AnikumoIcons.share_outlined),
+                    onPressed: () => showCompareExport(context, entries),
+                  ),
+                if (entries.isNotEmpty)
                   TextButton(
                     onPressed: () => setState(CompareTray.clear),
                     child: Text(S.t('清空')),
@@ -58,6 +65,28 @@ class _ComparePageState extends State<ComparePage> {
                     children: [
                       _headerRow(theme, entries),
                       const SizedBox(height: 16),
+                      // B386 (#38): why pick each similar
+                      // work over the first one.
+                      if (entries.length >= 2)
+                        _row(theme, entries, S.t('推荐理由'), (e) {
+                          if (identical(e, entries.first)) {
+                            return S.t('对比基准');
+                          }
+                          final reasons = compareReasons(entries.first, e);
+                          if (reasons.isEmpty) {
+                            return S.t('与基准接近，看题材偏好');
+                          }
+                          return reasons
+                              .map(
+                                (r) => r.args.isEmpty
+                                    ? S.t(r.template)
+                                    : S.f(r.template, [
+                                        for (final a in r.args)
+                                          a is String ? S.t(a) : a,
+                                      ]),
+                              )
+                              .join('\n');
+                        }, maxLines: 6),
                       _row(
                         theme,
                         entries,

@@ -17,6 +17,7 @@ import 'package:anikumo/services/liuguang/film_prefs.dart';
 import 'package:anikumo/services/liuguang/film_auto_update.dart';
 import 'package:anikumo/services/liuguang/video_engine.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/guest_temp_favorites.dart';
 import 'package:anikumo/services/privacy/privacy_space.dart';
 import '../../utils/error_message.dart';
 
@@ -98,6 +99,13 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
   }
 
   Future<void> _remove(MediaItem item) async {
+    // B387 (#2): guest removal only touches the
+    // temporary list.
+    if (PrivacyGate.guestMode) {
+      await GuestTempFavorites.deleteKey('film:${item.id}');
+      await _reload();
+      return;
+    }
     final engine = await VideoEngineService.instance.engine();
     await engine.favorites.remove(item.id);
     await _reload();
@@ -108,6 +116,13 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
   /// Batch 272 (#32): export the favorites as one JSON
   /// file (snapshots included, restores exactly).
   Future<void> _exportFavorites() async {
+    // B387 (#2): the owner's film list never exports
+    // from guest mode (guest list exports from the
+    // temporary-favorites page).
+    if (PrivacyGate.guestMode) {
+      _toast(S.t('访客模式下此页面已隐藏'));
+      return;
+    }
     try {
       final engine = await VideoEngineService.instance.engine();
       final favorites = await engine.favorites.list();
@@ -157,6 +172,38 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
     }
     setState(() => _importing = true);
     try {
+      // B387 (#2): guest import lands in the temporary
+      // list (titles only), never engine favorites.
+      if (PrivacyGate.guestMode) {
+        var added = 0;
+        if (parsed is FilmFavoritesSnapshots) {
+          for (final snapshot in parsed.snapshots) {
+            try {
+              final item = TVSeries.mediaFromJson(snapshot);
+              if (GuestTempFavorites.has('film:${item.id}')) continue;
+              await GuestTempFavorites.addZone(
+                zone: 'film',
+                key: item.id,
+                title: item.title,
+              );
+              added++;
+            } catch (_) {}
+          }
+        } else if (parsed is FilmFavoritesTitles) {
+          for (final title in parsed.titles.take(30)) {
+            if (GuestTempFavorites.has('film:title:$title')) continue;
+            await GuestTempFavorites.addZone(
+              zone: 'film',
+              key: 'title:$title',
+              title: title,
+            );
+            added++;
+          }
+        }
+        _toast(S.f('导入完成：新增 {} 部，跳过 {} 条', [added, 0]));
+        await _reload();
+        return;
+      }
       final engine = await VideoEngineService.instance.engine();
       var added = 0;
       var skipped = 0;
@@ -322,24 +369,30 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
           padding: const EdgeInsets.fromLTRB(20, 6, 8, 0),
           child: Row(
             children: [
-              Text(
-                S.f('共 {} 部', [_items.length]),
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+              Expanded(
+                child: Text(
+                  S.f('共 {} 部', [_items.length]),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               ),
-              const Spacer(),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: S.t('追剧日历'),
                 onPressed: () => context.pushNamed('/film/calendar'),
                 icon: const Icon(AnikumoIcons.date_range_outlined, size: 20),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: S.t('导入片单'),
                 onPressed: _importing ? null : _importFavorites,
                 icon: const Icon(AnikumoIcons.upload_outlined, size: 20),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: S.t('导出片单'),
                 onPressed: _exportFavorites,
                 icon: const Icon(AnikumoIcons.file_download_outlined, size: 20),

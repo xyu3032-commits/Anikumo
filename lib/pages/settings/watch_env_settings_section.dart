@@ -68,7 +68,6 @@ class _WatchEnvSettingsSectionState extends State<WatchEnvSettingsSection> {
               leading: Icons.weekend_rounded,
               title: Text(S.t('观影环境预设')),
               description: Text(S.t('在播放页点沙发图标切换影院/通勤/睡前或自定义预设')),
-              onPressed: (_) {},
             ),
             _disconnectTile(
               S.t('有线耳机拔出时'),
@@ -84,7 +83,6 @@ class _WatchEnvSettingsSectionState extends State<WatchEnvSettingsSection> {
               description: Text(
                 S.t('仅 Android / iOS 能检测耳机断开；桌面端系统不提供此事件，此设置不生效'),
               ),
-              onPressed: (_) {},
             ),
           ],
         ),

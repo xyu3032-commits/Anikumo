@@ -29,6 +29,7 @@ class CharacterCard extends StatelessWidget {
       trailing: Text(characterItem.relation),
       onTap: () {
         showAdaptiveBottomSheet<void>(
+      immersive: true,
           context: context,
           builder: (context) {
             return CharacterPage(

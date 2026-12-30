@@ -21,18 +21,46 @@ class DanmakuEntry {
       required this.source});
 
   factory DanmakuEntry.fromJson(Map<String, dynamic> json) {
-    String messageValue = json['m'];
-    List<String> parts = json['p'].split(',');
-    double timeValue = double.parse(parts[0]);
-    int typeValue = int.parse(parts[1]);
-    Color color = generateDanmakuColor(int.parse(parts[2]));
-    String sourceValue = parts[3];
+    final entry = tryFromJson(json);
+    if (entry == null) {
+      throw const FormatException('DanmakuEntry: malformed entry');
+    }
+    return entry;
+  }
+
+  /// B379: one bad comment must not sink the whole batch.
+  /// Returns null for entries that cannot be shown at all
+  /// (no message, no/invalid timestamp); recoverable fields
+  /// (type/color/source) fall back to defaults. Source may
+  /// itself contain commas — everything after the third
+  /// field is the source.
+  static DanmakuEntry? tryFromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final message = raw['m'];
+    final params = raw['p'];
+    if (message is! String || message.isEmpty) return null;
+    if (params is! String) return null;
+    final parts = params.split(',');
+    if (parts.length < 3) return null;
+    final time = double.tryParse(parts[0].trim());
+    if (time == null || !time.isFinite || time < 0) return null;
+    final type = int.tryParse(parts[1].trim()) ?? 1;
+    final colorValue = int.tryParse(parts[2].trim()) ?? 0xFFFFFF;
     return DanmakuEntry(
-        time: timeValue,
-        message: messageValue,
-        type: typeValue,
-        color: color,
-        source: sourceValue);
+      time: time,
+      message: message,
+      type: type,
+      color: generateDanmakuColor(colorValue),
+      source: parts.length > 3 ? parts.sublist(3).join(',') : '',
+    );
+  }
+
+  /// Parses a raw comment list, skipping malformed entries.
+  static List<DanmakuEntry> listFromJson(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw) ?tryFromJson(item),
+    ];
   }
 
   /// 序列化为 JSON 格式 (与 fromJson 格式一致)

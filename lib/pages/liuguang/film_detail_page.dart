@@ -27,6 +27,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:anikumo/services/tmdb/tmdb_catalog.dart';
 import 'package:anikumo/services/tmdb/tmdb_videos.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
+import 'package:anikumo/services/privacy/guest_temp_favorites.dart';
 import 'package:anikumo/services/i18n/film_vocab_i18n.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import '../../utils/error_message.dart';
@@ -369,7 +371,11 @@ class _FilmDetailPageState extends State<FilmDetailPage>
     try {
       final engine = await VideoEngineService.instance.engine();
       final detail = await engine.getDetail(widget.item.id);
-      _favorite = await engine.favorites.isFavorite(widget.item.id);
+      // B387 (#2): guest heart reflects the temporary
+      // list, not the owner's film favorites.
+      _favorite = PrivacyGate.guestMode
+          ? GuestTempFavorites.has('film:${widget.item.id}')
+          : await engine.favorites.isFavorite(widget.item.id);
       final history = await engine.history.list(limit: 200);
       for (final h in history) {
         if (h.mediaId == widget.item.id && !h.completed) {
@@ -567,6 +573,15 @@ class _FilmDetailPageState extends State<FilmDetailPage>
   }
 
   Future<void> _toggleTmdbMark({required bool favorite}) async {
+    // B387 (#2): TMDB marks write the owner's account —
+    // never from guest mode.
+    if (PrivacyGate.guestMode) {
+      AnikumoDialog.showToast(
+        context: context,
+        message: S.t('访客模式下此页面已隐藏'),
+      );
+      return;
+    }
     final tmdb = _tmdb;
     if (tmdb == null || tmdb.tmdbId <= 0 || _tmdbMarkBusy) return;
     final current = favorite ? _tmdbFav : _tmdbWatch;
@@ -605,6 +620,15 @@ class _FilmDetailPageState extends State<FilmDetailPage>
   }
 
   Future<void> _syncBangumiCollection() async {
+    // B387 (#2): Bangumi sync writes the owner's
+    // account — never from guest mode.
+    if (PrivacyGate.guestMode) {
+      AnikumoDialog.showToast(
+        context: context,
+        message: S.t('访客模式下此页面已隐藏'),
+      );
+      return;
+    }
     final bgm = _bgm;
     if (bgm == null || bgm.subjectId <= 0) return;
     // B347: a second tap stacked another sheet and posted
@@ -620,6 +644,7 @@ class _FilmDetailPageState extends State<FilmDetailPage>
 
   Future<void> _syncBangumiCollectionOnce(BangumiFilmData bgm) async {
     final picked = await showModalBottomSheet<int>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       builder: (sheetContext) => Theme(
         data: immersiveHomeTheme(Theme.of(context)),
@@ -920,6 +945,22 @@ class _FilmDetailPageState extends State<FilmDetailPage>
     if (_favoriteBusy) return;
     setState(() => _favoriteBusy = true);
     try {
+      // B387 (#2): guest film collects divert to the
+      // temporary list; engine favorites stay untouched.
+      if (PrivacyGate.guestMode) {
+        final uniqueKey = 'film:${_item.id}';
+        if (GuestTempFavorites.has(uniqueKey)) {
+          await GuestTempFavorites.deleteKey(uniqueKey);
+        } else {
+          await GuestTempFavorites.addZone(
+            zone: 'film',
+            key: _item.id,
+            title: _item.title,
+          );
+        }
+        if (mounted) setState(() => _favorite = !_favorite);
+        return;
+      }
       final engine = await VideoEngineService.instance.engine();
       if (_favorite) {
         await engine.favorites.remove(_item.id);
@@ -954,6 +995,7 @@ class _FilmDetailPageState extends State<FilmDetailPage>
   /// page's source picking.
   Future<void> _showSourceSwitcher() async {
     final picked = await showModalBottomSheet<MediaItem>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       isScrollControlled: true,
       builder: (_) => Theme(
@@ -971,6 +1013,7 @@ class _FilmDetailPageState extends State<FilmDetailPage>
     var line = 0;
     final selected = <int>{};
     showModalBottomSheet<void>(
+      backgroundColor: ImmersivePalette.soft,
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => Theme(

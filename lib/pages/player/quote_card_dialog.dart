@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/player/quote_card.dart';
 import 'package:anikumo/services/player/screenshot_candidate.dart';
 import 'package:anikumo/services/player/screenshot_export_service.dart';
@@ -14,7 +15,11 @@ Future<void> showQuoteCardDialog(
   required ScreenshotCandidate item,
 }) => showDialog<void>(
   context: context,
-  builder: (context) => _QuoteCardDialog(item: item),
+  // B378: immersive dark dialog (colours/theme only).
+  builder: (context) => Theme(
+    data: immersiveHomeTheme(Theme.of(context)),
+    child: _QuoteCardDialog(item: item),
+  ),
 );
 
 class _QuoteCardDialog extends StatefulWidget {

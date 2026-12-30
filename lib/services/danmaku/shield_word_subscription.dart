@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:anikumo/modules/danmaku/danmaku_shield_rule.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/utils/user_url_guard.dart';
 
 /// B325 #12: user-subscribed remote danmaku shield word lists.
 ///
@@ -88,10 +89,27 @@ abstract final class ShieldWordListCodec {
       return [
         for (final item in parsed)
           if (ShieldWordSubscription.fromJson(item) case final sub?)
-            if (seen.add(sub.url)) sub,
+            // B396 (#10): purge stored credential URLs.
+            if (normalizeUserHttpUrl(sub.url) != null && seen.add(sub.url)) sub,
       ];
     } catch (_) {
       return const [];
+    }
+  }
+
+  /// B389: true when [rule] uses the /regex/ form but
+  /// the pattern is empty (`//`, lone `/`) or does not
+  /// compile. Plain keywords (no closing slash) are
+  /// never invalid here. Shared by manual add (reject
+  /// with a toast) and subscription parsing (skip).
+  static bool isInvalidRegexRule(String rule) {
+    if (!rule.startsWith('/') || !rule.endsWith('/')) return false;
+    if (rule.length <= 2) return true;
+    try {
+      RegExp(rule.substring(1, rule.length - 1));
+      return false;
+    } catch (_) {
+      return true;
     }
   }
 
@@ -124,6 +142,9 @@ abstract final class ShieldWordListCodec {
       for (final word in candidates)
         if (word.isNotEmpty &&
             DanmakuShieldRule.validate(word) == null &&
+            // B389: drop /regex/ entries that would never
+            // compile instead of caching inert rules.
+            !isInvalidRegexRule(word) &&
             seen.add(word))
           word,
     ];
@@ -201,13 +222,14 @@ class ShieldWordSubscriptions {
   }
 
   /// Returns false for an invalid or duplicate URL.
+  /// B389: URLs carrying credentials (user:pass@host)
+  /// are refused — they would persist in settings and
+  /// leak into the subscription list UI / backups.
   Future<bool> add(String rawUrl) async {
-    final url = rawUrl.trim();
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty ||
-        subscriptions.any((s) => s.url == url)) {
+    // B396 (#10): shared guard — userInfo AND query
+    // credentials (?token= / ?key= / …) are refused.
+    final url = normalizeUserHttpUrl(rawUrl);
+    if (url == null || subscriptions.any((s) => s.url == url)) {
       return false;
     }
     await _save([...subscriptions, ShieldWordSubscription(url: url)]);
@@ -233,6 +255,9 @@ class ShieldWordSubscriptions {
   }) async {
     final index = subscriptions.indexWhere((s) => s.url == url);
     if (index < 0) return false;
+    // B396 (#10): a stored pre-guard address carrying
+    // credentials is never fetched again.
+    if (normalizeUserHttpUrl(url) == null) return false;
     final sub = subscriptions[index];
     try {
       final body = await fetcher(Uri.parse(url));

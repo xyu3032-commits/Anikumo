@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:anikumo/navigation.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:liuguang_core/liuguang_core.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
@@ -72,7 +73,7 @@ class _Rail {
   final int? year;
 }
 
-class _FilmHomeTabState extends State<FilmHomeTab> {
+class _FilmHomeTabState extends State<FilmHomeTab> with RouteAware {
   /// Batch 260: session shelf cache — leaving the film
   /// zone disposes this state, and every re-entry used
   /// to re-race the sources and re-sample the rails
@@ -135,8 +136,23 @@ class _FilmHomeTabState extends State<FilmHomeTab> {
     _ensureLoaded(_kind);
   }
 
+  // B379 （中）: returning from a film detail / player
+  // route refreshes 继续观看.
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<void>) {
+      rootRouteObserver.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPopNext() => _reloadContinue();
+
   @override
   void dispose() {
+    rootRouteObserver.unsubscribe(this);
     FilmHomeSources.revision.removeListener(_onPinsChanged);
     PrivacySpace.revision.removeListener(_reloadContinue);
     PrivacyGate.guestRevision.removeListener(_reloadContinue);

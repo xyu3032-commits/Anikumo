@@ -283,6 +283,7 @@ class _VideoPageState extends State<VideoPage>
     final infoController = InfoController(inject<CollectController>())
       ..bangumiItem = videoPageController.bangumiItem;
     showAdaptiveBottomSheet<void>(
+      immersive: true,
       context: context,
       maxHeightFactor: 0.88,
       builder: (_) => SourceSheet(
@@ -1054,6 +1055,7 @@ class _VideoPageState extends State<VideoPage>
         onDownload: videoPageController.isExternalPlayback
             ? null
             : (road) => showAdaptiveBottomSheet<void>(
+      immersive: true,
                 context: context,
                 builder: (context) => DownloadEpisodeSheet(
                   road: road,

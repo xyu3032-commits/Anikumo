@@ -28,14 +28,23 @@ class _BBCodeWidgetState extends State<BBCodeWidget> {
   bool _isVisible = false;
 
   Color? _parseColor(String hex) {
+    // B379 （高2): validate hex digits before int.parse —
+    // `[color=#gggggg]` used to throw FormatException in
+    // build and take the whole comment list down.
     if (hex.startsWith('#')) {
-      hex = hex.replaceFirst('#', '');
-      if (hex.length == 6) {
-        hex = "FF$hex";
+      var digits = hex.substring(1);
+      if (!RegExp(r'^[0-9a-fA-F]+$').hasMatch(digits)) return null;
+      if (digits.length == 3) {
+        digits = digits.split('').map((c) => '$c$c').join();
       }
-      if (hex.length == 8) {
-        return Color(int.parse(hex, radix: 16));
+      if (digits.length == 6) {
+        digits = "FF$digits";
       }
+      if (digits.length == 8) {
+        final value = int.tryParse(digits, radix: 16);
+        return value == null ? null : Color(value);
+      }
+      return null;
     }
     switch (hex) {
       case 'red':
@@ -62,8 +71,20 @@ class _BBCodeWidgetState extends State<BBCodeWidget> {
     final parser = BBCodeParser(tokens);
     final tree = parser.document();
     final bbcodeBaseListener = BBCodeBaseListener();
-    ParseTreeWalker.DEFAULT.walk(bbcodeBaseListener, tree);
-    bbCodeTag.clear();
+    try {
+      ParseTreeWalker.DEFAULT.walk(bbcodeBaseListener, tree);
+    } catch (_) {
+      // B379: malformed markup degrades to plain text for
+      // this comment instead of crashing the list.
+      bbcodeBaseListener.bbcode
+        ..clear()
+        ..add(BBCodeText(text: widget.bbcode));
+    } finally {
+      // Legacy global indices are no longer written by the
+      // listener; clear unconditionally so no stale state
+      // can leak into the next comment either way.
+      bbCodeTag.clear();
+    }
 
     final imageUrls = bbcodeBaseListener.bbcode
         .whereType<BBCodeImg>()
@@ -97,7 +118,12 @@ class _BBCodeWidgetState extends State<BBCodeWidget> {
                     ..onTap = (e.link != null || e.masked)
                         ? () {
                             if ((!e.masked || _isVisible) && e.link != null) {
-                              launchUrl(Uri.parse(e.link!));
+                              final uri = Uri.tryParse(e.link!.trim());
+                              if (uri != null &&
+                                  (uri.scheme == 'http' ||
+                                      uri.scheme == 'https')) {
+                                launchUrl(uri);
+                              }
                             } else if (e.masked) {
                               setState(() {
                                 _isVisible = !_isVisible;
@@ -114,7 +140,7 @@ class _BBCodeWidgetState extends State<BBCodeWidget> {
                       if (e.strikeThrough) TextDecoration.lineThrough,
                     ]),
                     decorationColor: textColor,
-                    fontSize: e.size.toDouble(),
+                    fontSize: e.size.clamp(8, 72).toDouble(),
                     color: textColor,
                     backgroundColor:
                         (!_isVisible && e.masked) ? Color(0xFF555555) : null,

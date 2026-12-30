@@ -75,6 +75,39 @@ class _LargeFilesPageState extends State<LargeFilesPage> {
           if (snapshot.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
+          // B379: a failed scan used to fall through to the
+          // empty state ("没有找到…"), hiding the error.
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(AnikumoIcons.error_outline_rounded, size: 40),
+                    const SizedBox(height: 12),
+                    Text(
+                      S.t('扫描大文件失败'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '${snapshot.error}',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 16),
+                    FilledButton.icon(
+                      onPressed: () =>
+                          setState(() => _future = LargeFiles.scan()),
+                      icon: const Icon(AnikumoIcons.refresh_rounded),
+                      label: Text(S.t('重试')),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
           final entries = snapshot.data ?? const <LargeFileEntry>[];
           if (entries.isEmpty) {
             return Center(child: Text(S.t('没有找到可统计的大文件')));
