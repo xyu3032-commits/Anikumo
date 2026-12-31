@@ -30,6 +30,7 @@ import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_page_cache.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
@@ -571,6 +572,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                         height: 264,
                         radius: 0,
                         headers: manga.coverHeaders,
+                        sourceId: manga.source,
                         transformOf: manga.coverTransformOf,
                         transform: coverTransformCallback(manga),
                       ),
@@ -668,6 +670,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                                 height: 148,
                                 radius: 14,
                                 headers: manga.coverHeaders,
+                                sourceId: manga.source,
                                 transformOf: manga.coverTransformOf,
                                 transform: coverTransformCallback(manga),
                               ),
@@ -795,7 +798,16 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                           child: ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: CachedNetworkImage(
-                              imageUrl: _thumbnails[index],
+                              // B398-C: preview pages face the same
+                              // anti-leech rules as reader pages.
+                              imageUrl: MangaSourceHeaders.normalizeUrl(
+                                _thumbnails[index],
+                              ),
+                              httpHeaders: MangaSourceHeaders.merge(
+                                sourceId: _manga.source,
+                                url: _thumbnails[index],
+                                declared: _manga.coverHeaders,
+                              ),
                               cacheManager: mangaPageCacheManager,
                               width: 106,
                               height: 150,

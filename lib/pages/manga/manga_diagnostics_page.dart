@@ -2,12 +2,19 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_modular/flutter_modular.dart';
 
 import 'package:anikumo/services/i18n/app_strings.dart';
 import '../../bean/dialog/dialog.dart';
 import '../../services/build_info.dart';
+import '../../services/manga/manga_diagnostic_classify.dart';
+import '../../services/manga/manga_engine_extras.dart';
+import '../../services/manga/manga_load_governor.dart';
+import '../../services/manga/manga_source.dart';
+import '../../services/manga/manga_source_headers.dart';
 import '../../services/manga/manga_source_health.dart';
 import '../../services/manga/manga_sources.dart';
+import 'manga_verification_page.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
 /// Batch 33: manga source diagnostics.
@@ -39,13 +46,89 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
   int _totalSources = 0;
   static const _stepTimeout = Duration(seconds: 30);
 
+  // B398-B: sources whose failure classified as a
+  // verification wall, in first-seen order, so the page can
+  // offer tappable 完成验证 / 源站网页登录 entries under
+  // the buttons instead of only describing them in text.
+  final _verificationEntries =
+      <({String sourceId, String sourceName, String? url})>[];
+
   String _stamp() => '${DateTime.now().toIso8601String().substring(11, 19)}';
 
-  Future<String> _step(
-    String label,
-    Future<dynamic> Function() run,
-    String Function(dynamic value) describe,
-  ) async {
+  String _categoryLabel(MangaDiagnosticCategory category) => switch (category) {
+    MangaDiagnosticCategory.verification => S.t('验证拦截（需网页验证）'),
+    MangaDiagnosticCategory.engineIncompatible => S.t('引擎不兼容（源脚本报错）'),
+    MangaDiagnosticCategory.sourceChanged => S.t('源站变更（地址或页面结构变了）'),
+    MangaDiagnosticCategory.emptyResult => S.t('成功但 0 条（可能被过滤或源站变更）'),
+    MangaDiagnosticCategory.network => S.t('网络问题（超时或 DNS）'),
+    MangaDiagnosticCategory.loginRequired => S.t('需要登录（源站要求账号）'),
+    MangaDiagnosticCategory.regionBlocked => S.t('地区限制（源站不对当前地区开放）'),
+    MangaDiagnosticCategory.rateLimited => S.t('请求太频繁（源站限流）'),
+    MangaDiagnosticCategory.unknown => S.t('未知失败'),
+  };
+
+  String _categoryAdvice(
+    MangaDiagnosticCategory category,
+  ) => switch (category) {
+    MangaDiagnosticCategory.verification => S.t(
+      '建议：源站要求先在网页完成人机验证。点本页「完成验证」按钮在源站页面过验证（验证后的 cookie 会同步回来），或到「漫画源」列表点该源右侧地球图标「源站网页登录」登录后，再重新诊断。',
+    ),
+    MangaDiagnosticCategory.engineIncompatible => S.t(
+      '建议：源脚本用到了当前引擎不支持的写法，重试一般没用。先到「漫画源」检查该源是否有更新；仍失败请复制本报告反馈给源作者或开发者。',
+    ),
+    MangaDiagnosticCategory.sourceChanged => S.t(
+      '建议：源站地址或页面结构可能已变更。先到「漫画源」检查该源是否有更新；没有更新时复制本报告反馈，等待源适配。',
+    ),
+    MangaDiagnosticCategory.emptyResult => S.t(
+      '建议：请求成功但一条都没解析出来，可能是内容被源站过滤、需要登录，或源站结构已变更。可先到「漫画源」列表点该源右侧地球图标「源站网页登录」后再试；仍为 0 条请检查源更新或复制本报告反馈。',
+    ),
+    MangaDiagnosticCategory.network => S.t(
+      '建议：检查网络与代理后重试；同一源反复超时或 DNS 失败，可能是源站域名已失效，复制本报告反馈。',
+    ),
+    MangaDiagnosticCategory.loginRequired => S.t(
+      '建议：到「漫画源」列表点该源右侧地球图标「源站网页登录」登录后，再重新诊断。',
+    ),
+    MangaDiagnosticCategory.regionBlocked => S.t(
+      '建议：源站限制了访问地区，换请求头和重试都无效；可换其他源，或在网络环境变化后再试。',
+    ),
+    MangaDiagnosticCategory.rateLimited => S.t(
+      '建议：源站限流了，等几分钟再诊断；频繁重试只会延长限制。',
+    ),
+    MangaDiagnosticCategory.unknown => S.t('建议：暂时无法归类，复制本报告反馈给开发者，并注明失败的源与步骤。'),
+  };
+
+  /// Plain-text classification + advice lines appended to a
+  /// step line, so the copied report stays self-contained.
+  String _findingLines(MangaDiagnosticFinding finding) =>
+      '\n    ${S.f('分类：{}', [_categoryLabel(finding.category)])}'
+      '\n    ${_categoryAdvice(finding.category)}';
+
+  void _recordVerification(String sourceId, String sourceName, String? url) {
+    final index = _verificationEntries.indexWhere(
+      (entry) => entry.sourceId == sourceId,
+    );
+    if (index < 0) {
+      _verificationEntries.add((
+        sourceId: sourceId,
+        sourceName: sourceName,
+        url: url,
+      ));
+    } else if (_verificationEntries[index].url == null && url != null) {
+      _verificationEntries[index] = (
+        sourceId: sourceId,
+        sourceName: sourceName,
+        url: url,
+      );
+    }
+  }
+
+  Future<String> _step({
+    required String sourceId,
+    required String sourceName,
+    required String label,
+    required Future<dynamic> Function() run,
+    required String Function(dynamic value) describe,
+  }) async {
     final watch = Stopwatch()..start();
     try {
       final value = await run().timeout(
@@ -54,12 +137,26 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
             throw TimeoutException('步骤超时（${_stepTimeout.inSeconds} 秒）'),
       );
       watch.stop();
-      return '  [$label] 成功 · ${describe(value)} · '
+      final line =
+          '  [$label] 成功 · ${describe(value)} · '
           '${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s';
+      // B398-B: a successful step with zero items is its
+      // own finding (filtered / login-gated / site changed),
+      // annotated like a failure.
+      if (value is List && value.isEmpty) {
+        return line + _findingLines(classifyMangaDiagnostic(resultCount: 0));
+      }
+      return line;
     } catch (e) {
       watch.stop();
+      final finding = classifyMangaDiagnostic(errorText: '$e');
+      if (finding.category == MangaDiagnosticCategory.verification ||
+          finding.category == MangaDiagnosticCategory.loginRequired) {
+        _recordVerification(sourceId, sourceName, finding.verificationUrl);
+      }
       return '  [$label] 失败 · '
-          '${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s · $e';
+          '${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s · $e'
+          '${_findingLines(finding)}';
     }
   }
 
@@ -76,6 +173,7 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
       _report = '';
       _doneSources = 0;
       _totalSources = sources.length;
+      _verificationEntries.clear();
       _progress = '';
     });
     final lines = <String>[
@@ -84,67 +182,45 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
     ];
     _publish(lines);
     var cancelled = false;
-    for (var i = 0; i < sources.length; i++) {
+    // B403: batch diagnostics run in chunks — at most
+    // mangaDiagnosticsParallelism sources at once through
+    // the shared limiter, yielding between chunks so the
+    // report/progress paint and cancel lands promptly.
+    // Report order stays source order regardless of which
+    // source in a chunk finishes first.
+    final parallelism = mangaDiagnosticsParallelism(
+      sourceCount: sources.length,
+    );
+    final limiter = MangaConcurrencyLimiter(parallelism);
+    for (final chunk in mangaChunkPlan(
+      sources.length,
+      chunk: parallelism,
+    )) {
       if (_cancelRequested) {
         cancelled = true;
         break;
       }
-      final source = sources[i];
       if (mounted) {
         setState(() {
           _progress = S.f('正在诊断 {}（{}/{}）', [
-            source.name,
-            i + 1,
+            sources[chunk.start].name,
+            chunk.start + 1,
             sources.length,
           ]);
         });
       }
-      lines.add('');
-      lines.add('== ${source.name}（${source.id}）==');
-      dynamic first;
-      lines.add(
-        await _step('热门/推荐', () async {
-          final items = await source.popular(limit: 3);
-          if (items.isNotEmpty) first = items.first;
-          return items;
-        }, (v) => '${(v as List).length} 条'),
-      );
-      _doneSources = i + 1;
+      final chunkLines = await limiter.mapAll([
+        for (var i = chunk.start; i < chunk.end; i++)
+          () => _diagnoseSource(sources[i]),
+      ]);
+      for (final part in chunkLines) {
+        lines.addAll(part);
+      }
+      _doneSources = chunk.end;
       _publish(lines);
-      if (_cancelRequested) {
-        cancelled = true;
-        break;
-      }
-      if (first == null) {
-        lines.add('  （无条目，后续步骤跳过）');
-        _publish(lines);
-        continue;
-      }
-      dynamic chapters;
-      lines.add(
-        await _step('章节列表', () async {
-          chapters = await source.chapters(first);
-          return chapters;
-        }, (v) => '${(v as List).length} 章'),
-      );
-      _publish(lines);
-      if (_cancelRequested) {
-        cancelled = true;
-        break;
-      }
-      if (chapters == null || (chapters as List).isEmpty) {
-        lines.add('  （无章节，后续步骤跳过）');
-        _publish(lines);
-        continue;
-      }
-      lines.add(
-        await _step('第一章页图', () async {
-          final chapter = (chapters as List).first;
-          return source.pages(first, chapter);
-        }, (v) => '${(v as List).length} 页'),
-      );
-      _publish(lines);
+      await Future<void>.delayed(Duration.zero);
     }
+    if (_cancelRequested) cancelled = true;
     lines.add('');
     lines.add(cancelled ? '（已取消，以上为已完成部分）' : '（完）');
     if (!mounted) return;
@@ -155,14 +231,88 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
     });
   }
 
+
+  /// B403: one source's diagnostic lines (popular →
+  /// chapters → pages), run under the chunk limiter.
+  Future<List<String>> _diagnoseSource(MangaSource source) async {
+    final lines = <String>[];
+      lines.add('');
+      lines.add('== ${source.name}（${source.id}）==');
+      // B398: diagnostics run the source through the same
+      // engine transports as reading, so per-source custom
+      // headers are injected into its internal requests
+      // too — say so in the report (header NAMES only;
+      // values may be cookies/tokens and never print).
+      final customHeaders = MangaSourceHeaders.forSource(source.id);
+      lines.add(
+        customHeaders.isEmpty
+            ? '  ${S.t('自定义请求头：无（诊断经引擎请求，未注入自定义头）')}'
+            : '  ${S.f('自定义请求头：已注入 {} 个（{}），诊断经引擎请求时携带', [customHeaders.length, customHeaders.keys.join(', ')])}',
+      );
+      dynamic first;
+      lines.add(
+        await _step(
+          sourceId: source.id,
+          sourceName: source.name,
+          label: '热门/推荐',
+          run: () async {
+            final items = await source.popular(limit: 3);
+            if (items.isNotEmpty) first = items.first;
+            return items;
+          },
+          describe: (v) => '${(v as List).length} 条',
+        ),
+      );
+      if (_cancelRequested) return lines;
+      if (first == null) {
+        lines.add('  （无条目，后续步骤跳过）');
+          return lines;
+      }
+      dynamic chapters;
+      lines.add(
+        await _step(
+          sourceId: source.id,
+          sourceName: source.name,
+          label: '章节列表',
+          run: () async {
+            chapters = await source.chapters(first);
+            return chapters;
+          },
+          describe: (v) => '${(v as List).length} 章',
+        ),
+      );
+      if (_cancelRequested) return lines;
+      if (chapters == null || (chapters as List).isEmpty) {
+        lines.add('  （无章节，后续步骤跳过）');
+          return lines;
+      }
+      lines.add(
+        await _step(
+          sourceId: source.id,
+          sourceName: source.name,
+          label: '第一章页图',
+          run: () async {
+            final chapter = (chapters as List).first;
+            return source.pages(first, chapter);
+          },
+          describe: (v) => '${(v as List).length} 页',
+        ),
+      );
+    return lines;
+  }
+
   /// Batch 271: accumulated health from real usage
   /// (MangaSourceHealth), one row per source that has
   /// served at least one measured call.
   List<Widget> _buildHealthSection(BuildContext context) {
     final snapshot = MangaSourceHealth.snapshot();
     if (snapshot.isEmpty) return const [];
-    final entries = snapshot.entries.toList()
-      ..sort((a, b) => b.value.total.compareTo(a.value.total));
+    final sources = {for (final source in MangaSources.all()) source.id: source.name};
+    final entries = snapshot.entries
+        .where((entry) => sources.containsKey(entry.key) && entry.value.total > 0)
+        .toList()
+      ..sort(MangaSourceHealth.compareForReading);
+    if (entries.isEmpty) return const [];
     return [
       Row(
         children: [
@@ -181,12 +331,16 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
           ),
         ],
       ),
+      Text(
+        S.t('建议优先试用成功率高、耗时短的源。统计不足 3 次的源排在最后。'),
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
       for (final entry in entries)
         ListTile(
           dense: true,
           contentPadding: EdgeInsets.zero,
           title: Text(
-            MangaSources.byId(entry.key)?.name ?? entry.key,
+            sources[entry.key]!,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -221,6 +375,107 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
     return parts.join(' · ');
   }
 
+  /// B398-B: tappable entries for sources stopped by a
+  /// verification wall. 完成验证 opens the existing
+  /// verification WebView (MangaVerification.solve, no
+  /// named route) on the URL from the error text when one
+  /// was present; 源站网页登录 pushes the existing
+  /// /manga/web-login route with the source id, exactly
+  /// like the sources list's globe button.
+  List<Widget> _buildVerificationSection(BuildContext context) {
+    if (_verificationEntries.isEmpty) return const [];
+    return [
+      const SizedBox(height: 16),
+      Text(S.t('需要网页验证的源'), style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 4),
+      Text(
+        S.t('点按钮直接打开对应入口；完成验证或登录后，重新运行诊断确认是否恢复。'),
+        style: Theme.of(context).textTheme.bodySmall,
+      ),
+      const SizedBox(height: 8),
+      for (final entry in _verificationEntries)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (entry.url != null)
+                FilledButton.icon(
+                  onPressed: () => MangaVerification.solve(url: entry.url!),
+                  icon: const Icon(
+                    AnikumoIcons.verified_user_outlined,
+                    size: 18,
+                  ),
+                  label: Text(S.f('完成验证：{}', [entry.sourceName])),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => context.pushNamed(
+                  '/manga/web-login',
+                  arguments: entry.sourceId,
+                ),
+                icon: const Icon(AnikumoIcons.language_rounded, size: 18),
+                label: Text(S.f('源站网页登录：{}', [entry.sourceName])),
+              ),
+            ],
+          ),
+        ),
+    ];
+  }
+
+  List<Widget> _buildRequestLogSection(BuildContext context) {
+    final theme = Theme.of(context);
+    final summary = MangaRequestLog.summary();
+    final entries = MangaRequestLog.entries.take(20).toList();
+    return [
+      Row(
+        children: [
+          Expanded(
+            child: Text(
+              S.t('请求日志（仅本机内存）'),
+              style: theme.textTheme.titleSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          TextButton(
+            onPressed: entries.isEmpty
+                ? null
+                : () => setState(MangaRequestLog.clear),
+            child: Text(S.t('清空日志')),
+          ),
+        ],
+      ),
+      Text(
+        summary.total == 0
+            ? S.t('暂无请求记录，打开漫画源浏览后这里会显示。')
+            : S.f('共 {} 条 · 失败 {} 条（{}%）· 平均 {}ms · P95 {}ms', [
+                summary.total,
+                summary.errors,
+                (summary.errorRate * 100).toStringAsFixed(0),
+                summary.avgMs,
+                summary.p95Ms,
+              ]),
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+      for (final e in entries)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Text(
+            '${e.method} ${e.status ?? '-'} ${e.elapsedMs}ms ${e.url}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: e.ok
+                  ? theme.colorScheme.onSurfaceVariant
+                  : theme.colorScheme.error,
+            ),
+          ),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -234,6 +489,8 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
           ),
           const SizedBox(height: 8),
           ..._buildHealthSection(context),
+          const SizedBox(height: 8),
+          ..._buildRequestLogSection(context),
           const SizedBox(height: 8),
           Text(
             S.t(
@@ -289,6 +546,7 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
               ),
             ],
           ],
+          ..._buildVerificationSection(context),
           const SizedBox(height: 16),
           if (_report.isNotEmpty)
             Container(

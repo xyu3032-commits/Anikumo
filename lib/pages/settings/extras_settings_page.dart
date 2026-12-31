@@ -20,6 +20,7 @@ import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/repositories/history_repository.dart';
 import 'package:anikumo/services/anime/anime_features.dart';
 import 'package:anikumo/pages/discover/ai_key_sheet.dart';
+import 'package:anikumo/pages/settings/local_model_page.dart';
 import 'package:anikumo/services/ai/ai_assistant_service.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
@@ -640,9 +641,7 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 onToggle: (value) async {
                   final next =
                       value ??
-                      !readSettingOrDefault(
-                        SettingsKeys.a11yScreenReaderMode,
-                      );
+                      !readSettingOrDefault(SettingsKeys.a11yScreenReaderMode);
                   await GStorage.putSetting(
                     SettingsKeys.a11yScreenReaderMode,
                     next,
@@ -657,7 +656,9 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                 leading: Icons.record_voice_over_rounded,
                 title: Text(S.t('读屏覆盖范围')),
                 description: Text(
-                  S.t('主导航、发现与设置入口、测速排行、搜索补全、生日与对比导出已加语义标签，焦点按视觉顺序移动；视频画面与弹幕为画布内容，读屏无法朗读'),
+                  S.t(
+                    '主导航、发现与设置入口、测速排行、搜索补全、生日与对比导出已加语义标签，焦点按视觉顺序移动；视频画面与弹幕为画布内容，读屏无法朗读',
+                  ),
                 ),
               ),
             ],
@@ -1000,21 +1001,9 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                   '更新提醒通知',
                   '动漫/小说/影视更新；关掉后只记站内通知中心',
                 ),
-                (
-                  NotificationGroups.downloads,
-                  '下载完成通知',
-                  '关掉后只记站内通知中心',
-                ),
-                (
-                  NotificationGroups.digest,
-                  '每日摘要通知',
-                  '关掉后只记站内通知中心',
-                ),
-                (
-                  NotificationGroups.other,
-                  '其他通知',
-                  '成就、周报、同步与备份等；关掉后只记站内通知中心',
-                ),
+                (NotificationGroups.downloads, '下载完成通知', '关掉后只记站内通知中心'),
+                (NotificationGroups.digest, '每日摘要通知', '关掉后只记站内通知中心'),
+                (NotificationGroups.other, '其他通知', '成就、周报、同步与备份等；关掉后只记站内通知中心'),
               ])
                 SettingsTile.switchTile(
                   leading: Icons.notifications_none_rounded,
@@ -1053,7 +1042,9 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            S.t('动漫/小说/影视更新通知只推送标题或内容含任一关键词的，站内通知中心不受影响，下载与摘要通知不筛选。留空为全部推送。'),
+                            S.t(
+                              '动漫/小说/影视更新通知只推送标题或内容含任一关键词的，站内通知中心不受影响，下载与摘要通知不筛选。留空为全部推送。',
+                            ),
                           ),
                           const SizedBox(height: 12),
                           TextField(
@@ -1066,13 +1057,11 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                       ),
                       actions: [
                         TextButton(
-                          onPressed: () =>
-                              Navigator.pop(dialogContext, false),
+                          onPressed: () => Navigator.pop(dialogContext, false),
                           child: Text(S.t('取消')),
                         ),
                         FilledButton(
-                          onPressed: () =>
-                              Navigator.pop(dialogContext, true),
+                          onPressed: () => Navigator.pop(dialogContext, true),
                           child: Text(S.t('保存')),
                         ),
                       ],
@@ -1368,63 +1357,63 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
               // guest must not relax the idle lock, and
               // changing it requires the privacy PIN.
               if (!PrivacyGate.guestMode)
-              SettingsTile(
-                leading: AnikumoIcons.timer_rounded,
-                title: Text(
-                  PrivacySpace.disguiseEnabled
-                      ? (PrivacySpace.disguiseName.isEmpty
-                            ? S.t('数据管理')
-                            : PrivacySpace.disguiseName)
-                      : S.t('隐私空间闲置锁定'),
-                ),
-                description: Text(
-                  PrivacySpace.disguiseEnabled
-                      ? S.t('管理本机数据与显示选项')
-                      : S.t('解锁后无操作超过这个时长，隐私空间自动重新锁定'),
-                ),
-                trailing: Text(
-                  PrivacySpace.idleLockMinutes <= 0
-                      ? S.t('关闭')
-                      : S.f('{} 分钟', [PrivacySpace.idleLockMinutes]),
-                ),
-                onPressed: (context) async {
-                  // B396 (#6): PIN-gated change.
-                  if (!await confirmPrivacySettingChange(context)) return;
-                  if (!context.mounted) return;
-                  final picked = await AnikumoDialog.show<int>(
-                    builder: (dialogContext) => SimpleDialog(
-                      title: Text(
-                        PrivacySpace.disguiseEnabled
-                            ? (PrivacySpace.disguiseName.isEmpty
-                                  ? S.t('数据管理')
-                                  : PrivacySpace.disguiseName)
-                            : S.t('隐私空间闲置锁定'),
+                SettingsTile(
+                  leading: AnikumoIcons.timer_rounded,
+                  title: Text(
+                    PrivacySpace.disguiseEnabled
+                        ? (PrivacySpace.disguiseName.isEmpty
+                              ? S.t('数据管理')
+                              : PrivacySpace.disguiseName)
+                        : S.t('隐私空间闲置锁定'),
+                  ),
+                  description: Text(
+                    PrivacySpace.disguiseEnabled
+                        ? S.t('管理本机数据与显示选项')
+                        : S.t('解锁后无操作超过这个时长，隐私空间自动重新锁定'),
+                  ),
+                  trailing: Text(
+                    PrivacySpace.idleLockMinutes <= 0
+                        ? S.t('关闭')
+                        : S.f('{} 分钟', [PrivacySpace.idleLockMinutes]),
+                  ),
+                  onPressed: (context) async {
+                    // B396 (#6): PIN-gated change.
+                    if (!await confirmPrivacySettingChange(context)) return;
+                    if (!context.mounted) return;
+                    final picked = await AnikumoDialog.show<int>(
+                      builder: (dialogContext) => SimpleDialog(
+                        title: Text(
+                          PrivacySpace.disguiseEnabled
+                              ? (PrivacySpace.disguiseName.isEmpty
+                                    ? S.t('数据管理')
+                                    : PrivacySpace.disguiseName)
+                              : S.t('隐私空间闲置锁定'),
+                        ),
+                        children: [
+                          for (final option in const [0, 1, 5, 15, 30, 60])
+                            SimpleDialogOption(
+                              onPressed: () => AnikumoDialog.dismiss(
+                                context: dialogContext,
+                                popWith: option,
+                              ),
+                              child: Text(
+                                option == 0
+                                    ? S.t('关闭')
+                                    : S.f('{} 分钟', [option]),
+                              ),
+                            ),
+                        ],
                       ),
-                      children: [
-                        for (final option in const [0, 1, 5, 15, 30, 60])
-                          SimpleDialogOption(
-                            onPressed: () => AnikumoDialog.dismiss(
-                              context: dialogContext,
-                              popWith: option,
-                            ),
-                            child: Text(
-                              option == 0
-                                  ? S.t('关闭')
-                                  : S.f('{} 分钟', [option]),
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                  if (picked == null) return;
-                  await GStorage.putSetting(
-                    SettingsKeys.privacyIdleLockMinutes,
-                    picked,
-                  );
-                  PrivacySpace.noteActivity();
-                  if (mounted) setState(() {});
-                },
-              ),
+                    );
+                    if (picked == null) return;
+                    await GStorage.putSetting(
+                      SettingsKeys.privacyIdleLockMinutes,
+                      picked,
+                    );
+                    PrivacySpace.noteActivity();
+                    if (mounted) setState(() {});
+                  },
+                ),
               // B372 (#26): long-session rest reminder.
               SettingsTile.switchTile(
                 leading: AnikumoIcons.visibility_off_rounded,
@@ -1506,48 +1495,46 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
               // extend their own limit, and changing it
               // requires the privacy PIN.
               if (!PrivacyGate.guestMode)
-              SettingsTile(
-                leading: Icons.hourglass_bottom_rounded,
-                title: Text(S.t('访客可用时长')),
-                description: Text(
-                  S.t('到时后遮罩全屏，需输入隐私空间 PIN 退出访客模式才能继续'),
-                ),
-                trailing: Text(
-                  GuestTimeLimit.limitMinutes <= 0
-                      ? S.t('不限')
-                      : S.f('{} 分钟', [GuestTimeLimit.limitMinutes]),
-                ),
-                onPressed: (context) async {
-                  // B396 (#6): PIN-gated change.
-                  if (!await confirmPrivacySettingChange(context)) return;
-                  if (!context.mounted) return;
-                  final picked = await AnikumoDialog.show<int>(
-                    builder: (dialogContext) => SimpleDialog(
-                      title: Text(S.t('访客可用时长')),
-                      children: [
-                        for (final option in const [0, 15, 30, 60, 120, 240])
-                          SimpleDialogOption(
-                            onPressed: () => AnikumoDialog.dismiss(
-                              context: dialogContext,
-                              popWith: option,
+                SettingsTile(
+                  leading: Icons.hourglass_bottom_rounded,
+                  title: Text(S.t('访客可用时长')),
+                  description: Text(S.t('到时后遮罩全屏，需输入隐私空间 PIN 退出访客模式才能继续')),
+                  trailing: Text(
+                    GuestTimeLimit.limitMinutes <= 0
+                        ? S.t('不限')
+                        : S.f('{} 分钟', [GuestTimeLimit.limitMinutes]),
+                  ),
+                  onPressed: (context) async {
+                    // B396 (#6): PIN-gated change.
+                    if (!await confirmPrivacySettingChange(context)) return;
+                    if (!context.mounted) return;
+                    final picked = await AnikumoDialog.show<int>(
+                      builder: (dialogContext) => SimpleDialog(
+                        title: Text(S.t('访客可用时长')),
+                        children: [
+                          for (final option in const [0, 15, 30, 60, 120, 240])
+                            SimpleDialogOption(
+                              onPressed: () => AnikumoDialog.dismiss(
+                                context: dialogContext,
+                                popWith: option,
+                              ),
+                              child: Text(
+                                option == 0
+                                    ? S.t('不限')
+                                    : S.f('{} 分钟', [option]),
+                              ),
                             ),
-                            child: Text(
-                              option == 0
-                                  ? S.t('不限')
-                                  : S.f('{} 分钟', [option]),
-                            ),
-                          ),
-                      ],
-                    ),
-                  );
-                  if (picked == null) return;
-                  await GStorage.putSetting(
-                    SettingsKeys.guestModeLimitMinutes,
-                    picked,
-                  );
-                  if (mounted) setState(() {});
-                },
-              ),
+                        ],
+                      ),
+                    );
+                    if (picked == null) return;
+                    await GStorage.putSetting(
+                      SettingsKeys.guestModeLimitMinutes,
+                      picked,
+                    );
+                    if (mounted) setState(() {});
+                  },
+                ),
             ],
           ),
           SettingsSection(
@@ -1633,6 +1620,17 @@ class _ExtrasSettingsPageState extends State<ExtrasSettingsPage> {
                     setState(() {});
                   }
                 },
+              ),
+              // B399-A: user-downloaded local models.
+              SettingsTile(
+                leading: AnikumoIcons.memory_rounded,
+                title: Text(S.t('本地 AI 模型')),
+                description: Text(S.t('下载并管理手机上的本地模型文件')),
+                onPressed: (context) => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => const LocalModelPage(),
+                  ),
+                ),
               ),
               SettingsTile(
                 leading: AnikumoIcons.delete_outline_rounded,
@@ -1832,8 +1830,9 @@ class _StorageManagePageState extends State<StorageManagePage> {
     }
     try {
       final temp = await getTemporaryDirectory();
-      final image =
-          await _dirSize(Directory('${temp.path}/libCachedImageData'));
+      final image = await _dirSize(
+        Directory('${temp.path}/libCachedImageData'),
+      );
       final downloads = await MangaDownloadStore.totalSizeBytes();
       final docs = await getApplicationDocumentsDirectory();
       final docsSize = await _dirSize(docs);
@@ -1875,10 +1874,7 @@ class _StorageManagePageState extends State<StorageManagePage> {
                 children: [
                   Text(S.t('加载失败')),
                   const SizedBox(height: 12),
-                  FilledButton(
-                    onPressed: _load,
-                    child: Text(S.t('重试')),
-                  ),
+                  FilledButton(onPressed: _load, child: Text(S.t('重试'))),
                 ],
               ),
             )

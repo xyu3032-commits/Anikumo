@@ -6,6 +6,7 @@ import 'package:anikumo/services/manga/js/js_manga_source.dart'
 import 'package:anikumo/services/manga/js/mangakit_host.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_source_shape.dart';
 
 /// Batch 198: a downloaded Venera-format JS source running
 /// on the MangaKit framework engine (the zone's engine from
@@ -151,6 +152,14 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     try {
       return await search('', page: page);
     } catch (_) {
+      // B398: an empty explore plus a failing blank
+      // search used to collapse into "success, 0 items"
+      // (the nhentai diagnosis shape) — indistinguishable
+      // from a source that legitimately returned nothing.
+      // With no seed items to show, surface the search
+      // failure so the page lands on its error state with
+      // a reason; a non-empty seed still wins quietly.
+      if (seed.isEmpty) rethrow;
       return seed;
     }
   }
@@ -275,11 +284,27 @@ class MangaKitMangaSource extends JsBackedMangaSource {
       'comicId': manga.id,
       'chapterId': chapter.id,
     });
-    final images = result['images'];
+    var images = result['images'] ?? result['urls'] ?? result['pages'];
+    // B403: same page-HTML fallback as the legacy engine.
+    if (images is! List || images.isEmpty) {
+      final html = result['html'] ?? result['body'] ?? result['content'];
+      if (html is String && html.contains('<')) {
+        images = extractMangaPageUrlsFromHtml(
+          html,
+          baseUrl: result['url']?.toString(),
+        );
+      }
+    }
     if (images is! List) return const [];
     return [
       for (final entry in images)
-        if (entry is Map) mapMkPage(entry.cast<String, dynamic>()),
+        if (entry is Map)
+          mapMkPage(entry.cast<String, dynamic>())
+        else if (entry is String && entry.contains('<img'))
+          for (final url in extractMangaPageUrlsFromHtml(entry))
+            MangaPage(url)
+        else if (entry is String && entry.trim().isNotEmpty)
+          MangaPage(entry.trim()),
     ];
   }
 

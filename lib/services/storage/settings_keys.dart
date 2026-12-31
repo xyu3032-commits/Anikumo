@@ -1366,6 +1366,26 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B398-C: per-source custom request headers (JSON object
+  /// of source id -> {header name: value}); user-edited or
+  /// saved by the auto header probe. Applied to page/cover
+  /// image loads over source-declared headers.
+  static const mangaCustomHeadersJson = SettingKey<String>(
+    'mangaCustomHeadersJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// B399-B: last AI-assisted header adaptation result per
+  /// source (JSON object of source id -> outcome/tried/at/
+  /// via/header NAMES only — never header values, cookies
+  /// or keys).
+  static const mangaAiAdaptLastJson = SettingKey<String>(
+    'mangaAiAdaptLastJson',
+    '',
+    group: SettingGroup.misc,
+  );
+
   /// Reader: tap the screen sides to turn pages.
   static const mangaTapToTurn = SettingKey<bool>(
     'mangaTapToTurn',
@@ -1609,6 +1629,28 @@ class SettingsKeys {
   static const mangaSearchHistoryJson = SettingKey<String>(
     'mangaSearchHistoryJson',
     '',
+    group: SettingGroup.misc,
+  );
+
+  /// B401: category browse sort (MangaItemSort name).
+  static const mangaCategorySort = SettingKey<String>(
+    'mangaCategorySort',
+    'source',
+    group: SettingGroup.misc,
+  );
+
+  /// B401: category browse status filter ('' = all).
+  static const mangaCategoryStatusFilter = SettingKey<String>(
+    'mangaCategoryStatusFilter',
+    '',
+    group: SettingGroup.misc,
+  );
+
+  /// B401: record manga requests in the in-memory log
+  /// shown on the diagnostics page.
+  static const mangaRequestLogEnabled = SettingKey<bool>(
+    'mangaRequestLogEnabled',
+    true,
     group: SettingGroup.misc,
   );
 
@@ -3896,6 +3938,20 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B399-A: user-downloaded local model registry (JSON,
+  /// see local_model.dart) and the selected current model
+  /// id. No model file or source ships in the app.
+  static const localModelsJson = SettingKey<String>(
+    'localModelsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const localModelCurrentId = SettingKey<String>(
+    'localModelCurrentId',
+    '',
+    group: SettingGroup.misc,
+  );
+
   // B359 (#41): reading eye-care mode.
   static const eyeCareEnabled = SettingKey<bool>(
     'eyeCareEnabled',
@@ -4351,6 +4407,8 @@ class SettingsKeys {
     aiAssistantConversationsJson,
     aiAssistantBaseUrl,
     aiAssistantApiFormat,
+    localModelsJson,
+    localModelCurrentId,
     ostPlaylistJson,
     mangaPanelMode,
     novelTtsPreset,
@@ -4856,6 +4914,8 @@ class SettingsKeys {
     mangaReaderMode,
     mangaReaderModeByWorkJson,
     mangaSourceHealthJson,
+    mangaCustomHeadersJson,
+    mangaAiAdaptLastJson,
     mangaTapToTurn,
     mangaReverseTap,
     mangaPageAnimation,
@@ -4885,6 +4945,9 @@ class SettingsKeys {
     mangaKnownChaptersJson,
     mangaReadingStatsJson,
     mangaSearchHistoryJson,
+    mangaCategorySort,
+    mangaCategoryStatusFilter,
+    mangaRequestLogEnabled,
     textScaleFactor,
     customFontName,
     customFontFamily,

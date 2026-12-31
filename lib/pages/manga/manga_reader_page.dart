@@ -30,8 +30,14 @@ import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/reader_chrome_prefs.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
+import 'package:anikumo/services/manga/manga_engine_extras.dart';
+import 'package:anikumo/services/manga/manga_load_governor.dart';
 import 'package:anikumo/services/manga/manga_page_cache.dart';
+import 'package:anikumo/services/manga/js/js_manga_source.dart';
+import 'package:anikumo/services/manga/manga_header_probe.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
+import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/storage/cache_budget_trimmer.dart';
 import 'package:anikumo/services/manga/reader_settings.dart';
 import 'package:anikumo/services/ui/app_extras.dart';
@@ -79,15 +85,74 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   /// whenever a chapter's pages land.
   final Set<String> _autoRetriedUrls = {};
 
-  Widget _pageErrorWidget(String url, double? height) {
+  // B398-C: raw pages as the source returned them, so a
+  // header change re-adapts from the original declared
+  // headers instead of layering over the old merge.
+  List<MangaPage> _rawPages = const [];
+
+  String? get _sourceRoot {
+    final source = MangaSources.byId(_manga.source);
+    return source is JsBackedMangaSource ? source.declaredUrl : null;
+  }
+
+  String? get _detailUrl => _manga.id.startsWith('http') ? _manga.id : null;
+
+  List<MangaPage> _adapt(List<MangaPage> pages) =>
+      MangaSourceHeaders.adaptPages(
+        pages,
+        sourceId: _manga.source,
+        baseUrl: _sourceRoot ?? _detailUrl,
+        refererHint: _detailUrl ?? _sourceRoot,
+      );
+
+  /// B398-C: 一键换头重试 — probe header combinations
+  /// against this very page URL, save the winner as the
+  /// source's custom headers, re-adapt and reload.
+  Future<bool> _probeHeadersAndReload(String url) async {
+    final result = await MangaHeaderProbe.probe(
+      sourceId: _manga.source,
+      targetUrls: [url, _manga.coverUrl],
+      sourceRoot: _sourceRoot,
+      detailUrl: _detailUrl,
+    );
+    if (!mounted) return false;
+    if (result.ok) {
+      AnikumoDialog.showToast(
+        message: S.f('已找到可用请求头并保存（试了 {} 组）', [result.tried]),
+      );
+      setState(() => _pages = _adapt(_rawPages));
+      _retryPage(url);
+      return true;
+    }
+    AnikumoDialog.showToast(
+      message: S.f('自动寻找失败：试了 {} 组都没通（最后 {}），可手动填写请求头或先网页登录', [
+        result.tried,
+        result.error,
+      ]),
+    );
+    return false;
+  }
+
+  Widget _pageErrorWidget(String url, double? height, {Object? error}) {
     return _PageError(
       height: height,
-      canAutoRetry: !_autoRetriedUrls.contains(url),
+      failure: classifyMangaPageError(url, error),
+      canAutoRetry: error != null && !_autoRetriedUrls.contains(url),
       onAutoRetry: () {
         _autoRetriedUrls.add(url);
         _retryPage(url);
       },
       onRetry: () => _retryPage(url),
+      onProbeHeaders: () => _probeHeadersAndReload(url),
+    );
+  }
+
+  Widget _pageLoadingWidget(String url, {double? height}) {
+    return _PageLoading(
+      key: ValueKey('loading-$url#${_nonceFor(url)}'),
+      height: height,
+      onRetry: () => _retryPage(url),
+      onProbeHeaders: () => _probeHeadersAndReload(url),
     );
   }
 
@@ -96,6 +161,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   List<MangaPage> _pages = const [];
   bool _loading = true;
   bool _failed = false;
+  bool _probingChapter = false;
   bool _overlayVisible = true;
 
   // Batch 251: chrome auto-hide timer (see _armChromeTimer)
@@ -156,6 +222,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   // record progress against the wrong chapter).
   int _loadTicket = 0;
   final Set<String> _prefetching = {};
+  int _lastPrecacheMs = 0;
 
   // Batch 299 (#16): page image translation state.
   // Results are kept per page for the session (the
@@ -422,7 +489,8 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       _resumeAutoScrollAfterLoad = false;
     }
     setState(() {
-      _pages = pages;
+      _rawPages = pages;
+      _pages = _adapt(pages);
       _autoRetriedUrls.clear();
       _loading = false;
       _failed = pages.isEmpty;
@@ -455,7 +523,14 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     // Batch 88: one more page ahead — on slow sources the
     // third page was regularly still in flight when reached,
     // which showed up as a loading stall mid-chapter.
-    for (final offset in [1, 2, 3, -1]) {
+    // B402: prefetch window widens when flipping fast.
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final gapMs = _lastPrecacheMs == 0 ? 3000 : nowMs - _lastPrecacheMs;
+    _lastPrecacheMs = nowMs;
+    final window = mangaPrefetchWindow(
+      velocityPxPerSec: gapMs <= 0 ? 3000 : 600 * 1000 / gapMs,
+    );
+    for (final offset in [for (var i = 1; i <= window; i++) i, -1]) {
       final index = realPage + offset;
       if (index < 0 || index >= _pages.length) continue;
       if (_pages[index].url.startsWith('file://')) continue;
@@ -693,7 +768,17 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
 
   int get _decodeWidth {
     final mq = MediaQuery.of(context);
-    var width = (mq.size.width * mq.devicePixelRatio).round();
+    // B402: B401 decode-width logic wired in; SmoothMode
+    // counts as memory-pressure level 1.
+    final plan = mangaMemoryDegradePlan(
+      level: SmoothMode.notifier.value ? 1 : 0,
+      baseDecodeCap: 1600,
+    );
+    var width = mangaDecodeWidth(
+      displayWidth: mq.size.width,
+      devicePixelRatio: mq.devicePixelRatio,
+      cap: plan.decodeCap,
+    );
     // B379 （高4): 省流 quality also caps decode width
     // (the fetch layer rewrites MangaDex pages to the
     // data-saver rendition; this is the generic half).
@@ -711,7 +796,11 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   /// jank. Paged modes keep the sharper cap for zooming.
   int get _stripDecodeWidth {
     final mq = MediaQuery.of(context);
-    var width = (mq.size.width * mq.devicePixelRatio).round();
+    var width = mangaDecodeWidth(
+      displayWidth: mq.size.width,
+      devicePixelRatio: mq.devicePixelRatio,
+      cap: 1200,
+    );
     if (SmoothMode.notifier.value || _saverQuality) {
       width = width.clamp(320, 900);
     }
@@ -893,10 +982,13 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
             await loadProcessedImageBytes(
               cacheManager: mangaPageCacheManager,
               spec: spec,
+              priority: MangaImagePriority.prefetch,
             );
           } else {
-            await mangaPageCacheManager.getSingleFile(
-              url,
+            // B404: strip warm-up is prefetch, not visible.
+            await warmMangaPageFile(
+              cacheManager: mangaPageCacheManager,
+              url: url,
               headers: page.headers,
             );
           }
@@ -933,6 +1025,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
             final bytes = await loadProcessedImageBytes(
               cacheManager: mangaPageCacheManager,
               spec: spec,
+              priority: MangaImagePriority.prefetch,
             );
             final codec = await ui.instantiateImageCodec(bytes);
             final frame = await codec.getNextFrame();
@@ -1129,6 +1222,14 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
 
   Widget _pageImage(int realIndex) {
     final page = _pages[realIndex];
+    // B398-C: an empty/unresolvable page URL used to go
+    // into CachedNetworkImage and sit on a black page;
+    // show the reason + retry/换头 instead.
+    if (!page.url.startsWith('http') &&
+        !page.url.startsWith('file://') &&
+        !page.url.startsWith('data:')) {
+      return _pageErrorWidget(page.url, null);
+    }
     // Batch 103: the page's load spec (transform / modify /
     // fallback), or null for the ordinary provider path.
     final spec = mangaPageLoadSpec(
@@ -1146,10 +1247,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         loadBytes: () => _loadPageBytes(page, spec),
         memCacheWidth: _decodeWidth,
         fit: BoxFit.contain,
-        placeholder: const Center(
-          child: CircularProgressIndicator(color: Colors.white54),
-        ),
+        placeholder: _pageLoadingWidget(page.url),
         errorWidget: _pageErrorWidget(page.url, null),
+        errorBuilder: (error) => _pageErrorWidget(page.url, null, error: error),
       );
     } else if (page.url.startsWith('file://')) {
       // Downloaded chapter (M1): render from disk.
@@ -1158,12 +1258,8 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         fit: BoxFit.contain,
         cacheWidth: _decodeWidth,
         gaplessPlayback: true,
-        errorBuilder: (context, _, _) => const Center(
-          child: Icon(
-            AnikumoIcons.broken_image_outlined,
-            color: Colors.white54,
-          ),
-        ),
+        errorBuilder: (context, error, _) =>
+            _pageErrorWidget(page.url, null, error: error),
       );
     } else if (spec != null) {
       // Batch 102/103: pages the pipeline must process
@@ -1175,12 +1271,12 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         headers: page.headers,
         cacheManager: mangaPageCacheManager,
         spec: spec,
+        priority: MangaImagePriority.visible,
         memCacheWidth: _decodeWidth,
         fit: BoxFit.contain,
-        placeholder: const Center(
-          child: CircularProgressIndicator(color: Colors.white54),
-        ),
+        placeholder: _pageLoadingWidget(page.url),
         errorWidget: _pageErrorWidget(page.url, null),
+        errorBuilder: (error) => _pageErrorWidget(page.url, null, error: error),
       );
     } else {
       image = CachedNetworkImage(
@@ -1196,10 +1292,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         fadeInDuration: Duration.zero,
         fadeOutDuration: Duration.zero,
         useOldImageOnUrlChange: true,
-        placeholder: (context, _) => const Center(
-          child: CircularProgressIndicator(color: Colors.white54),
-        ),
-        errorWidget: (context, _, _) => _pageErrorWidget(page.url, null),
+        placeholder: (context, _) => _pageLoadingWidget(page.url),
+        errorWidget: (context, _, error) =>
+            _pageErrorWidget(page.url, null, error: error),
       );
     }
     if (_isContinuous) return _filtered(image);
@@ -1257,14 +1352,13 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         // B351 (#9): with continue-next-chapter on, reaching
         // the end loads the next chapter and scrolling
         // resumes after it lands; off keeps the old stop.
-        _resumeAutoScrollAfterLoad =
-            MangaAutoScroll.shouldContinueNextChapter(
-              enabled: GStorage.getSetting(
-                SettingsKeys.mangaAutoScrollContinueNextChapter,
-              ),
-              wasAutoScrolling: _autoScrolling,
-              hasNextChapter: _chapterIndex < _chapters.length - 1,
-            );
+        _resumeAutoScrollAfterLoad = MangaAutoScroll.shouldContinueNextChapter(
+          enabled: GStorage.getSetting(
+            SettingsKeys.mangaAutoScrollContinueNextChapter,
+          ),
+          wasAutoScrolling: _autoScrolling,
+          hasNextChapter: _chapterIndex < _chapters.length - 1,
+        );
         _stopAutoScroll();
         // B323 (#8): reaching the chapter end by auto-scroll
         // loads the next chapter (armed once, Batch 186 guard).
@@ -2272,11 +2366,35 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(S.t('这一话加载失败'), style: const TextStyle(color: Colors.white)),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: Text(
+                S.t('这一话加载失败（源没返回页图，或请求被源站拒绝）'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white),
+              ),
+            ),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: () => _loadChapter(_chapterIndex),
               child: Text(S.t('重试')),
+            ),
+            const SizedBox(height: 8),
+            // B398-C: header probe against the cover, then
+            // reload the chapter with the saved headers.
+            OutlinedButton(
+              onPressed: _probingChapter
+                  ? null
+                  : () async {
+                      setState(() => _probingChapter = true);
+                      final ok = await _probeHeadersAndReload(_manga.coverUrl);
+                      if (!mounted) return;
+                      setState(() => _probingChapter = false);
+                      if (ok) _loadChapter(_chapterIndex);
+                    },
+              child: Text(
+                _probingChapter ? S.t('正在自动寻找可用请求头…') : S.t('一键换头重试'),
+              ),
             ),
           ],
         ),
@@ -2288,6 +2406,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         builder: (context, page, _) {
           final index = page.clamp(0, _pages.length - 1);
           final mangaPage = _pages[index];
+          if (!mangaPage.url.startsWith('http') &&
+              !mangaPage.url.startsWith('file://')) {
+            return _pageErrorWidget(mangaPage.url, null);
+          }
           return MangaPanelView(
             key: ValueKey('panel-$index-${mangaPage.url}'),
             url: mangaPage.url,
@@ -2374,7 +2496,30 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
               return RepaintBoundary(
                 child: Center(
                   child: _filtered(
-                    stripSpec != null
+                    // B398-C: empty URL / downloaded file pages
+                    // in the strip (file:// used to go into
+                    // CachedNetworkImage and fail black).
+                    (!stripPage.url.startsWith('http') &&
+                            !stripPage.url.startsWith('file://'))
+                        ? SizedBox(
+                            width: width,
+                            height: stripHeight,
+                            child: _pageErrorWidget(stripPage.url, stripHeight),
+                          )
+                        : stripPage.url.startsWith('file://')
+                        ? Image.file(
+                            File(Uri.parse(stripPage.url).toFilePath()),
+                            width: width,
+                            fit: BoxFit.fitWidth,
+                            cacheWidth: _stripDecodeWidth,
+                            errorBuilder: (context, error, _) =>
+                                _pageErrorWidget(
+                                  stripPage.url,
+                                  stripHeight,
+                                  error: error,
+                                ),
+                          )
+                        : stripSpec != null
                         // Batch 102/103: pipeline pages in the strip
                         // (see _pageImage).
                         ? MangaTransformedImage(
@@ -2385,21 +2530,26 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                             headers: stripPage.headers,
                             cacheManager: mangaPageCacheManager,
                             spec: stripSpec,
+                            priority: MangaImagePriority.visible,
                             width: width,
                             memCacheWidth: _stripDecodeWidth,
                             fit: BoxFit.fitWidth,
                             placeholder: SizedBox(
                               width: width,
                               height: stripHeight,
-                              child: const Center(
-                                child: CircularProgressIndicator(
-                                  color: Colors.white54,
-                                ),
+                              child: _pageLoadingWidget(
+                                stripPage.url,
+                                height: stripHeight,
                               ),
                             ),
                             errorWidget: _pageErrorWidget(
                               stripPage.url,
                               stripHeight,
+                            ),
+                            errorBuilder: (error) => _pageErrorWidget(
+                              stripPage.url,
+                              stripHeight,
+                              error: error,
                             ),
                           )
                         : CachedNetworkImage(
@@ -2425,16 +2575,17 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                             placeholder: (context, _) => SizedBox(
                               width: width,
                               height: stripHeight,
-                              child: const Center(
-                                child: CircularProgressIndicator(
-                                  color: Colors.white54,
-                                ),
+                              child: _pageLoadingWidget(
+                                _pages[index].url,
+                                height: stripHeight,
                               ),
                             ),
-                            errorWidget: (context, _, _) => _pageErrorWidget(
-                              _pages[index].url,
-                              stripHeight,
-                            ),
+                            errorWidget: (context, _, error) =>
+                                _pageErrorWidget(
+                                  _pages[index].url,
+                                  stripHeight,
+                                  error: error,
+                                ),
                           ),
                   ),
                 ),
@@ -2499,26 +2650,29 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   }
 }
 
-/// Batch 90: a failed page's error tile. When an automatic
-/// retry is still available it shows a brief "retrying"
-/// state and fires that retry once after a short delay —
-/// transient CDN drops (a reset connection, a rate-limit
-/// blip while neighbouring pages prefetch) used to leave a
-/// dead tile until the user noticed and tapped it. Once
-/// the automatic attempt is spent, the tile is the classic
-/// tap-to-retry.
+/// B398-C: a failed page's error tile — shows WHY (empty
+/// URL / HTTP code / decode / timeout / network), a retry
+/// button, and 一键换头重试 (probe header combinations
+/// against this page, save the winner, reload). One
+/// automatic retry still fires first for transient drops
+/// (batch 90), except for empty-URL pages where retrying
+/// the same nothing is pointless.
 class _PageError extends StatefulWidget {
   const _PageError({
     required this.height,
+    required this.failure,
     required this.canAutoRetry,
     required this.onAutoRetry,
     required this.onRetry,
+    required this.onProbeHeaders,
   });
 
   final double? height;
+  final MangaPageFailure failure;
   final bool canAutoRetry;
   final VoidCallback onAutoRetry;
   final VoidCallback onRetry;
+  final Future<bool> Function() onProbeHeaders;
 
   @override
   State<_PageError> createState() => _PageErrorState();
@@ -2527,6 +2681,7 @@ class _PageError extends StatefulWidget {
 class _PageErrorState extends State<_PageError> {
   Timer? _timer;
   bool _autoFired = false;
+  bool _probing = false;
 
   @override
   void initState() {
@@ -2544,6 +2699,22 @@ class _PageErrorState extends State<_PageError> {
   void dispose() {
     _timer?.cancel();
     super.dispose();
+  }
+
+  String get _reason {
+    final f = widget.failure;
+    return switch (f.kind) {
+      'empty' => S.t('这一页图片地址为空（源没有返回页图）'),
+      'http' => S.f('这一页加载失败：HTTP {}（多半是防盗链或请求头被拒）', [f.httpCode]),
+      'decode' => S.t('这一页图片解码失败（源站返回的可能不是图片）'),
+      'timeout' => S.t('这一页加载超时'),
+      'network' => S.t('这一页网络连接失败'),
+      'login' => S.t('这一页需要登录后才能看（到漫画源里网页登录后重试）'),
+      'region' => S.t('这一页有地区限制（源站不对当前地区开放）'),
+      'rate-limit' => S.t('源站限流了，等几分钟再重试'),
+      'verification' => S.t('这一页被源站验证拦截（到漫画源里完成网页验证后重试）'),
+      _ => S.t('这一页加载失败'),
+    };
   }
 
   @override
@@ -2566,11 +2737,11 @@ class _PageErrorState extends State<_PageError> {
         ),
       );
     }
-    return GestureDetector(
-      onTap: widget.onRetry,
-      child: SizedBox(
-        height: widget.height,
-        child: Center(
+    return SizedBox(
+      height: widget.height,
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2580,11 +2751,121 @@ class _PageErrorState extends State<_PageError> {
               ),
               const SizedBox(height: 8),
               Text(
-                S.t('加载失败，点按重试'),
-                style: const TextStyle(color: Colors.white54, fontSize: 12),
+                _reason,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton(
+                    onPressed: _probing ? null : widget.onRetry,
+                    child: Text(S.t('重试')),
+                  ),
+                  OutlinedButton(
+                    onPressed: _probing
+                        ? null
+                        : () async {
+                            setState(() => _probing = true);
+                            await widget.onProbeHeaders();
+                            if (mounted) {
+                              setState(() => _probing = false);
+                            }
+                          },
+                    child: Text(_probing ? S.t('正在自动寻找可用请求头…') : S.t('一键换头重试')),
+                  ),
+                ],
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// B398-C: page loading placeholder with an exit — a
+/// wedged image request used to spin on black forever
+/// (the cache manager's HTTP fetch has no timeout).
+/// After 20s it names the stall and offers retry / 换头.
+class _PageLoading extends StatefulWidget {
+  const _PageLoading({
+    super.key,
+    required this.height,
+    required this.onRetry,
+    required this.onProbeHeaders,
+  });
+
+  final double? height;
+  final VoidCallback onRetry;
+  final Future<bool> Function() onProbeHeaders;
+
+  @override
+  State<_PageLoading> createState() => _PageLoadingState();
+}
+
+class _PageLoadingState extends State<_PageLoading> {
+  Timer? _timer;
+  bool _stalled = false;
+  bool _probing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer(const Duration(seconds: 20), () {
+      if (mounted) setState(() => _stalled = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator(color: Colors.white54),
+            if (_stalled) ...[
+              const SizedBox(height: 12),
+              Text(
+                S.t('这一页加载很久了，可能是请求头被源站拒绝'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  FilledButton(
+                    onPressed: _probing ? null : widget.onRetry,
+                    child: Text(S.t('重试')),
+                  ),
+                  OutlinedButton(
+                    onPressed: _probing
+                        ? null
+                        : () async {
+                            setState(() => _probing = true);
+                            await widget.onProbeHeaders();
+                            if (mounted) {
+                              setState(() => _probing = false);
+                            }
+                          },
+                    child: Text(_probing ? S.t('正在自动寻找可用请求头…') : S.t('一键换头重试')),
+                  ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
     );

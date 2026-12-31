@@ -25,6 +25,7 @@ class MangaFeatureRepoPage extends StatefulWidget {
 class _MangaFeatureRepoPageState extends State<MangaFeatureRepoPage> {
   List<MangaFeatureDef> _remote = const [];
   bool _loadingRemote = false;
+  int _failedRepos = 0;
 
   @override
   void initState() {
@@ -51,20 +52,24 @@ class _MangaFeatureRepoPageState extends State<MangaFeatureRepoPage> {
     }
     setState(() => _loadingRemote = true);
     final merged = <String, MangaFeatureDef>{};
+    var failed = 0;
     for (final url in urls) {
       try {
         for (final def in await MangaFeatures.fetchCatalog(url)) {
           merged[def.id] = def;
         }
       } catch (_) {
-        // A dead repository must not break the page; its
-        // entries simply do not appear.
+        // B404: a dead repository must not break the page,
+        // but it must not fail silently either — count it
+        // and surface an error row with retry below.
+        failed++;
       }
     }
     if (!mounted) return;
     setState(() {
       _remote = merged.values.toList();
       _loadingRemote = false;
+      _failedRepos = failed;
     });
   }
 
@@ -239,6 +244,24 @@ class _MangaFeatureRepoPageState extends State<MangaFeatureRepoPage> {
               child: Center(child: CircularProgressIndicator()),
             ),
           for (final def in remoteOnly) _featureTile(def),
+          if (!_loadingRemote && _failedRepos > 0)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      S.f('有 {} 个仓库加载失败，其中的功能暂时无法显示。', [_failedRepos]),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _refreshRemote,
+                    child: Text(S.t('重试')),
+                  ),
+                ],
+              ),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
             child: Text(

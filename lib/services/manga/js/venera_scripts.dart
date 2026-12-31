@@ -151,6 +151,29 @@ function __anikumoCookie(msg) {
   }
   return null;
 }
+// B398: which source is calling? The library's Network
+// messages carry no source key, and one runtime hosts
+// every source concurrently. Track in-flight sources
+// (dispatcher calls + init); __anikumoHttp stamps the
+// key only when exactly ONE source is in flight — with
+// several concurrent sources it stamps nothing rather
+// than risk sending one source's custom Cookie /
+// Authorization headers to another source's site.
+globalThis.__anikumoInFlightSources = {};
+function __anikumoEnterSource(key) {
+  if (!key) return;
+  var m = globalThis.__anikumoInFlightSources;
+  m[key] = (m[key] || 0) + 1;
+}
+function __anikumoExitSource(key) {
+  if (!key) return;
+  var m = globalThis.__anikumoInFlightSources;
+  if (m[key] > 1) m[key]--; else delete m[key];
+}
+function __anikumoSoleInFlightSource() {
+  var keys = Object.keys(globalThis.__anikumoInFlightSources);
+  return keys.length === 1 ? keys[0] : null;
+}
 function __anikumoHttp(msg) {
   var headers = {};
   var src = msg.headers || {};
@@ -176,6 +199,12 @@ function __anikumoHttp(msg) {
   var out = {};
   Object.keys(msg).forEach(function (k) { out[k] = msg[k]; });
   out.headers = headers;
+  // B398: stamp the calling source for custom-header
+  // injection on the Dart side (see above).
+  if (!out.key) {
+    var sole = __anikumoSoleInFlightSource();
+    if (sole) out.key = sole;
+  }
   return globalThis.__dartSendMessage('anikumoBridge', JSON.stringify(out))
       .then(function (s) {
         var res;
@@ -477,9 +506,30 @@ class __AnikumoHtmlElement {
   }
   querySelector(query) {
     var all = __anikumoQueryAll(this, query);
-    return all.length ? all[0] : null;
+    // B398: a miss returns the empty-element sentinel,
+    // not null — sources read .attributes straight off
+    // the result (mxs) and died on null. The sentinel is
+    // marked __anikumoEmptyElement so a miss stays
+    // distinguishable from a real element.
+    return all.length ? all[0] : __anikumoEmptyElement;
   }
   querySelectorAll(query) { return __anikumoQueryAll(this, query); }
+  getElementById(id) {
+    var found = null;
+    var walk = function (n) {
+      if (found) return;
+      n.childNodes.forEach(function (c) {
+        if (found || typeof c === 'string') return;
+        if (c.attributes && c.attributes['id'] === id) { found = c; return; }
+        walk(c);
+      });
+    };
+    walk(this);
+    return found || __anikumoEmptyElement;
+  }
+  hasAttribute(name) {
+    return String(name).toLowerCase() in this.attributes;
+  }
 }
 
 function __anikumoSerializeNode(n) {
@@ -803,6 +853,10 @@ function __anikumoSplitGroup(group) {
 }
 
 function __anikumoQueryAll(rootEl, selector) {
+  if (!rootEl || typeof selector !== 'string' || !selector.trim()) return [];
+  try { return __anikumoSelect(rootEl, selector); } catch (_) { return []; }
+}
+function __anikumoSelect(rootEl, selector) {
   var results = [];
   var groups = __anikumoSplitSelectorGroups(selector);
   groups.forEach(function (group) {
@@ -884,7 +938,7 @@ class __AnikumoHtmlDocument {
   }
   querySelector(query) {
     var all = __anikumoQueryAll(this._root, query);
-    return all.length ? all[0] : null;
+    return all.length ? all[0] : __anikumoEmptyElement;
   }
   querySelectorAll(query) { return __anikumoQueryAll(this._root, query); }
   getElementById(id) {
@@ -898,7 +952,7 @@ class __AnikumoHtmlDocument {
       });
     };
     walk(this._root);
-    return found;
+    return found || __anikumoEmptyElement;
   }
   // Batch 37: the stock library's HtmlDocument has dispose()
   // (it frees the Dart-side document); 5 plaza sources call
@@ -907,6 +961,35 @@ class __AnikumoHtmlDocument {
   // pure-JS tree — disposal is a no-op.
   dispose() {}
 }
+
+// B398: empty-element sentinel for missed queries (see
+// querySelector above). Reads degrade to empty values;
+// __anikumoEmptyElement marks the miss so it is not
+// silently mistaken for a real element.
+var __anikumoEmptyElement = {
+  __anikumoEmptyElement: true,
+  tagName: '',
+  localName: '',
+  id: '',
+  text: '',
+  innerHTML: '',
+  outerHTML: '',
+  classNames: [],
+  children: [],
+  childNodes: [],
+  nodes: [],
+  parent: null,
+  parentNode: null,
+  nextElementSibling: null,
+  previousElementSibling: null,
+  get attributes() { return {}; },
+  getAttribute: function () { return null; },
+  hasAttribute: function () { return false; },
+  querySelector: function () { return __anikumoEmptyElement; },
+  querySelectorAll: function () { return []; },
+  getElementById: function () { return __anikumoEmptyElement; },
+  dispose: function () {},
+};
 
 HtmlDocument = __AnikumoHtmlDocument;
 HtmlElement = __AnikumoHtmlElement;
@@ -922,95 +1005,6 @@ HtmlElement = __AnikumoHtmlElement;
 /// instead of silently returning garbage.
 const String veneraCompatScript = r'''
 
-// ---- environment polyfills, applied AFTER the library ----
-// Batch 18: these used to live in the bridge (before the
-// library). Pre-creating globals before the library loads
-// collides with the library's own lexical declarations on
-// device (`let console` -> "redeclaration of 'console'" made
-// EVERY JS source fail at the library stage). The library
-// provides console/setTimeout/setInterval itself; URL and
-// URLSearchParams it does not, so they are defined here,
-// after it.
-if (typeof URLSearchParams === 'undefined') {
-  globalThis.URLSearchParams = class {
-    constructor(init) {
-      this._pairs = [];
-      if (typeof init === 'string') {
-        var q = init.charAt(0) === '?' ? init.slice(1) : init;
-        var self = this;
-        q.split('&').forEach(function (part) {
-          if (!part) return;
-          var eq = part.indexOf('=');
-          if (eq < 0) self.append(part, '');
-          else self.append(
-              decodeURIComponent(part.slice(0, eq).replace(/\+/g, ' ')),
-              decodeURIComponent(part.slice(eq + 1).replace(/\+/g, ' ')));
-        });
-      } else if (init && typeof init === 'object') {
-        var self2 = this;
-        Object.keys(init).forEach(function (k) {
-          self2.append(k, String(init[k]));
-        });
-      }
-    }
-    append(k, v) { this._pairs.push([String(k), String(v)]); }
-    set(k, v) {
-      this.delete(k);
-      this.append(k, v);
-    }
-    get(k) {
-      for (var i = 0; i < this._pairs.length; i++) {
-        if (this._pairs[i][0] === k) return this._pairs[i][1];
-      }
-      return null;
-    }
-    getAll(k) {
-      return this._pairs.filter(function (p) { return p[0] === k; })
-          .map(function (p) { return p[1]; });
-    }
-    has(k) { return this.get(k) !== null; }
-    delete(k) {
-      this._pairs = this._pairs.filter(function (p) { return p[0] !== k; });
-    }
-    toString() {
-      return this._pairs.map(function (p) {
-        return encodeURIComponent(p[0]) + '=' + encodeURIComponent(p[1]);
-      }).join('&');
-    }
-    forEach(fn) {
-      this._pairs.forEach(function (p) { fn(p[1], p[0]); });
-    }
-  };
-}
-if (typeof URL === 'undefined') {
-  globalThis.URL = class {
-    constructor(url, base) {
-      var u = String(url);
-      if (base && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(u)) {
-        var b = new URL(base);
-        if (u.charAt(0) === '/') u = b.protocol + '//' + b.host + u;
-        else u = b.protocol + '//' + b.host +
-            b.pathname.replace(/[^/]*$/, '') + u;
-      }
-      var m = u.match(
-          /^([a-zA-Z][a-zA-Z0-9+.-]*:)?(\/\/([^/?#]*))?([^?#]*)(\?[^#]*)?(#.*)?$/);
-      this.protocol = m[1] || '';
-      var auth = m[3] || '';
-      var hp = auth.split('@').pop();
-      var colon = hp.lastIndexOf(':');
-      this.hostname = colon >= 0 ? hp.slice(0, colon) : hp;
-      this.port = colon >= 0 ? hp.slice(colon + 1) : '';
-      this.host = hp;
-      this.pathname = m[4] || '/';
-      this.search = m[5] || '';
-      this.hash = m[6] || '';
-      this.origin = this.protocol + '//' + this.host;
-      this.href = u;
-      this.searchParams = new URLSearchParams(this.search);
-    }
-    toString() { return this.href; }
-  };
-}
 function __anikumoBytes(v) {
   if (v === null || v === undefined) return new Uint8Array(0);
   if (typeof v === 'string') return __anikumoUtf8Encode(v);
@@ -1565,12 +1559,39 @@ Convert.decryptAesCfb = __anikumoUnsupportedConvert;
 Convert.decryptAesOfb = __anikumoUnsupportedConvert;
 Convert.decryptRsa = __anikumoUnsupportedConvert;
 
-Network.fetchBytes = async function (method, url, headers, data) {
-  var res = await sendMessage({
+Network.fetchBytes = async function (method, url, headers, data, options) {
+  // B398: also accept the (url, headers) shape some
+  // sources use; the Venera contract is
+  // (method, url, headers, data).
+  if (typeof method === 'string' &&
+      !/^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$/i.test(method) &&
+      (url === undefined || (url && typeof url === 'object'))) {
+    headers = url;
+    url = method;
+    method = 'GET';
+    data = null;
+  }
+  var msg = {
     method: 'http', http_method: method, bytes: true,
     url: url, headers: headers, data: data,
-  });
-  if (res && res.error) throw res.error;
+    cache: !options || ![false, 'no-store', 'no-cache', 'reload'].includes(options.cache),
+    retry: !options || options.retry !== false,
+  };
+  // Binary request bodies cross base64-encoded (the
+  // message channel is a JSON string).
+  if (data instanceof ArrayBuffer ||
+      (ArrayBuffer.isView && ArrayBuffer.isView(data)) ||
+      Array.isArray(data)) {
+    msg.data = null;
+    msg.data_b64 = __anikumoB64Encode(__anikumoBytes(data));
+  }
+  var res = await sendMessage(msg);
+  // B398: a real Error, never the bare string/undefined
+  // the bridge error field can hold.
+  if (res && res.error) {
+    throw new Error('Network.fetchBytes failed for ' + url +
+        ': ' + String(res.error));
+  }
   // Batch 41: the bridge returns the binary body base64-
   // encoded in body_b64 (the message channel is a JSON
   // string). Decode to a real ArrayBuffer — sources like
@@ -1580,34 +1601,318 @@ Network.fetchBytes = async function (method, url, headers, data) {
   if (res && typeof res.body_b64 === 'string') {
     return {
       status: res.status,
+      statusText: res.statusText || '',
+      url: res.url || url,
       headers: res.headers || {},
       body: __anikumoB64Decode(res.body_b64).buffer,
     };
   }
-  return res;
+  if (res && typeof res.body === 'string') {
+    return {
+      status: res.status,
+      statusText: res.statusText || '',
+      url: res.url || url,
+      headers: res.headers || {},
+      body: __anikumoUtf8Encode(res.body).buffer,
+    };
+  }
+  throw new Error('Network.fetchBytes failed for ' + url +
+      ': host returned no response');
 };
 
-globalThis.fetch = async function (url, options) {
-  options = options || {};
-  var method = options.method || 'GET';
-  var headers = options.headers || {};
-  var data = options.body !== undefined ? options.body : null;
-  var res = await Network.sendRequest(method, String(url), headers, data);
-  var bodyText = typeof res.body === 'string' ? res.body : '';
-  return {
-    ok: res.status >= 200 && res.status < 300,
-    status: res.status,
-    statusText: '',
-    headers: res.headers || {},
-    text: async function () { return bodyText; },
-    json: async function () { return JSON.parse(bodyText); },
+// ---- B398 fetch compat ---------------------------------------
+// The old shim rode Network.sendRequest (text channel):
+// headers were a plain object with no .get, statusText
+// was always '', a Request-object input stringified to
+// '[object Object]', and arrayBuffer() returned the
+// UTF-8 re-encoding of the already-lossy text body —
+// binary payloads (hitomi's index files) were corrupted
+// before the source ever saw them. This implementation
+// rides the bytes channel (Network.fetchBytes) once and
+// derives text/json/arrayBuffer from the true bytes.
+class __AnikumoHeaders {
+  constructor(init) {
+    this._map = {};
+    if (!init) return;
+    var self = this;
+    if (Array.isArray(init)) {
+      init.forEach(function (p) {
+        if (p && p.length >= 2) self.append(p[0], p[1]);
+      });
+    } else if (typeof init.forEach === 'function' &&
+        typeof init.get === 'function') {
+      init.forEach(function (v, k) { self.append(k, v); });
+    } else if (typeof init === 'object') {
+      Object.keys(init).forEach(function (k) {
+        self.append(k, init[k]);
+      });
+    }
+  }
+  append(name, value) {
+    var key = String(name).toLowerCase();
+    var v = Array.isArray(value) ? value.join(', ') : String(value);
+    if (this._map[key]) this._map[key].value += ', ' + v;
+    else this._map[key] = {name: String(name), value: v};
+    this[key] = this._map[key].value;
+  }
+  set(name, value) {
+    var key = String(name).toLowerCase();
+    this._map[key] = {name: String(name), value: String(value)};
+    this[key] = String(value);
+  }
+  get(name) {
+    var e = this._map[String(name).toLowerCase()];
+    return e ? e.value : null;
+  }
+  has(name) { return String(name).toLowerCase() in this._map; }
+  delete(name) {
+    var key = String(name).toLowerCase();
+    delete this._map[key];
+    delete this[key];
+  }
+  forEach(fn) {
+    var self = this;
+    Object.keys(this._map).forEach(function (k) {
+      fn(self._map[k].value, k, self);
+    });
+  }
+  entries() {
+    var self = this;
+    return Object.keys(this._map).map(function (k) {
+      return [k, self._map[k].value];
+    })[Symbol.iterator]();
+  }
+  keys() { return Object.keys(this._map)[Symbol.iterator](); }
+  values() {
+    var self = this;
+    return Object.keys(this._map).map(function (k) {
+      return self._map[k].value;
+    })[Symbol.iterator]();
+  }
+  [Symbol.iterator]() { return this.entries(); }
+  __anikumoPlain() {
+    var out = {};
+    var self = this;
+    Object.keys(this._map).forEach(function (k) {
+      out[k] = self._map[k].value;
+    });
+    return out;
+  }
+}
+if (typeof Headers === 'undefined') {
+  globalThis.Headers = __AnikumoHeaders;
+}
+var __anikumoStatusText = {
+  200: 'OK', 201: 'Created', 202: 'Accepted',
+  204: 'No Content', 206: 'Partial Content',
+  301: 'Moved Permanently', 302: 'Found',
+  303: 'See Other', 304: 'Not Modified',
+  307: 'Temporary Redirect', 308: 'Permanent Redirect',
+  400: 'Bad Request', 401: 'Unauthorized',
+  403: 'Forbidden', 404: 'Not Found',
+  405: 'Method Not Allowed', 408: 'Request Timeout',
+  409: 'Conflict', 410: 'Gone', 418: "I'm a teapot",
+  429: 'Too Many Requests', 500: 'Internal Server Error',
+  501: 'Not Implemented', 502: 'Bad Gateway',
+  503: 'Service Unavailable', 504: 'Gateway Timeout',
+};
+
+function __anikumoMakeResponse(parts) {
+  var bytes = parts.bytes || new Uint8Array(0);
+  var status = parts.status || 0;
+  var headers = parts.headers instanceof __AnikumoHeaders
+      ? parts.headers : new __AnikumoHeaders(parts.headers || {});
+  function decodeText() {
+    return __mangaDecode(bytes, headers.get('content-type'));
+  }
+  var res = {
+    ok: status >= 200 && status < 300,
+    status: status,
+    statusText: parts.statusText ||
+        __anikumoStatusText[status] || (status ? 'HTTP ' + status : ''),
+    url: parts.url || '',
+    redirected: !!parts.redirected,
+    type: 'default',
+    headers: headers,
+    body: null,
+    bodyUsed: false,
+    text: async function () {
+      res.bodyUsed = true;
+      return decodeText();
+    },
+    json: async function () {
+      res.bodyUsed = true;
+      return JSON.parse(decodeText());
+    },
     arrayBuffer: async function () {
-      return __anikumoUtf8Encode(bodyText).buffer;
+      res.bodyUsed = true;
+      return bytes.slice().buffer;
+    },
+    blob: async function () {
+      res.bodyUsed = true;
+      return {
+        size: bytes.length,
+        type: headers.get('content-type') || '',
+        arrayBuffer: async function () { return bytes.slice().buffer; },
+        text: async function () { return decodeText(); },
+      };
+    },
+    clone: function () {
+      return __anikumoMakeResponse({
+        status: status,
+        statusText: res.statusText,
+        url: res.url,
+        redirected: res.redirected,
+        headers: headers.__anikumoPlain(),
+        bytes: bytes,
+      });
     },
   };
-};
-''';
+  return res;
+}
 
+function __anikumoNormalizeFetchArgs(input, init) {
+  init = init || {};
+  var url = '';
+  var method = 'GET';
+  var headers = {};
+  var body = null;
+  if (typeof input === 'string') {
+    url = input;
+  } else if (input && typeof input === 'object') {
+    url = String(input.url || input.href || '');
+    if (input.method) method = String(input.method);
+    if (input.headers) headers = input.headers;
+    if (input._body !== undefined) body = input._body;
+    else if (typeof input.body === 'string') body = input.body;
+  }
+  if (init.method) method = String(init.method);
+  if (init.headers !== undefined) headers = init.headers;
+  if (init.body !== undefined) body = init.body;
+  var plainHeaders = new __AnikumoHeaders(headers).__anikumoPlain();
+  var data = null;
+  if (body !== null && body !== undefined) {
+    if (typeof body === 'string' ||
+        body instanceof ArrayBuffer ||
+        (ArrayBuffer.isView && ArrayBuffer.isView(body)) ||
+        Array.isArray(body)) {
+      data = body;
+    } else if (typeof URLSearchParams !== 'undefined' &&
+        body instanceof URLSearchParams) {
+      data = body.toString();
+      if (!new __AnikumoHeaders(plainHeaders).has('content-type')) {
+        plainHeaders['Content-Type'] =
+            'application/x-www-form-urlencoded;charset=UTF-8';
+      }
+    } else if (typeof body === 'object' &&
+        typeof body.entries === 'function' &&
+        typeof body.append === 'function') {
+      throw new Error('fetch: FormData body is not supported by this host');
+    } else if (typeof body === 'object') {
+      data = JSON.stringify(body);
+      if (!new __AnikumoHeaders(plainHeaders).has('content-type')) {
+        plainHeaders['Content-Type'] = 'application/json';
+      }
+    } else {
+      data = String(body);
+    }
+  }
+  return {
+    url: url,
+    method: method.toUpperCase(),
+    headers: plainHeaders,
+    data: data,
+    cache: init.cache ?? input?.cache,
+    retry: init.retry ?? input?.retry,
+  };
+}
+
+globalThis.fetch = async function (input, init) {
+  var args = __anikumoNormalizeFetchArgs(input, init);
+  if (!args.url) {
+    throw new TypeError('fetch: no URL (input was ' +
+        (input === null ? 'null' : typeof input) + ')');
+  }
+  var res;
+  try {
+    res = await Network.fetchBytes(
+        args.method, args.url, args.headers, args.data, args);
+  } catch (e) {
+    throw new Error('fetch failed for ' + args.url + ': ' +
+        (e && e.message ? e.message : String(e)));
+  }
+  var bytes = __anikumoBytes(res.body);
+  var finalUrl = res.url || args.url;
+  return __anikumoMakeResponse({
+    status: res.status,
+    statusText: res.statusText || '',
+    url: finalUrl,
+    redirected: finalUrl !== args.url,
+    headers: res.headers || {},
+    bytes: bytes,
+  });
+};
+
+if (typeof Request === 'undefined') {
+  globalThis.Request = class {
+    constructor(input, init) {
+      var args = __anikumoNormalizeFetchArgs(input, init);
+      this.url = args.url;
+      this.method = args.method;
+      this.cache = args.cache;
+      this.retry = args.retry;
+      this.headers = new __AnikumoHeaders(args.headers);
+      this._body = init && init.body !== undefined ? init.body
+          : (input && typeof input === 'object' ? input._body : null);
+      this.body = typeof this._body === 'string' ? this._body : null;
+    }
+    async text() {
+      return typeof this._body === 'string' ? this._body : '';
+    }
+    async json() { return JSON.parse(await this.text()); }
+    async arrayBuffer() {
+      return __anikumoBytes(this._body).slice().buffer;
+    }
+    clone() {
+      return new globalThis.Request(this.url, {
+        method: this.method,
+        headers: this.headers.__anikumoPlain(),
+        cache: this.cache, retry: this.retry,
+        body: this._body,
+      });
+    }
+  };
+}
+if (typeof Response === 'undefined') {
+  globalThis.Response = class {
+    constructor(body, init) {
+      init = init || {};
+      var res = __anikumoMakeResponse({
+        status: init.status === undefined ? 200 : init.status,
+        statusText: init.statusText || '',
+        url: init.url || '',
+        headers: init.headers || {},
+        bytes: body === null || body === undefined
+            ? new Uint8Array(0) : __anikumoBytes(body),
+      });
+      Object.assign(this, res);
+    }
+    static json(data, init) {
+      init = init || {};
+      var headers = new __AnikumoHeaders(init.headers || {});
+      if (!headers.has('content-type')) {
+        headers.set('content-type', 'application/json');
+      }
+      return new globalThis.Response(JSON.stringify(data), {
+        status: init.status,
+        statusText: init.statusText,
+        headers: headers.__anikumoPlain(),
+      });
+    }
+  };
+}
+
+''';
 
 /// Result normalization + the typed call dispatcher the Dart
 /// side drives. Defined after the source class is instantiated.
@@ -1757,6 +2062,7 @@ globalThis.__anikumoRegisterInstance = function (sourceKey, instance) {
       globalThis.__anikumoInitState || {};
   if (instance && typeof instance.init === 'function') {
     globalThis.__anikumoInitState[sourceKey] = 'pending';
+    __anikumoEnterSource(sourceKey);
     try {
       var p = instance.init();
       if (p && typeof p.catch === 'function') {
@@ -1768,18 +2074,22 @@ globalThis.__anikumoRegisterInstance = function (sourceKey, instance) {
             globalThis.__anikumoInitPromises || {};
         globalThis.__anikumoInitPromises[sourceKey] =
             Promise.resolve(p).then(function () {
+              __anikumoExitSource(sourceKey);
               globalThis.__anikumoInitState[sourceKey] = 'ok';
             }, function (e) {
+              __anikumoExitSource(sourceKey);
               globalThis.__anikumoInitState[sourceKey] = 'failed';
               globalThis.__anikumoInitWarnings =
                   globalThis.__anikumoInitWarnings || {};
               globalThis.__anikumoInitWarnings[sourceKey] =
-                  String(e && e.stack || e);
+                  __mangaError(e, 'init');
             });
       } else {
+        __anikumoExitSource(sourceKey);
         globalThis.__anikumoInitState[sourceKey] = 'ok';
       }
     } catch (e) {
+      __anikumoExitSource(sourceKey);
       // init() is best-effort in Venera too: a source whose
       // init probe fails (e.g. its first mirror domain 403s
       // from this network) can still serve every load call.
@@ -1787,7 +2097,7 @@ globalThis.__anikumoRegisterInstance = function (sourceKey, instance) {
       globalThis.__anikumoInitWarnings =
           globalThis.__anikumoInitWarnings || {};
       globalThis.__anikumoInitWarnings[sourceKey] =
-          String(e && e.stack || e);
+          __mangaError(e, 'init');
     }
   } else {
     globalThis.__anikumoInitState[sourceKey] = 'ok';
@@ -2157,6 +2467,20 @@ globalThis.__anikumoCall = async function (sourceKey, kind, args) {
   }
   return JSON.stringify(__anikumoNormalize(r === undefined ? null : r));
 };
+// B398: mark the calling source in flight for the whole
+// dispatcher call so __anikumoHttp can stamp its key
+// (custom-header injection); see __anikumoEnterSource.
+(function () {
+  var inner = globalThis.__anikumoCall;
+  globalThis.__anikumoCall = async function (sourceKey, kind, args) {
+    __anikumoEnterSource(sourceKey);
+    try {
+      return await inner(sourceKey, kind, args);
+    } finally {
+      __anikumoExitSource(sourceKey);
+    }
+  };
+})();
 ''';
 
 /// Creates the source instance; [className] is extracted from
@@ -2166,16 +2490,22 @@ globalThis.__anikumoCall = async function (sourceKey, kind, args) {
 /// the IIFE (Venera's parser does the same), and the created
 /// instance registers itself under [sourceKey].
 String veneraWrapSourceScript(
-        String className, String sourceKey, String code) =>
+  String className,
+  String sourceKey,
+  String code,
+) =>
     '''
 (() => {
-$code
+__anikumoEnterSource('$sourceKey');
 try {
+$code
   __anikumoRegisterInstance('$sourceKey', new $className());
 } catch (e) {
   globalThis.__anikumoInitErrors = globalThis.__anikumoInitErrors || {};
   globalThis.__anikumoInitErrors['$sourceKey'] =
-      String(e && e.stack || e);
+      __mangaError(e, 'register');
+} finally {
+  __anikumoExitSource('$sourceKey');
 }
 })()
 ''';

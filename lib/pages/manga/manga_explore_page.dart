@@ -3,13 +3,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
-import 'package:skeletonizer/skeletonizer.dart';
 import 'package:anikumo/bean/theme/violet_glass.dart';
 import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/pages/manga/manga_verification_page.dart';
+import 'package:anikumo/pages/manga/manga_loading_widgets.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
+import 'package:anikumo/services/manga/manga_category_utils.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
@@ -17,8 +18,6 @@ import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
-
-void _noop() {}
 
 /// 探索 tab — browse manga catalogues. Batch 37: this used
 /// to follow ONLY the active source (behind a hardcoded
@@ -416,15 +415,10 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
         page: _nextPage,
       );
       if (!mounted || gen != _loadGen) return;
-      final batch = nextMangaPageBatch(
-        [for (final item in _items) item.storageKey],
-        items,
-      );
+      final additions = mergeMangaPageAdditions(_items, items);
       setState(() {
-        _items.addAll(shuffledMangaItems(batch.additions));
-        _hasMore = _endOfList.record(
-          addedNew: batch.additions.isNotEmpty,
-        );
+        _items.addAll(shuffledMangaItems(additions));
+        _hasMore = _endOfList.record(addedNew: additions.isNotEmpty);
         _nextPage++;
       });
     } catch (_) {
@@ -442,56 +436,28 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
       _loadMoreFailed ||
       _items.length >= _pageSize;
 
-  Widget _footer(ThemeData theme) {
-    if (_loadingMore) return const CircularProgressIndicator();
-    if (_loadMoreFailed) {
-      return OutlinedButton(
-        onPressed: _loadMore,
-        child: Text(S.t('加载失败，点按重试')),
+  Widget _footer(ThemeData theme) => MangaListFooter(
+        loadingMore: _loadingMore,
+        loadMoreFailed: _loadMoreFailed,
+        hasMore: _hasMore,
+        count: _items.length,
+        onRetry: _loadMore,
       );
-    }
-    final style = theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
-    if (!_hasMore) return Text(S.t('没有更多了'), style: style);
-    return Text(S.t('继续下滑自动加载'), style: style);
-  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final columns = GStorage.getSetting(SettingsKeys.mangaGridColumns);
     if (_loading) {
-      return Skeletonizer.zone(
-        child: GridView.builder(
-        scrollCacheExtent: const ScrollCacheExtent.pixels(700),
-          padding: const EdgeInsets.fromLTRB(
-            StyleString.pagePadding,
-            8,
-            StyleString.pagePadding,
-            StyleString.sectionSpace,
-          ),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: columns,
-            mainAxisSpacing: 14,
-            crossAxisSpacing: 12,
-            childAspectRatio: 0.52,
-          ),
-          itemCount: columns * 4,
-          itemBuilder: (context, index) => const MangaRailCard(
-            item: MangaItem(
-              id: '',
-              title: '加载中的漫画标题样本',
-              description: '',
-              coverUrl: '',
-              author: '',
-              status: 'ongoing',
-              year: null,
-              tags: [],
-            ),
-            width: double.infinity,
-            onTap: _noop,
-          ),
-        ),
+      return MangaSkeletonGrid(
+        columns: columns,
+        stage: MangaLoadStage.connect,
+        sourceName: widget.source.name,
+        onCancel: () => setState(() {
+          _loadGen++;
+          _loading = false;
+          if (_items.isEmpty) _errorText = S.t('已取消加载');
+        }),
       );
     }
     if (_items.isEmpty) {

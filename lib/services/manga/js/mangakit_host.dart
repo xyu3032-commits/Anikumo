@@ -11,6 +11,10 @@ import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/services/manga/js/manga_ui_gateway.dart';
 import 'package:anikumo/services/manga/js/mangakit_image_registry.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
+import 'package:anikumo/services/manga/js/web_compat.dart';
+import 'package:anikumo/services/manga/manga_http.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
+import 'package:anikumo/services/manga/manga_source_shape.dart';
 
 /// Batch 198: an error surfaced from the MangaKit runtime,
 /// carrying the framework's stable error code (e.g.
@@ -245,9 +249,11 @@ class MangaKitRuntime {
         ' const r = await MangaKit.compat.registerSource(__mkPendingCode);'
         ' return JSON.stringify({ok: 1, manifest: r.manifest, diagnostics: r.diagnostics});'
         '} catch (e) {'
-        ' return JSON.stringify({ok: 0, error: {code: (e && e.code) || "", message: String((e && e.message) || e)}});'
+        ' return JSON.stringify({ok: 0, error: {code: (e && e.code) || "", message: __mangaError(e, "register")}});'
         '} })()',
-        globals: {'__mkPendingCode': code},
+        // B403: normalize foreign export styles at the
+        // engine door too (covers code stored pre-B403).
+        globals: {'__mkPendingCode': normalizeMangaScript(code)},
       );
     }();
     _registrations[jsKey] = future;
@@ -317,7 +323,7 @@ class MangaKitRuntime {
         ' const r = await MangaKit.call(p.key, p.kind, args);'
         ' return JSON.stringify({ok: 1, result: r});'
         '} catch (e) {'
-        ' return JSON.stringify({ok: 0, error: {code: (e && e.code) || "", message: String((e && e.message) || e)}});'
+        ' return JSON.stringify({ok: 0, error: {code: (e && e.code) || "", message: __mangaError(e, ${jsonEncode(kind)})}});'
         '} })()',
         globals: {'__mkPendingArgs': pendingArgs},
       ).then((envelope) {
@@ -703,12 +709,6 @@ class MangaKitRuntime {
   }
 
   // ---- http transport --------------------------------------
-  // One pooled Dio for the runtime's whole life. No GET
-  // cache here on purpose: the framework implements the
-  // short cache + in-flight dedupe itself (with the correct
-  // Set-Cookie exclusion), so the transport stays a dumb
-  // pipe and there is exactly one cache layer.
-
   static final Dio _dio = Dio(
     BaseOptions(
       connectTimeout: const Duration(seconds: 10),
@@ -730,37 +730,77 @@ class MangaKitRuntime {
     }
     Object? data;
     final rawData = payload['data'];
-    if (rawData is String) {
+    // B398: binary request bodies (fetch with an
+    // ArrayBuffer / typed-array body) cross base64-encoded;
+    // a JSON string channel cannot carry raw bytes.
+    final rawDataB64 = payload['dataB64'];
+    if (rawDataB64 is String && rawDataB64.isNotEmpty) {
+      data = base64Decode(rawDataB64);
+    } else if (rawData is String) {
       data = rawData;
     } else if (rawData != null) {
       data = rawData;
       headers.putIfAbsent('content-type', () => 'application/json');
     }
-    final response = await _dio.request<List<int>>(
-      url,
-      data: data,
-      options: Options(
+    // B398: per-source custom headers ride engine-internal
+    // requests too (search/detail/chapter fetches, not
+    // just page images). The envelope's sourceKey is the
+    // manifest key; custom headers are stored under the
+    // source id (js:<jsKey>) — forEngineKey bridges both.
+    // Custom wins over a same-named explicit source header;
+    // other explicit headers survive untouched.
+    final withCustom = MangaSourceHeaders.mergeCustomHeaders(
+      headers,
+      MangaSourceHeaders.forEngineKey(envelope['sourceKey']?.toString()),
+    );
+    headers
+      ..clear()
+      ..addAll(withCustom);
+    // B398: browser-like defaults when the source set
+    // neither. Dio's stock 'Dart/3.x (dart:io)' user agent
+    // and a missing Referer are exactly what several
+    // source sites (hitomi's ltn index host among them)
+    // answer with 403, which the source then reports as
+    // its own opaque fetch failure. An explicit source
+    // header always wins.
+    bool hasHeader(String name) =>
+        headers.keys.any((k) => k.toLowerCase() == name);
+    if (!hasHeader('user-agent')) {
+      headers['User-Agent'] =
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+    }
+    if (!hasHeader('referer')) {
+      final uri = Uri.tryParse(url);
+      if (uri != null && uri.host.isNotEmpty && const {'https','http'}.contains(uri.scheme)) {
+        headers['Referer'] = '${uri.origin}/';
+      }
+    }
+    try {
+      return await MangaHttp.request(
+        _dio,
+        url,
         method: method,
         headers: headers,
-        responseType: ResponseType.bytes,
-        validateStatus: (_) => true,
-        followRedirects: true,
-        maxRedirects: 5,
-      ),
-    );
-    final replyHeaders = <String, dynamic>{};
-    response.headers.forEach((name, values) {
-      replyHeaders[name] = name.toLowerCase() == 'set-cookie'
-          ? values
-          : values.join(', ');
-    });
-    final bytes = response.data ?? const <int>[];
-    return {
-      'status': response.statusCode ?? 0,
-      'headers': replyHeaders,
-      'body': wantBytes ? '' : utf8.decode(bytes, allowMalformed: true),
-      'bodyB64': wantBytes ? base64Encode(bytes) : null,
-    };
+        data: data,
+        source: envelope['sourceKey']?.toString() ?? '',
+        bytes: wantBytes,
+        binaryKey: 'bodyB64',
+        cache: payload['cache'] != false && envelope['sourceKey'] != null,
+        retry: payload['retry'] != false,
+      );
+    } on DioException catch (e) {
+      // B398: a transport failure used to escape _http,
+      // land in _handleNative's catch-all, and come back
+      // to JS as a plain {error: ...} object — which the
+      // bundle normalized into a status-0 empty response.
+      // Sources then threw their own 'failed fetch:
+      // undefined' (reading statusText off that shape)
+      // and the real cause was lost. The bootstrap now
+      // rethrows {error} replies as real Errors; keep the
+      // message specific here.
+      return {'error': '网络请求失败: ${e.message ?? e.type} ($url)'};
+    }
   }
 }
 
@@ -775,9 +815,21 @@ globalThis.__mangakitHost = {
       .then(function () { return true; });
   },
   http: {
+    managed: true,
     request: function (env) {
       return __mkNative('http', 'request', JSON.stringify(env))
-        .then(function (s) { return JSON.parse(s); });
+        .then(function (s) {
+          var v = JSON.parse(s);
+          // B398: {error} is a transport failure, not a
+          // response. Throw it as a real Error so the
+          // framework wraps it with its code instead of
+          // normalizing it into a status-0 empty body
+          // (the 'failed fetch: undefined' shape).
+          if (v && typeof v === 'object' && v.error) {
+            throw new Error(String(v.error));
+          }
+          return v;
+        });
     }
   },
   store: {
@@ -834,6 +886,685 @@ globalThis.__mangakitHost = {
     }
   }
 };
+
+// ---- B398 source compat layer --------------------------------
+// The framework bundle installs its own fetch / Network /
+// HtmlDocument globals at every registerSource (its
+// _installGlobals), and those shapes are thinner than what
+// Venera-format sources read on a real device:
+//   * bundle fetch: no statusText (hitomi's popular load
+//     throws 'failed fetch: ' + res.statusText, i.e.
+//     'failed fetch: undefined'), headers with only .get,
+//     no clone()/body/redirected, a Request-object input
+//     stringifies to '[object Object]', and arrayBuffer()
+//     re-requests the URL a second time.
+//   * bundle Network.fetchBytes takes (url, headers) and
+//     returns a bare ArrayBuffer; the Venera contract is
+//     fetchBytes(method, url, headers, data) ->
+//     {status, headers, body}. A Venera-style call fed
+//     'GET' to the bundle as the URL.
+//   * bundle HtmlDocument querySelector returns null on a
+//     miss and its elements lack getAttribute/tagName/id/
+//     parent; mxs reads .attributes straight off a missed
+//     querySelector and dies 'cannot read property
+//     attributes of null'.
+// The bundle itself is a shipped asset this layer cannot
+// edit, so the three globals are intercepted with
+// defineProperty setters installed BEFORE the bundle
+// evaluates: whatever the bundle assigns gets wrapped.
+// fetch is implemented directly over the native http
+// channel (bytes:true, one request, true bytes) instead
+// of delegating to the bundle shim, whose closure hides
+// the response headers/statusText this layer must expose.
+// Trade-off, stated plainly: fetch() calls bypass the
+// bundle's 5s GET cache / request gate / verification
+// wall flow; cookies are attached and persisted here so
+// sessions still work. Network.* keeps the bundle path.
+
+function __mkUtf8Encode(str) {
+  var out = [];
+  str = String(str);
+  for (var i = 0; i < str.length; i++) {
+    var c = str.charCodeAt(i);
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+      var c2 = str.charCodeAt(++i);
+      var cp = 0x10000 + ((c & 0x3ff) << 10) + (c2 & 0x3ff);
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f),
+          0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f),
+          0x80 | (c & 0x3f));
+    }
+  }
+  return new Uint8Array(out);
+}
+function __mkUtf8Decode(bytes) {
+  var out = '';
+  var i = 0;
+  while (i < bytes.length) {
+    var b = bytes[i];
+    var cp;
+    if (b < 0x80) { cp = b; i += 1; }
+    else if ((b & 0xe0) === 0xc0 && i + 1 < bytes.length) {
+      cp = ((b & 0x1f) << 6) | (bytes[i + 1] & 0x3f); i += 2;
+    } else if ((b & 0xf0) === 0xe0 && i + 2 < bytes.length) {
+      cp = ((b & 0x0f) << 12) | ((bytes[i + 1] & 0x3f) << 6) |
+          (bytes[i + 2] & 0x3f); i += 3;
+    } else if ((b & 0xf8) === 0xf0 && i + 3 < bytes.length) {
+      cp = ((b & 0x07) << 18) | ((bytes[i + 1] & 0x3f) << 12) |
+          ((bytes[i + 2] & 0x3f) << 6) | (bytes[i + 3] & 0x3f); i += 4;
+    } else { cp = 0xfffd; i += 1; }
+    if (cp > 0xffff) {
+      cp -= 0x10000;
+      out += String.fromCharCode(0xd800 + (cp >> 10),
+          0xdc00 + (cp & 0x3ff));
+    } else {
+      out += String.fromCharCode(cp);
+    }
+  }
+  return out;
+}
+var __mkB64 =
+    'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+function __mkB64Encode(bytes) {
+  var out = '';
+  for (var i = 0; i < bytes.length; i += 3) {
+    var a = bytes[i];
+    var b = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    var c = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    var n = (a << 16) | (b << 8) | c;
+    out += __mkB64[(n >> 18) & 63] + __mkB64[(n >> 12) & 63] +
+        (i + 1 < bytes.length ? __mkB64[(n >> 6) & 63] : '=') +
+        (i + 2 < bytes.length ? __mkB64[n & 63] : '=');
+  }
+  return out;
+}
+function __mkB64Decode(str) {
+  var clean = String(str || '').replace(/[^A-Za-z0-9+/=]/g, '');
+  var out = [];
+  for (var i = 0; i < clean.length; i += 4) {
+    var a = __mkB64.indexOf(clean[i]);
+    var b = __mkB64.indexOf(clean[i + 1]);
+    var c = clean[i + 2] === '=' ? 0 : __mkB64.indexOf(clean[i + 2]);
+    var d = clean[i + 3] === '=' ? 0 : __mkB64.indexOf(clean[i + 3]);
+    var n = (a << 18) | (b << 12) | (c << 6) | d;
+    out.push((n >> 16) & 0xff);
+    if (clean[i + 2] !== '=') out.push((n >> 8) & 0xff);
+    if (clean[i + 3] !== '=') out.push(n & 0xff);
+  }
+  return new Uint8Array(out);
+}
+function __mkBytesOf(v) {
+  if (v === null || v === undefined) return new Uint8Array(0);
+  if (typeof v === 'string') return __mkUtf8Encode(v);
+  if (v instanceof Uint8Array) return v;
+  if (v instanceof ArrayBuffer) return new Uint8Array(v);
+  if (ArrayBuffer.isView && ArrayBuffer.isView(v)) {
+    return new Uint8Array(v.buffer, v.byteOffset, v.byteLength);
+  }
+  if (Array.isArray(v)) return new Uint8Array(v);
+  return __mkUtf8Encode(String(v));
+}
+
+class __MkHeaders {
+  constructor(init) {
+    this._map = {};
+    if (!init) return;
+    if (Array.isArray(init)) {
+      var self = this;
+      init.forEach(function (p) {
+        if (p && p.length >= 2) self.append(p[0], p[1]);
+      });
+    } else if (typeof init.forEach === 'function' &&
+        typeof init.get === 'function') {
+      var self2 = this;
+      init.forEach(function (v, k) { self2.append(k, v); });
+    } else if (typeof init === 'object') {
+      var self3 = this;
+      Object.keys(init).forEach(function (k) {
+        self3.append(k, init[k]);
+      });
+    }
+  }
+  append(name, value) {
+    var key = String(name).toLowerCase();
+    var v = String(value);
+    if (this._map[key]) this._map[key].value += ', ' + v;
+    else this._map[key] = {name: String(name), value: v};
+    // Plain-property access (res.headers['content-type'])
+    // is not fetch-spec, but sources written against
+    // Network-style plain header objects read it anyway.
+    this[key] = this._map[key].value;
+  }
+  set(name, value) {
+    var key = String(name).toLowerCase();
+    this._map[key] = {name: String(name), value: String(value)};
+    this[key] = String(value);
+  }
+  get(name) {
+    var e = this._map[String(name).toLowerCase()];
+    return e ? e.value : null;
+  }
+  has(name) {
+    return String(name).toLowerCase() in this._map;
+  }
+  delete(name) {
+    var key = String(name).toLowerCase();
+    delete this._map[key];
+    delete this[key];
+  }
+  forEach(fn) {
+    var self = this;
+    Object.keys(this._map).forEach(function (k) {
+      fn(self._map[k].value, k, self);
+    });
+  }
+  entries() {
+    var self = this;
+    return Object.keys(this._map).map(function (k) {
+      return [k, self._map[k].value];
+    })[Symbol.iterator]();
+  }
+  keys() { return Object.keys(this._map)[Symbol.iterator](); }
+  values() {
+    var self = this;
+    return Object.keys(this._map).map(function (k) {
+      return self._map[k].value;
+    })[Symbol.iterator]();
+  }
+  [Symbol.iterator]() { return this.entries(); }
+  // Plain-object view for Network-style consumers.
+  __mkPlain() {
+    var out = {};
+    var self = this;
+    Object.keys(this._map).forEach(function (k) {
+      out[k] = self._map[k].value;
+    });
+    return out;
+  }
+}
+if (typeof Headers === 'undefined') globalThis.Headers = __MkHeaders;
+
+var __mkStatusText = {
+  200: 'OK', 201: 'Created', 202: 'Accepted',
+  204: 'No Content', 206: 'Partial Content',
+  301: 'Moved Permanently', 302: 'Found',
+  303: 'See Other', 304: 'Not Modified',
+  307: 'Temporary Redirect', 308: 'Permanent Redirect',
+  400: 'Bad Request', 401: 'Unauthorized',
+  403: 'Forbidden', 404: 'Not Found',
+  405: 'Method Not Allowed', 408: 'Request Timeout',
+  409: 'Conflict', 410: 'Gone', 418: "I'm a teapot",
+  429: 'Too Many Requests', 500: 'Internal Server Error',
+  501: 'Not Implemented', 502: 'Bad Gateway',
+  503: 'Service Unavailable', 504: 'Gateway Timeout',
+};
+
+function __mkMakeResponse(parts) {
+  var bytes = parts.bytes || new Uint8Array(0);
+  var status = parts.status || 0;
+  var res = {
+    ok: status >= 200 && status < 300,
+    status: status,
+    statusText: parts.statusText ||
+        __mkStatusText[status] || (status ? 'HTTP ' + status : ''),
+    url: parts.url || '',
+    redirected: !!parts.redirected,
+    type: 'default',
+    headers: parts.headers instanceof __MkHeaders
+        ? parts.headers : new __MkHeaders(parts.headers || {}),
+    // No readable-stream body in this host; body stays
+    // null (spec shape for "no stream") and the buffered
+    // readers below are the real surface. Reads are
+    // repeatable (no bodyUsed lock): sources routinely
+    // call text() then json() on the same response.
+    body: null,
+    bodyUsed: false,
+    text: async function () {
+      res.bodyUsed = true;
+      return __mangaDecode(bytes, res.headers.get('content-type'));
+    },
+    json: async function () {
+      res.bodyUsed = true;
+      return JSON.parse(await res.text());
+    },
+    arrayBuffer: async function () {
+      res.bodyUsed = true;
+      // True response bytes (single bytes-channel
+      // request), copied so callers cannot mutate the
+      // clone-shared buffer.
+      return bytes.slice().buffer;
+    },
+    blob: async function () {
+      res.bodyUsed = true;
+      var type = res.headers.get('content-type') || '';
+      return {
+        size: bytes.length,
+        type: type,
+        arrayBuffer: async function () { return bytes.slice().buffer; },
+        text: async function () { return __mkUtf8Decode(bytes); },
+      };
+    },
+    clone: function () {
+      return __mkMakeResponse({
+        status: status,
+        statusText: res.statusText,
+        url: res.url,
+        redirected: res.redirected,
+        headers: res.headers.__mkPlain(),
+        bytes: bytes,
+      });
+    },
+  };
+  return res;
+}
+
+function __mkNormalizeFetchArgs(input, init) {
+  init = init || {};
+  var url = '';
+  var method = 'GET';
+  var headers = {};
+  var body = null;
+  if (typeof input === 'string') {
+    url = input;
+  } else if (input && typeof input === 'object') {
+    // Request object (ours or a source-built lookalike)
+    // or a URL instance.
+    url = String(input.url || input.href || '');
+    if (input.method) method = String(input.method);
+    if (input.headers) headers = input.headers;
+    if (input._body !== undefined) body = input._body;
+    else if (input.body !== undefined &&
+        typeof input.body === 'string') body = input.body;
+  }
+  if (init.method) method = String(init.method);
+  if (init.headers !== undefined) headers = init.headers;
+  if (init.body !== undefined) body = init.body;
+  var plainHeaders = new __MkHeaders(headers).__mkPlain();
+  var data = null;
+  var dataB64 = null;
+  if (body !== null && body !== undefined) {
+    if (typeof body === 'string') {
+      data = body;
+    } else if (typeof URLSearchParams !== 'undefined' &&
+        body instanceof URLSearchParams) {
+      data = body.toString();
+      if (!new __MkHeaders(plainHeaders).has('content-type')) {
+        plainHeaders['Content-Type'] =
+            'application/x-www-form-urlencoded;charset=UTF-8';
+      }
+    } else if (body instanceof ArrayBuffer ||
+        (ArrayBuffer.isView && ArrayBuffer.isView(body)) ||
+        Array.isArray(body)) {
+      dataB64 = __mkB64Encode(__mkBytesOf(body));
+    } else if (typeof body === 'object' &&
+        typeof body.entries === 'function' &&
+        typeof body.append === 'function') {
+      // FormData-shaped: multipart encoding is not
+      // available in this host; fail loudly instead of
+      // sending a stringified object as the body.
+      throw new Error('fetch: FormData body is not supported by this host');
+    } else if (typeof body === 'object') {
+      data = JSON.stringify(body);
+      if (!new __MkHeaders(plainHeaders).has('content-type')) {
+        plainHeaders['Content-Type'] = 'application/json';
+      }
+    } else {
+      data = String(body);
+    }
+  }
+  return {
+    url: url,
+    method: method.toUpperCase(),
+    headers: plainHeaders,
+    data: data,
+    dataB64: dataB64,
+    retry: init.retry ?? input?.retry,
+  };
+}
+
+async function __mkCompatFetch(input, init) {
+  var args = __mkNormalizeFetchArgs(input, init);
+  if (!args.url) {
+    throw new TypeError('fetch: no URL (input was ' +
+        (input === null ? 'null' : typeof input) + ')');
+  }
+  var headers = args.headers;
+  // Cookie attach/persist, mirroring the bundle's
+  // HttpClient: the host jar owns cookies.
+  try {
+    var cookieReply = JSON.parse(await __mkNative(
+        'cookies', 'get',
+        JSON.stringify({payload: {url: args.url}})));
+    var cookie = cookieReply && cookieReply.value;
+    if (cookie && !new __MkHeaders(headers).has('cookie')) {
+      headers['Cookie'] = cookie;
+    }
+  } catch (e) { /* cookieless is legal */ }
+  var reply;
+  try {
+    reply = JSON.parse(await __mkNative(
+        'http', 'request',
+        JSON.stringify({payload: {
+          method: args.method,
+          url: args.url,
+          headers: headers,
+          data: args.data,
+          dataB64: args.dataB64,
+          bytes: true,
+          retry: args.retry !== false,
+        }})));
+  } catch (e) {
+    // A real Error with the cause, never a bare
+    // undefined/string rejection.
+    throw new Error('fetch failed for ' + args.url + ': ' +
+        (e && e.message ? e.message : String(e)));
+  }
+  if (!reply || typeof reply !== 'object') {
+    throw new Error('fetch failed for ' + args.url +
+        ': host returned no response');
+  }
+  if (reply.error) {
+    throw new Error('fetch failed for ' + args.url + ': ' +
+        String(reply.error));
+  }
+  var replyHeaders = reply.headers || {};
+  var setCookie = null;
+  Object.keys(replyHeaders).forEach(function (k) {
+    if (k.toLowerCase() === 'set-cookie') setCookie = replyHeaders[k];
+  });
+  if (setCookie) {
+    try {
+      await __mkNative('cookies', 'set', JSON.stringify({payload: {
+        url: args.url,
+        cookies: Array.isArray(setCookie) ? setCookie : [setCookie],
+      }}));
+    } catch (e) { /* jar write is best-effort */ }
+  }
+  var bytes = typeof reply.bodyB64 === 'string' && reply.bodyB64
+      ? __mkB64Decode(reply.bodyB64)
+      : __mkUtf8Encode(reply.body || '');
+  var finalUrl = reply.url || args.url;
+  return __mkMakeResponse({
+    status: typeof reply.status === 'number' ? reply.status : 0,
+    statusText: reply.statusText || '',
+    url: finalUrl,
+    redirected: finalUrl !== args.url,
+    headers: replyHeaders,
+    bytes: bytes,
+  });
+}
+
+if (typeof Request === 'undefined') {
+  globalThis.Request = class {
+    constructor(input, init) {
+      var args = __mkNormalizeFetchArgs(input, init);
+      this.url = args.url;
+      this.method = args.method;
+      this.retry = args.retry;
+      this.headers = new __MkHeaders(args.headers);
+      this._body = init && init.body !== undefined ? init.body
+          : (input && typeof input === 'object' ? input._body : null);
+      this.body = typeof this._body === 'string' ? this._body : null;
+    }
+    async text() {
+      return typeof this._body === 'string' ? this._body : '';
+    }
+    async json() { return JSON.parse(await this.text()); }
+    async arrayBuffer() { return __mkBytesOf(this._body).slice().buffer; }
+    clone() {
+      return new globalThis.Request(this.url, {
+        method: this.method,
+        headers: this.headers.__mkPlain(),
+        retry: this.retry,
+        body: this._body,
+      });
+    }
+  };
+}
+if (typeof Response === 'undefined') {
+  globalThis.Response = class {
+    constructor(body, init) {
+      init = init || {};
+      var res = __mkMakeResponse({
+        status: init.status === undefined ? 200 : init.status,
+        statusText: init.statusText || '',
+        url: init.url || '',
+        headers: init.headers || {},
+        bytes: body === null || body === undefined
+            ? new Uint8Array(0) : __mkBytesOf(body),
+      });
+      Object.assign(this, res);
+    }
+    static json(data, init) {
+      init = init || {};
+      var headers = new __MkHeaders(init.headers || {});
+      if (!headers.has('content-type')) {
+        headers.set('content-type', 'application/json');
+      }
+      return new globalThis.Response(JSON.stringify(data), {
+        status: init.status,
+        statusText: init.statusText,
+        headers: headers.__mkPlain(),
+      });
+    }
+  };
+}
+
+// Empty-element sentinel: a missed querySelector /
+// getElementById resolves to this instead of null, so a
+// source reading .attributes / .text / .children off a
+// miss degrades to empty values instead of dying with
+// 'cannot read property attributes of null' (mxs). It is
+// marked __anikumoEmptyElement so the miss stays
+// distinguishable — this tolerates the read, it does not
+// pretend the element existed.
+var __mkEmptyElement = {
+  __anikumoEmptyElement: true,
+  tagName: '',
+  localName: '',
+  id: '',
+  text: '',
+  innerHTML: '',
+  outerHTML: '',
+  classNames: [],
+  children: [],
+  childNodes: [],
+  nodes: [],
+  parent: null,
+  parentNode: null,
+  nextElementSibling: null,
+  previousElementSibling: null,
+  get attributes() { return {}; },
+  getAttribute: function () { return null; },
+  hasAttribute: function () { return false; },
+  querySelector: function () { return __mkEmptyElement; },
+  querySelectorAll: function () { return []; },
+  getElementById: function () { return __mkEmptyElement; },
+  dispose: function () {},
+};
+
+function __mkWrapAny(el) {
+  if (!el || typeof el !== 'object') return __mkEmptyElement;
+  if (el.__anikumoEmptyElement || el.__anikumoWrapped) return el;
+  return __mkWrapElement(el);
+}
+function __mkWrapElement(el) {
+  var node = el._node || el._doc || null;
+  return new Proxy(el, {
+    get: function (target, prop) {
+      if (prop === '__anikumoWrapped') return true;
+      if (prop === '__anikumoEmptyElement') return false;
+      var value = Reflect.get(target, prop, target);
+      if (prop === 'querySelector' || prop === 'getElementById' || prop === 'querySelectorAll') {
+        return function (sel) {
+          const all = prop === 'querySelectorAll';
+          const owner = typeof value === 'function' ? target : node;
+          if (owner && typeof owner[prop] === 'function' && typeof sel === 'string' && sel.trim()) {
+            try {
+              const result = owner[prop](sel);
+              return all ? Array.from(result || [], __mkWrapAny) : __mkWrapAny(result);
+            } catch (_) {}
+          }
+          return all ? [] : __mkEmptyElement;
+        };
+      }
+      if (value !== undefined) {
+        if ((prop === 'children' || prop === 'nodes') &&
+            Array.isArray(value)) {
+          return value.map(__mkWrapAny);
+        }
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      // Surface the bundle element class omits.
+      var attrs = target.attributes ||
+          (node && node.attributes) || {};
+      switch (prop) {
+        case 'attributes': return attrs;
+        case 'text': return node ? node.text : '';
+        case 'innerHTML': return node ? (node.innerHTML || '') : '';
+        case 'outerHTML': return node ? (node.outerHTML || '') : '';
+        case 'classNames':
+          return attrs['class']
+              ? String(attrs['class']).split(/\s+/).filter(Boolean) : [];
+        case 'children': case 'nodes':
+          return node && node.children
+              ? node.children.map(__mkWrapAny) : [];
+        case 'childNodes': return node ? (node.childNodes || []) : [];
+        case 'tagName': case 'localName':
+          return (node && (node.tag || node.tagName)) || '';
+        case 'id': return attrs['id'] || '';
+        case 'parent': case 'parentNode':
+          return node && node.parent && node.parent.type === 'element'
+              ? __mkWrapAny(node.parent) : null;
+        case 'nextElementSibling': case 'previousElementSibling': {
+          if (!node || !node.parent || !node.parent.children) return null;
+          var sibs = node.parent.children;
+          var idx = sibs.indexOf(node);
+          var sib = prop === 'nextElementSibling'
+              ? sibs[idx + 1] : sibs[idx - 1];
+          return sib ? __mkWrapAny(sib) : null;
+        }
+        case 'getAttribute':
+          return function (name) {
+            var key = String(name).toLowerCase();
+            var v = attrs[key];
+            if ((v === undefined || v === '') && key === 'src') {
+              var lazy = ['data-src', 'data-original',
+                'data-lazy-src', 'data-url'];
+              for (var i = 0; i < lazy.length; i++) {
+                if (attrs[lazy[i]]) { v = attrs[lazy[i]]; break; }
+              }
+            }
+            return v === undefined ? null : v;
+          };
+        case 'hasAttribute':
+          return function (name) {
+            return String(name).toLowerCase() in attrs;
+          };
+        case 'dispose': return function () {};
+        default: return undefined;
+      }
+    },
+    set: function (target, prop, value) {
+      return Reflect.set(target, prop, value, target);
+    },
+  });
+}
+function __mkWrapHtmlDocument(Orig) {
+  if (typeof Orig !== 'function' || Orig.__anikumoWrappedClass) {
+    return Orig;
+  }
+  function WrappedHtmlDocument(html) {
+    return __mkWrapAny(new Orig(html));
+  }
+  WrappedHtmlDocument.prototype = Orig.prototype;
+  WrappedHtmlDocument.__anikumoWrappedClass = true;
+  return WrappedHtmlDocument;
+}
+
+function __mkWrapNetwork(orig) {
+  if (!orig || typeof orig !== 'object' || orig.__anikumoWrapped) {
+    return orig;
+  }
+  var wrapped = {};
+  Object.keys(orig).forEach(function (k) { wrapped[k] = orig[k]; });
+  wrapped.__anikumoWrapped = true;
+  var origFetchBytes = orig.fetchBytes;
+  wrapped.fetchBytes = async function (a, b, c, d) {
+    // Venera contract: fetchBytes(method, url, headers,
+    // data) -> {status, headers, body: ArrayBuffer}.
+    // The bundle's own shape is fetchBytes(url, headers)
+    // -> ArrayBuffer; keep that working untouched.
+    if (typeof a === 'string' &&
+        /^(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)$/i.test(a) &&
+        typeof b === 'string') {
+      var res = await __mkCompatFetch(b, {
+        method: a, headers: c || {}, body: d,
+      });
+      return {
+        status: res.status,
+        statusText: res.statusText,
+        headers: res.headers.__mkPlain(),
+        body: await res.arrayBuffer(),
+      };
+    }
+    if (typeof origFetchBytes === 'function') {
+      return origFetchBytes.call(orig, a, b);
+    }
+    throw new Error('Network.fetchBytes is not available');
+  };
+  // Non-Error rejections (bare strings / undefined) from
+  // the bundle path become real Errors with a message.
+  ['get', 'post', 'sendRequest', 'put', 'delete', 'patch']
+      .forEach(function (name) {
+        if (typeof orig[name] !== 'function') return;
+        wrapped[name] = async function () {
+          try {
+            return await orig[name].apply(orig, arguments);
+          } catch (e) {
+            if (e instanceof Error) throw e;
+            throw new Error('Network.' + name + ' failed: ' +
+                (e === undefined ? 'undefined error' : String(e)));
+          }
+        };
+      });
+  return wrapped;
+}
+
+// Intercept the three globals. Installed before the
+// bundle evaluates; its register-time assignments land
+// in these setters and are wrapped. fetch starts as the
+// compat implementation so it also works before the
+// first registration.
+var __mkFetchValue = __mkCompatFetch;
+Object.defineProperty(globalThis, 'fetch', {
+  configurable: true,
+  enumerable: true,
+  get: function () { return __mkFetchValue; },
+  set: function (v) {
+    // The bundle shim is replaced, not wrapped: its
+    // closure hides headers/statusText (see header
+    // comment). A non-function assignment is ignored.
+    if (typeof v === 'function') __mkFetchValue = __mkCompatFetch;
+  },
+});
+var __mkHtmlDocumentValue = undefined;
+Object.defineProperty(globalThis, 'HtmlDocument', {
+  configurable: true,
+  enumerable: true,
+  get: function () { return __mkHtmlDocumentValue; },
+  set: function (v) { __mkHtmlDocumentValue = __mkWrapHtmlDocument(v); },
+});
+var __mkNetworkValue = undefined;
+Object.defineProperty(globalThis, 'Network', {
+  configurable: true,
+  enumerable: true,
+  get: function () { return __mkNetworkValue; },
+  set: function (v) { __mkNetworkValue = __mkWrapNetwork(v); },
+});
 ''';
 
 /// Batch 253: spawn payload for the MangaKit engine
@@ -891,6 +1622,8 @@ void _mangakitIsolateMain(_MkInit init) async {
       '__mkImageSync',
       (dynamic payload) => mangakitImageOpSync(payload?.toString() ?? ''),
     ]);
+    bindMangaWeb(setter);
+    qjs.evaluate(mangaWebScript);
     qjs.evaluate(init.bootstrapJs);
     qjs.evaluate(init.bundle);
   } catch (e) {

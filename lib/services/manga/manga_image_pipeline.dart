@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -8,53 +7,28 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/download/rate_limiter.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
+import 'package:anikumo/services/manga/manga_http.dart';
+import 'package:anikumo/services/manga/manga_load_governor.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 
-/// Batch 102: the manga zone's image pipeline additions —
-/// a concurrency gate for cover downloads and the byte
-/// transform path for sources whose image hooks carry an
-/// `onResponse` (encrypted-image sources, batch 88's known
-/// gap).
-
-/// A FIFO counting semaphore bounding how many manga image
-/// downloads run at once.
-class MangaImageGate {
-  MangaImageGate({this.maxConcurrent = 8});
-
-  final int maxConcurrent;
-  int _running = 0;
-  final Queue<Completer<void>> _waiters = Queue<Completer<void>>();
-
-  int get running => _running;
-  int get waiting => _waiters.length;
-
-  Future<T> run<T>(Future<T> Function() task) async {
-    if (_running >= maxConcurrent) {
-      final completer = Completer<void>();
-      _waiters.add(completer);
-      await completer.future;
-      // The finishing task handed its slot over directly:
-      // _running already counts this task.
-    } else {
-      _running++;
-    }
-    try {
-      return await task();
-    } finally {
-      if (_waiters.isNotEmpty) {
-        _waiters.removeFirst().complete();
-      } else {
-        _running--;
-      }
-    }
-  }
-}
+export 'package:anikumo/services/manga/manga_http.dart' show MangaImageGate;
+export 'package:anikumo/services/manga/manga_load_governor.dart'
+    show MangaImagePriority;
 
 /// The one gate shared by cover downloads and transformed
 /// image fetches: a grid refresh must never open dozens of
 /// sockets at once (the batch-100 lesson, applied to images).
 final MangaImageGate mangaImageGate = MangaImageGate();
+
+/// B403: the shared prioritized image queue —
+/// visible page > prefetch > cover > download, with aging
+/// so downloads cannot starve. All pipeline downloads
+/// (spec pages, covers via the file service, downloads)
+/// pass through here instead of the FIFO gate.
+final MangaPriorityGate mangaImagePriorityGate =
+    MangaPriorityGate(maxConcurrent: 8);
 
 class _BufferedImageResponse implements FileServiceResponse {
   _BufferedImageResponse(this._inner, this._bytes);
@@ -93,26 +67,45 @@ class _BufferedImageResponse implements FileServiceResponse {
 /// manager raises for those itself). [gated] keeps the
 /// cover store's existing concurrency gate.
 class MangaImageFileService extends FileService {
-  MangaImageFileService({this.gated = false});
+  MangaImageFileService({
+    this.gated = false,
+    this.priority = MangaImagePriority.cover,
+  });
 
   final bool gated;
+
+  /// B403: queue priority for this store's downloads
+  /// (page store = visible, cover store = cover).
+  final MangaImagePriority priority;
   final FileService _inner = HttpFileService();
 
   @override
   Future<FileServiceResponse> get(
     String url, {
     Map<String, String>? headers,
-  }) async {
-    final response = gated
-        ? await mangaImageGate.run(() => _inner.get(url, headers: headers))
-        : await _inner.get(url, headers: headers);
+  }) {
+    Future<FileServiceResponse> fetch() => _download(url, headers);
+    return mangaRetry(
+      () => gated
+          ? mangaImagePriorityGate.run(
+              fetch,
+              priority: priority,
+            )
+          : fetch(),
+      status: (response) => response.statusCode,
+      discard: (response) => response.content.listen(null).cancel(),
+    );
+  }
+
+  Future<FileServiceResponse> _download(
+    String url,
+    Map<String, String>? headers,
+  ) async {
+    final response = await _inner.get(url, headers: headers);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       return response;
     }
-    final bytes = <int>[];
-    await for (final chunk in response.content) {
-      bytes.addAll(chunk);
-    }
+    final bytes = await readMangaBytes(response.content);
     if (!looksLikeImageBytes(bytes)) {
       throw HttpExceptionWithStatus(
         response.statusCode,
@@ -158,7 +151,7 @@ final Dio _imageDio = Dio(
     headers: const {
       'User-Agent':
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-              '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     },
   ),
 );
@@ -169,15 +162,11 @@ final Dio _imageDio = Dio(
 /// ask for (sources that need the chapter page itself as
 /// Referer set it in their image headers, as before).
 Map<String, String> _specHeaders(MangaImageLoadSpec spec) {
-  final hasReferer =
-      spec.headers.keys.any((k) => k.toLowerCase() == 'referer');
+  final hasReferer = spec.headers.keys.any((k) => k.toLowerCase() == 'referer');
   if (hasReferer) return spec.headers;
-  final uri = Uri.tryParse(spec.url);
-  if (uri == null || uri.host.isEmpty) return spec.headers;
-  return {
-    'Referer': '${uri.scheme}://${uri.host}/',
-    ...spec.headers,
-  };
+  final referer = MangaSourceHeaders.imageReferer(spec.url);
+  if (referer == null) return spec.headers;
+  return {'Referer': referer, ...spec.headers};
 }
 
 String _extensionOf(String url) {
@@ -185,8 +174,7 @@ String _extensionOf(String url) {
   final dot = path.lastIndexOf('.');
   if (dot >= 0 && dot > path.lastIndexOf('/')) {
     final ext = path.substring(dot + 1).toLowerCase();
-    if (const {'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'}
-        .contains(ext)) {
+    if (const {'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'}.contains(ext)) {
       return ext;
     }
   }
@@ -220,8 +208,7 @@ class MangaImageLoadSpec {
   /// until the entry expired.
   final String? cacheKeySuffix;
 
-  String get cacheKey =>
-      cacheKeySuffix == null ? url : '$url#$cacheKeySuffix';
+  String get cacheKey => cacheKeySuffix == null ? url : '$url#$cacheKeySuffix';
 }
 
 /// Batch 112: whether [bytes] carry a real image format's
@@ -271,6 +258,7 @@ Future<Uint8List> loadProcessedImageBytes({
   required CacheManager? cacheManager,
   required MangaImageLoadSpec spec,
   int depth = 0,
+  MangaImagePriority priority = MangaImagePriority.visible,
 }) async {
   // Batch 104: [cacheManager] is nullable — chapter
   // downloads pass null because they persist the processed
@@ -281,9 +269,9 @@ Future<Uint8List> loadProcessedImageBytes({
     if (store != null) {
       final cached = await store.getFileFromCache(spec.cacheKey);
       if (cached != null) {
-        final cachedBytes = await cached.file.readAsBytes();
-        if (looksLikeImageBytes(cachedBytes)) {
-          return cachedBytes;
+        if (await cached.file.length() <= mangaImageByteLimit) {
+          final cachedBytes = await cached.file.readAsBytes();
+          if (looksLikeImageBytes(cachedBytes)) return cachedBytes;
         }
         // Batch 112: a poisoned entry (non-image bytes
         // cached by an earlier version or a bad fetch) —
@@ -292,43 +280,25 @@ Future<Uint8List> loadProcessedImageBytes({
         await store.removeFile(spec.cacheKey);
       }
     }
-    final raw = await mangaImageGate.run(() async {
-      if (store == null) {
-        // Batch 282 (#26): chapter downloads (the
-        // cacheManager == null callers) fetch through a
-        // stream so the shared download rate limiter
-        // can pace the transfer; the reader path keeps
-        // its whole-bytes fetch untouched.
-        final response = await _imageDio.get<ResponseBody>(
-          spec.url,
-          options: Options(
-            headers: _specHeaders(spec),
-            responseType: ResponseType.stream,
-            validateStatus: (status) =>
-                status != null && status >= 200 && status < 300,
-          ),
-        );
-        final bytes = <int>[];
-        await for (final chunk
-            in DownloadRateLimiter.throttle(response.data!.stream)) {
-          bytes.addAll(chunk);
-        }
-        return bytes;
-      }
-      final response = await _imageDio.get<List<int>>(
+    final raw = await mangaRetry(() => mangaImagePriorityGate.run(() async {
+      final response = await _imageDio.get<ResponseBody>(
         spec.url,
         options: Options(
           headers: _specHeaders(spec),
-          responseType: ResponseType.bytes,
+          responseType: ResponseType.stream,
+          receiveDataWhenStatusError: false,
           validateStatus: (status) =>
               status != null && status >= 200 && status < 300,
         ),
       );
-      return response.data ?? const <int>[];
-    });
+      final stream = response.data!.stream;
+      return readMangaBytes(
+        store == null ? DownloadRateLimiter.throttle(stream) : stream,
+      );
+    }, priority: priority));
     final process = spec.process;
     if (process == null) {
-      final bytes = Uint8List.fromList(raw);
+      final bytes = raw;
       // Batch 112: never cache non-image bytes. With a
       // fallback available, garbage counts as a failed
       // load so the rescue runs; without one, return the
@@ -358,13 +328,15 @@ Future<Uint8List> loadProcessedImageBytes({
       // (Still uncached, per the batch-103 contract: a
       // declined transform is retried next view, never
       // pinned.)
-      final rawBytes = Uint8List.fromList(raw);
-      if (!looksLikeImageBytes(rawBytes) && spec.fallback != null) {
+      if (!looksLikeImageBytes(raw) && spec.fallback != null) {
         throw const FormatException('image bytes invalid');
       }
-      return rawBytes;
+      return raw;
     }
-    final bytes = Uint8List.fromList(processed);
+    if (processed.length > mangaImageByteLimit) {
+      throw const FormatException('Processed image exceeds manga byte limit');
+    }
+    final bytes = processed is Uint8List ? processed : Uint8List.fromList(processed);
     // Batch 112: a transform that yields non-image bytes
     // failed, whatever it returned — run the fallback
     // chain (or surface the error) instead of caching
@@ -389,6 +361,7 @@ Future<Uint8List> loadProcessedImageBytes({
           cacheManager: cacheManager,
           spec: next,
           depth: depth + 1,
+          priority: priority,
         );
       }
     }
@@ -404,9 +377,11 @@ Future<Uint8List> loadTransformedImageBytes({
   required String url,
   required Map<String, String> headers,
   required MangaByteTransform transform,
+  MangaImagePriority priority = MangaImagePriority.cover,
 }) {
   return loadProcessedImageBytes(
     cacheManager: cacheManager,
+    priority: priority,
     spec: MangaImageLoadSpec(
       url: url,
       headers: headers,
@@ -430,6 +405,7 @@ void prefetchTransformedImage({
       url: url,
       headers: headers,
       transform: transform,
+      priority: MangaImagePriority.prefetch,
     ).catchError((_) => Uint8List(0)),
   );
 }
@@ -442,8 +418,28 @@ void prefetchProcessedImage({
   required MangaImageLoadSpec spec,
 }) {
   unawaited(
-    loadProcessedImageBytes(cacheManager: cacheManager, spec: spec)
-        .catchError((_) => Uint8List(0)),
+    loadProcessedImageBytes(
+      cacheManager: cacheManager,
+      spec: spec,
+      priority: MangaImagePriority.prefetch,
+    ).catchError((_) => Uint8List(0)),
+  );
+}
+
+/// B404: warm one plain page file into [cacheManager] at
+/// PREFETCH priority. The page store's file service is
+/// visible-priority (correct for on-screen pages), so a
+/// bare getSingleFile warm-up queued as visible and
+/// competed with the page being read; gating the warm-up
+/// at prefetch first lets visible pages jump ahead of it.
+Future<void> warmMangaPageFile({
+  required CacheManager cacheManager,
+  required String url,
+  Map<String, String>? headers,
+}) {
+  return mangaImagePriorityGate.run(
+    () => cacheManager.getSingleFile(url, headers: headers),
+    priority: MangaImagePriority.prefetch,
   );
 }
 
@@ -491,8 +487,14 @@ MangaImageLoadSpec? mangaPageLoadSpec({
   }
   final fallbackOf = page.fallbackOf;
   return MangaImageLoadSpec(
-    url: page.url,
-    headers: page.headers,
+    url: MangaSourceHeaders.normalizeUrl(page.url),
+    // B398-C: spec/download loads get the same custom +
+    // cookie + default headers as the reader path.
+    headers: MangaSourceHeaders.merge(
+      sourceId: manga.source,
+      url: page.url,
+      declared: page.headers,
+    ),
     process: process,
     cacheKeySuffix: (page.transformOf == null && page.modifyCode == null)
         ? null
@@ -538,12 +540,12 @@ MangaByteTransform? pageTransformCallback({
   final source = MangaSources.byId(manga.source);
   if (source is! JsBackedMangaSource) return null;
   return (raw) => source.transformImageBytes(
-        mode: 'image',
-        originalUrl: original,
-        id: manga.id,
-        ep: chapter.id,
-        raw: raw,
-      );
+    mode: 'image',
+    originalUrl: original,
+    id: manga.id,
+    ep: chapter.id,
+    raw: raw,
+  );
 }
 
 /// The transform callback for an item's cover, or null under
@@ -554,8 +556,8 @@ MangaByteTransform? coverTransformCallback(MangaItem item) {
   final source = MangaSources.byId(item.source);
   if (source is! JsBackedMangaSource) return null;
   return (raw) => source.transformImageBytes(
-        mode: 'thumb',
-        originalUrl: original,
-        raw: raw,
-      );
+    mode: 'thumb',
+    originalUrl: original,
+    raw: raw,
+  );
 }

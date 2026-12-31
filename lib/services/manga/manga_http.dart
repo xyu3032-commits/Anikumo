@@ -1,0 +1,309 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+
+import 'package:anikumo/services/manga/manga_engine_extras.dart';
+import 'package:anikumo/services/manga/manga_load_governor.dart';
+import 'package:anikumo/services/manga/manga_source_shape.dart';
+import 'package:anikumo/services/storage/storage.dart';
+
+import 'js/gbk_table.dart';
+
+class MangaImageGate {
+  MangaImageGate({this.maxConcurrent = 8}) : assert(maxConcurrent > 0);
+  int maxConcurrent;
+  int _running = 0;
+  final _waiters = Queue<Completer<void>>();
+  int get running => _running;
+  int get waiting => _waiters.length;
+
+  Future<T> run<T>(Future<T> Function() task) async {
+    if (_running >= maxConcurrent) {
+      final waiter = Completer<void>();
+      _waiters.add(waiter);
+      await waiter.future;
+    } else {
+      _running++;
+    }
+    try {
+      return await task();
+    } finally {
+      if (_waiters.isNotEmpty) {
+        _waiters.removeFirst().complete();
+      } else {
+        _running--;
+      }
+    }
+  }
+}
+
+const mangaImageByteLimit = 24 * 1024 * 1024;
+const _transient = {408, 429, 500, 502, 503, 504};
+
+Future<T> mangaRetry<T>(Future<T> Function() send, {
+  bool safe = true,
+  int? Function(T)? status,
+  Future<void> Function(T)? discard,
+}) async {
+  for (var attempt = 0; ; attempt++) {
+    if (!safe || attempt == 2) return send();
+    try {
+      final result = await send();
+      if (!_transient.contains(status?.call(result))) return result;
+      await discard?.call(result);
+    } on DioException catch (error) {
+      if (!_transient.contains(error.response?.statusCode) && !const {
+        DioExceptionType.connectionError, DioExceptionType.connectionTimeout,
+        DioExceptionType.receiveTimeout, DioExceptionType.sendTimeout,
+      }.contains(error.type)) {
+        rethrow;
+      }
+    } on SocketException {
+      if (!safe) rethrow;
+    } on TimeoutException {
+      if (!safe) rethrow;
+    }
+    await Future<void>.delayed(Duration(milliseconds: 200 << attempt));
+  }
+}
+
+Future<Uint8List> readMangaBytes(Stream<List<int>> chunks, {
+  int limit = mangaImageByteLimit,
+}) async {
+  final buffer = BytesBuilder(copy: false);
+  await for (final chunk in chunks.timeout(const Duration(seconds: 30))) {
+    if (buffer.length + chunk.length > limit) {
+      throw const FormatException('Response exceeds manga byte limit');
+    }
+    buffer.add(chunk);
+  }
+  return buffer.takeBytes();
+}
+
+String decodeMangaText(Uint8List bytes, String contentType) {
+  if (bytes.length >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191) {
+    return utf8.decode(bytes, allowMalformed: true);
+  }
+  final prefix = latin1.decode(bytes.take(1024).toList());
+  final charset = RegExp(r'''(?:charset|encoding)\s*=\s*["']?([a-z0-9_-]+)''',
+    caseSensitive: false).firstMatch('$contentType\n$prefix')?.group(1)?.toLowerCase();
+  final bom = bytes.length < 2 ? 0 : (bytes.first << 8) + bytes[1];
+  if (bom == 0xfffe || bom == 0xfeff || charset?.startsWith('utf-16') == true) {
+    final order = bom == 0xfeff || (bom != 0xfffe && charset == 'utf-16be')
+        ? Endian.big : Endian.little;
+    final data = ByteData.sublistView(bytes);
+    return String.fromCharCodes([
+      for (var offset = bom == 0xfffe || bom == 0xfeff ? 2 : 0;
+          offset + 1 < bytes.length; offset += 2) data.getUint16(offset, order),
+      if (bytes.length.isOdd) 0xfffd,
+    ]);
+  }
+  if (charset == 'iso-8859-1' || charset == 'latin1') return latin1.decode(bytes);
+  if (!const {'gbk','gb2312','gb18030','cp936'}.contains(charset)) {
+    try {
+      return utf8.decode(bytes);
+    } on FormatException {
+      if (charset != null) return utf8.decode(bytes, allowMalformed: true);
+    }
+  }
+  final text = StringBuffer();
+  for (var index = 0; index < bytes.length; index++) {
+    final lead = bytes[index];
+    if (lead <= 128) {
+      text.writeCharCode(lead == 128 ? 0x20ac : lead);
+      continue;
+    }
+    final trail = index + 1 < bytes.length ? bytes[index + 1] : 0;
+    if (lead == 255 || trail < 64 || trail == 127 || trail == 255) {
+      text.writeCharCode(0xfffd);
+      continue;
+    }
+    index++;
+    text.write(kGbkDecodeTable[(lead - 129) * 190 + trail - (trail < 127 ? 64 : 65)]);
+  }
+  return text.toString();
+}
+
+class MangaHttp {
+  static final _gate = MangaImageGate(maxConcurrent: 6);
+  // B402 load governance: coalesce identical cacheable
+  // GETs, AIMD-tune gate width, fail fast per dead source.
+  static final _coalescer = MangaRequestCoalescer();
+  static final _adaptive = MangaAdaptiveConcurrency(initial: 6, max: 10);
+  static final _breaker = MangaCircuitBreaker();
+  static final _clock = Stopwatch()..start();
+  static final _cache = <String, ({int expires, Map<String, dynamic> value})>{};
+  static final _uncacheable = RegExp(r'no-store|no-cache|private|max-age\s*=\s*0\b', caseSensitive: false);
+  static const _privateHeaders = {
+    'range', 'cookie', 'authorization', 'proxy-authorization', 'x-api-key',
+    'x-auth-token', 'if-none-match', 'if-modified-since',
+  };
+
+  static Map<String, dynamic> _copy(Map<String, dynamic> reply) => {
+    ...reply,
+    'headers': Map<String, dynamic>.of(reply['headers'] as Map<String, dynamic>),
+  };
+
+  static Future<Map<String, dynamic>> request(Dio client, String url, {
+    required String method,
+    required Map<String, dynamic> headers,
+    required Object? data,
+    required String source,
+    required bool bytes,
+    required String binaryKey,
+    bool cache = true,
+    bool retry = true,
+  }) async {
+    final verb = method.toUpperCase();
+    final normalized = SplayTreeMap<String, dynamic>.from({
+      for (final entry in {...client.options.headers, ...headers}.entries)
+        entry.key.toLowerCase(): entry.value,
+    });
+    final cacheable = cache && source.isNotEmpty && verb == 'GET' && data == null &&
+        !normalized.keys.any(_privateHeaders.contains) &&
+        Uri.tryParse(url)?.userInfo == '' &&
+        !_uncacheable.hasMatch('${normalized['cache-control']} ${normalized['pragma']}');
+    final key = cacheable ? jsonEncode([source, url, normalized, bytes, binaryKey]) : '';
+    _cache.removeWhere((_, entry) => entry.expires <= _clock.elapsedMilliseconds);
+    final cached = _cache[key];
+    if (cached != null) return _copy(cached.value);
+    if (source.isNotEmpty && _breaker.isOpen(source)) {
+      return {'status': 503, 'statusText': 'source circuit open',
+        'url': url, 'headers': <String, dynamic>{}, 'body': ''};
+    }
+    if (cacheable && key.isNotEmpty) {
+      final shared = await _coalescer.run(key, () => _requestOnce(
+        client, url, verb: verb, headers: headers, data: data,
+        source: source, bytes: bytes, binaryKey: binaryKey,
+        cache: cache, retry: retry, normalized: normalized,
+        cacheable: cacheable, key: key,
+      ), shouldMemo: (r) {
+        // Never memoize private/no-store/set-cookie replies
+        // (the response cache below applies the same rule).
+        final h = r['headers'] as Map<String, dynamic>;
+        return r['status'] == 200 &&
+            !h.containsKey('set-cookie') &&
+            h['vary'] != '*' &&
+            !_uncacheable.hasMatch(
+                '${h['cache-control']} ${h['pragma']}');
+      });
+      return _copy(shared);
+    }
+    return _requestOnce(client, url, verb: verb, headers: headers,
+      data: data, source: source, bytes: bytes, binaryKey: binaryKey,
+      cache: cache, retry: retry, normalized: normalized,
+      cacheable: cacheable, key: key);
+  }
+
+  static Future<Map<String, dynamic>> _requestOnce(Dio client, String url, {
+    required String verb,
+    required Map<String, dynamic> headers,
+    required Object? data,
+    required String source,
+    required bool bytes,
+    required String binaryKey,
+    required bool cache,
+    required bool retry,
+    required Map<String, dynamic> normalized,
+    required bool cacheable,
+    required String key,
+  }) async {
+    final logWatch = Stopwatch()..start();
+    final result = await mangaRetry(() => _gate.run(() async {
+      final response = await client.request<ResponseBody>(url, data: data,
+        options: Options(method: verb, headers: headers, responseType: ResponseType.stream,
+          validateStatus: (_) => true, maxRedirects: 5,
+          contentType: data is Map && !normalized.containsKey('content-type') ? Headers.jsonContentType : null));
+      final fields = <String, dynamic>{};
+      response.headers.forEach((name, values) {
+        fields[name.toLowerCase()] = name.toLowerCase() == 'set-cookie' ? values : values.join(', ');
+      });
+      var body = await readMangaBytes(response.data!.stream);
+      if (fields['content-encoding']?.toString().toLowerCase() == 'gzip' &&
+          body.length >= 2 && body[0] == 31 && body[1] == 139) {
+        body = await readMangaBytes(gzip.decoder.bind(Stream.value(body)));
+      }
+      var text = bytes ? '' : decodeMangaText(body, '${fields['content-type']}');
+      // B403: response-shape wiring. JSONP unwraps to plain
+      // JSON (sources parse JSON, not callback wrappers);
+      // HTML/mixed bodies pass through untouched (sources
+      // parse markup) but are classified, and an access
+      // block (login/region/cloudflare/rate-limit) is
+      // annotated on the reply + statusText marker so the
+      // source error, diagnostics and reader can name it
+      // instead of collapsing to an empty list.
+      final responseKind = bytes
+          ? 'bytes'
+          : classifyMangaResponse(
+              body: text,
+              headers: {
+                for (final e in fields.entries) e.key: '${e.value}',
+              },
+            );
+      if (!bytes && responseKind == 'jsonp') {
+        final extracted = extractMangaJson(text);
+        if (extracted != null) text = jsonEncode(extracted);
+      }
+      final accessBlock = bytes
+          ? 'none'
+          : detectMangaAccessBlock(
+              status: response.statusCode ?? 0,
+              body: text.length > 8192 ? text.substring(0, 8192) : text,
+              headers: {
+                for (final e in fields.entries) e.key: '${e.value}',
+              },
+            );
+      final reply = <String, dynamic>{
+        'status': response.statusCode ?? 0,
+        'statusText': accessBlock == 'none'
+            ? (response.statusMessage ?? '')
+            : 'access-block:$accessBlock ${response.statusMessage ?? ''}',
+        'url': response.realUri.toString(), 'headers': fields,
+        'body': text,
+        'responseKind': responseKind,
+        'accessBlock': accessBlock,
+        if (bytes) binaryKey: base64Encode(body),
+      };
+      return (reply: reply, headers: fields, size: body.length);
+    }), safe: retry && data == null && (verb == 'GET' || verb == 'HEAD'),
+      status: (value) => value.reply['status'] as int);
+    final fields = result.headers;
+    if (cacheable && key.length < 8192 && result.reply['status'] == 200 &&
+        !fields.containsKey('set-cookie') && fields['vary'] != '*' &&
+        !_uncacheable.hasMatch('${fields['cache-control']} ${fields['pragma']}') &&
+        result.size < 256 * 1024 && jsonEncode(fields).length < 16384) {
+      final maxAge = RegExp(r'max-age\s*=\s*(\d+)', caseSensitive: false)
+          .firstMatch('${fields['cache-control']}')?.group(1);
+      final ttl = (int.tryParse(maxAge ?? '') ?? 5).clamp(0, 5);
+      _cache[key] = (expires: _clock.elapsedMilliseconds + ttl * 1000, value: _copy(result.reply));
+      while (_cache.length > 32) { _cache.remove(_cache.keys.first); }
+    }
+    // B401: in-memory request log (diagnostics page),
+    // URL secrets masked, toggleable in settings.
+    try {
+      if (GStorage.getSetting(SettingsKeys.mangaRequestLogEnabled)) {
+        MangaRequestLog.record(MangaRequestLogEntry(
+          method: verb,
+          url: url,
+          status: result.reply['status'] as int?,
+          elapsedMs: logWatch.elapsedMilliseconds,
+          sourceId: source,
+        ));
+      }
+    } catch (_) {}
+    final status = result.reply['status'] as int? ?? 0;
+    if (status >= 200 && status < 400) {
+      _adaptive.onSuccess(elapsedMs: logWatch.elapsedMilliseconds);
+      if (source.isNotEmpty) _breaker.onSuccess(source);
+    } else if (status >= 500 || status == 0) {
+      _adaptive.onFailure();
+      if (source.isNotEmpty) _breaker.onFailure(source);
+    }
+    _gate.maxConcurrent = _adaptive.limit;
+    return result.reply;
+  }
+}

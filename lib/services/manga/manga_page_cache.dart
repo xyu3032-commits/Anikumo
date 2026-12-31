@@ -29,6 +29,9 @@ final CacheManager mangaPageCacheManager = CacheManager(
     // before they may enter the store (see
     // MangaImageFileService) — a 200 HTML challenge page
     // is no longer cached as a page for ten days.
-    fileService: MangaImageFileService(),
+    fileService: MangaImageFileService(
+      gated: true,
+      priority: MangaImagePriority.visible,
+    ),
   ),
 );

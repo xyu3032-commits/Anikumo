@@ -573,8 +573,8 @@ class _MangaHomeTabState extends State<MangaHomeTab> {
     final progress = PrivacyGate.guestMode
         ? const <MangaProgress>[]
         : MangaLibraryStore.loadProgressList()
-            .where((e) => !hidden('manga:${e.key}'))
-            .toList();
+              .where((e) => !hidden('manga:${e.key}'))
+              .toList();
     final railCount = GStorage.getSetting(SettingsKeys.mangaHistoryRailCount);
     final railProgress = progress.take(railCount).toList();
     return SafeArea(
@@ -717,6 +717,7 @@ class _MangaHomeTabState extends State<MangaHomeTab> {
                                           url: entry.coverUrl,
                                           width: 104,
                                           height: 152,
+                                          sourceId: entry.mangaSource,
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
@@ -1281,13 +1282,13 @@ class _ForYouSectionState extends State<_ForYouSection> {
     final favorites = PrivacyGate.guestMode
         ? const []
         : MangaLibraryStore.loadFavorites()
-            .where((f) => !hidden('manga:${f.key}'))
-            .toList();
+              .where((f) => !hidden('manga:${f.key}'))
+              .toList();
     final progress = PrivacyGate.guestMode
         ? const []
         : MangaLibraryStore.loadProgressList()
-            .where((e) => !hidden('manga:${e.key}'))
-            .toList();
+              .where((e) => !hidden('manga:${e.key}'))
+              .toList();
     // Batch 97: seeds are the user's strongest taste
     // signals — favorites first (a deliberate choice,
     // weight 2), then the most recent reads (weight 1) —
@@ -1561,6 +1562,7 @@ class _FeaturedBannerState extends State<_FeaturedBanner> {
                               height: 196,
                               radius: 0,
                               headers: item.coverHeaders,
+                              sourceId: item.source,
                               transformOf: item.coverTransformOf,
                               transform: coverTransformCallback(item),
                             ),
@@ -1577,6 +1579,7 @@ class _FeaturedBannerState extends State<_FeaturedBanner> {
                                 height: 152,
                                 radius: 14,
                                 headers: item.coverHeaders,
+                                sourceId: item.source,
                                 transformOf: item.coverTransformOf,
                                 transform: coverTransformCallback(item),
                               ),

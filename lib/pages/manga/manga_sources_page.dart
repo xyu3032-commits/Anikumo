@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/bean/widget/github_file_picker.dart';
@@ -13,6 +14,7 @@ import 'package:anikumo/pages/manga/manga_source_update_prompt.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/local_manga_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
+import 'package:anikumo/services/manga/manga_engine_extras.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/utils/error_message.dart';
 import 'package:anikumo/utils/github_links.dart';
@@ -155,6 +157,95 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
     } finally {
       if (mounted) setState(() => _importing = false);
     }
+  }
+
+
+  /// B402: export installed JS sources as JSON (cookies /
+  /// tokens stripped by the logic layer), copyable text.
+  Future<void> _exportSources() async {
+    final json = exportMangaSourcesJson(MangaSources.installedJsEntries());
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('导出源（已去除 Cookie 与密钥）')),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(child: SelectableText(json)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: json));
+              if (dialogContext.mounted) Navigator.pop(dialogContext);
+            },
+            child: Text(S.t('复制')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// B402: import a source export pasted as JSON; each
+  /// entry re-validates through installJs.
+  Future<void> _importSourcesJson() async {
+    final controller = TextEditingController();
+    final raw = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(S.t('导入源（粘贴导出 JSON）')),
+        content: TextField(
+          controller: controller,
+          maxLines: 8,
+          decoration: InputDecoration(hintText: S.t('粘贴源导出 JSON')),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(S.t('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: Text(S.t('导入')),
+          ),
+        ],
+      ),
+    );
+    if (raw == null || raw.trim().isEmpty) return;
+    final parsed = importMangaSourcesJson(raw);
+    var added = 0;
+    var skipped = parsed.skipped;
+    for (final entry in parsed.sources) {
+      final code = entry['code'];
+      final key = entry['key'];
+      if (code is! String || key is! String) {
+        skipped++;
+        continue;
+      }
+      try {
+        await MangaSources.installJs(
+          key: key,
+          name: '${entry['name'] ?? key}',
+          version: '${entry['version'] ?? ''}',
+          fileName: '${entry['fileName'] ?? '$key.js'}',
+          code: code,
+          origin: entry['origin'] as String?,
+        );
+        added++;
+      } catch (_) {
+        skipped++;
+      }
+    }
+    if (!mounted) return;
+    AnikumoDialog.showToast(
+      message: added > 0
+          ? S.f('已导入 {} 个源，跳过 {} 个', [added, skipped])
+          : S.t('没有可导入的源'),
+    );
+    setState(() {});
   }
 
   Future<void> _importFromUrl() async {
@@ -588,6 +679,16 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
               icon: const Icon(AnikumoIcons.cloud_sync_rounded),
               onPressed: () =>
                   MangaSourceUpdatePrompt.run(context, force: true),
+            ),
+            IconButton(
+              tooltip: S.t('导出源（已去除 Cookie 与密钥）'),
+              icon: const Icon(AnikumoIcons.upload_outlined),
+              onPressed: _exportSources,
+            ),
+            IconButton(
+              tooltip: S.t('导入源（粘贴导出 JSON）'),
+              icon: const Icon(AnikumoIcons.download_outlined),
+              onPressed: _importSourcesJson,
             ),
             IconButton(
               tooltip: S.t('源诊断'),

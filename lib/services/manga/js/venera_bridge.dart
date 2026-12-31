@@ -5,12 +5,23 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import 'package:anikumo/services/manga/manga_http.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
+
 /// The Dart half of the Venera bridge: everything the JS
 /// `sendMessage` forwards here (see venera_scripts.dart).
 /// Requests and responses are JSON strings; the JS side parses
 /// the returned string back into values.
 class VeneraBridge {
   VeneraBridge._();
+
+  /// B398: snapshot of the per-source custom headers JSON
+  /// (mangaCustomHeadersJson). This bridge runs inside the
+  /// engine isolate, where GStorage is not initialized, so
+  /// the UI isolate pushes the snapshot before register /
+  /// execute (see QjsEngineHost); _http merges the calling
+  /// source's custom headers from it.
+  static String customHeadersJson = '';
 
   static final Dio _dio = Dio(
     BaseOptions(
@@ -50,30 +61,11 @@ class VeneraBridge {
         // Batch 74: 'UI' never arrives here — the JS shim
         // routes it to the isolate's 'anikumoUi' channel,
         // which relays to MangaUiGateway on the UI isolate.
-        _ => jsonEncode({'error': 'unsupported method: ${message['method']}'})
+        _ => jsonEncode({'error': 'unsupported method: ${message['method']}'}),
       };
     } catch (e) {
       return jsonEncode({'error': e.toString()});
     }
-  }
-
-  /// Batch 101: 5-second in-memory cache for plain GET
-  /// responses (the reference runtime's network layer does
-  /// the same). A single screen often asks a source for the
-  /// same JSON twice in one breath — a section load and its
-  /// thumbnail pass, a detail open racing a prefetch — and
-  /// every duplicate was a real round trip through a
-  /// throttled site. Only bodiless GETs with a 200 are
-  /// cached, keyed by URL + headers (cookies ride in the
-  /// headers, so per-session variants stay distinct).
-  static final Map<String, ({int at, String json})> _getCache = {};
-  static const _getCacheTtlMs = 5000;
-  static const _getCacheMaxEntries = 64;
-  static const _getCacheMaxBody = 512 * 1024;
-
-  static String _getCacheKey(String url, Map<String, dynamic> headers) {
-    final names = headers.keys.toList()..sort();
-    return '$url\n${names.map((n) => '$n=${headers[n]}').join('&')}';
   }
 
   static Future<String> _http(Map<String, dynamic> message) async {
@@ -86,16 +78,41 @@ class VeneraBridge {
         headers[entry.key.toString()] = entry.value;
       }
     }
-    final cacheable = method == 'GET' && message['data'] == null;
-    final cacheKey = cacheable ? _getCacheKey(url, headers) : null;
-    if (cacheKey != null) {
-      final hit = _getCache[cacheKey];
-      if (hit != null &&
-          DateTime.now().millisecondsSinceEpoch - hit.at < _getCacheTtlMs) {
-        return hit.json;
-      }
-    }
+    // B398: per-source custom headers on engine-internal
+    // requests. message['key'] is stamped by the JS shim
+    // (__anikumoHttp: explicit key, else the single
+    // in-flight source — never a guess among concurrent
+    // sources, so one source's Cookie/Authorization cannot
+    // leak onto another source's site). Custom wins over
+    // a same-named explicit header; the rest survive.
+    // Applied before the GET-cache key so cached variants
+    // stay distinct per custom-header set.
+    final withCustom = MangaSourceHeaders.mergeCustomHeaders(
+      headers,
+      MangaSourceHeaders.forEngineKeyInJson(
+        customHeadersJson,
+        message['key']?.toString(),
+      ),
+    );
+    headers
+      ..clear()
+      ..addAll(withCustom);
     dynamic data = message['data'];
+    // B398: binary request bodies (fetch with an
+    // ArrayBuffer body) cross base64-encoded in data_b64.
+    final dataB64 = message['data_b64'];
+    if (dataB64 is String && dataB64.isNotEmpty) {
+      data = base64Decode(dataB64);
+    }
+    // B398: browser-like UA default (see the MangaKit
+    // host) — Dio's stock Dart UA draws 403s from
+    // several source sites. An explicit source header
+    // always wins. (Referer is added JS-side.)
+    if (!headers.keys.any((k) => k.toLowerCase() == 'user-agent')) {
+      headers['User-Agent'] =
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 '
+          '(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+    }
     // Batch 41: `bytes: true` (Network.fetchBytes) takes the
     // binary path — the body crosses back base64-encoded in
     // body_b64 because the message channel is a JSON string.
@@ -103,55 +120,18 @@ class VeneraBridge {
     // (hitomi's index files: "ArrayBuffer object expected").
     final wantBytes = message['bytes'] == true;
     try {
-      final response = await _dio.request<dynamic>(
+      return jsonEncode(await MangaHttp.request(
+        _dio,
         url,
+        method: method,
+        headers: headers,
         data: data,
-        options: Options(
-          method: method,
-          headers: headers,
-          responseType: wantBytes ? ResponseType.bytes : ResponseType.plain,
-          validateStatus: (_) => true,
-          contentType: data is Map ? Headers.jsonContentType : null,
-        ),
-      );
-      final responseHeaders = <String, dynamic>{};
-      response.headers.forEach((name, values) {
-        // set-cookie keeps its values separate (the JS mirror
-        // splits them back into individual cookies).
-        responseHeaders[name.toLowerCase()] =
-            name.toLowerCase() == 'set-cookie' ? values : values.join(', ');
-      });
-      if (wantBytes) {
-        final bytes = response.data;
-        return jsonEncode({
-          'status': response.statusCode ?? 0,
-          'headers': responseHeaders,
-          'body': '',
-          'body_b64': bytes is List<int> ? base64Encode(bytes) : '',
-        });
-      }
-      final encoded = jsonEncode({
-        'status': response.statusCode ?? 0,
-        'headers': responseHeaders,
-        'body': response.data?.toString() ?? '',
-      });
-      // Batch 101: fill the short GET cache (see above).
-      // Responses that SET cookies are never cached: they
-      // are session/token issuers, and replaying one would
-      // hand back the pre-rotation cookie and body.
-      if (cacheKey != null &&
-          (response.statusCode ?? 0) == 200 &&
-          !responseHeaders.containsKey('set-cookie') &&
-          encoded.length <= _getCacheMaxBody) {
-        _getCache[cacheKey] = (
-          at: DateTime.now().millisecondsSinceEpoch,
-          json: encoded,
-        );
-        while (_getCache.length > _getCacheMaxEntries) {
-          _getCache.remove(_getCache.keys.first);
-        }
-      }
-      return encoded;
+        source: message['key']?.toString() ?? '',
+        bytes: wantBytes,
+        binaryKey: 'body_b64',
+        cache: message['cache'] != false,
+        retry: message['retry'] != false,
+      ));
     } on DioException catch (e) {
       return jsonEncode({'error': '网络请求失败: ${e.message ?? e.type}'});
     }

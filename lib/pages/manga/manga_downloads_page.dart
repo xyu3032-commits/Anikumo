@@ -511,6 +511,7 @@ class _MangaDownloadsPageState extends State<MangaDownloadsPage> {
                       delay: Duration(milliseconds: i * 40),
                       child: ListTile(
                         leading: MangaCover(
+                          sourceId: _entries[i].source,
                           url: _entries[i].coverUrl,
                           width: 40,
                           height: 56,

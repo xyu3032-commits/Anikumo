@@ -2,6 +2,8 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:flutter/material.dart';
 
 import 'package:anikumo/bean/dialog/dialog.dart';
+import 'package:anikumo/pages/manga/manga_ai_adapt_sheet.dart';
+import 'package:anikumo/pages/manga/manga_source_headers_editor.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/js/mangakit_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
@@ -24,9 +26,7 @@ String mangaDiagnosticsText(Map<String, dynamic> diagnostics) {
   }
   final warning = diagnostics['initWarning']?.toString() ?? '';
   if (warning.isNotEmpty) parts.add(S.f('初始化提示：{}', [warning]));
-  return parts.isEmpty
-      ? S.t('兼容性检查：全部通过')
-      : S.f('兼容性提示：{}', [parts.join('；')]);
+  return parts.isEmpty ? S.t('兼容性检查：全部通过') : S.f('兼容性提示：{}', [parts.join('；')]);
 }
 
 class MangaSourceSettingsPanel extends StatefulWidget {
@@ -46,12 +46,14 @@ class MangaSourceSettingsPanel extends StatefulWidget {
       _MangaSourceSettingsPanelState();
 }
 
-class _MangaSourceSettingsPanelState
-    extends State<MangaSourceSettingsPanel> {
+class _MangaSourceSettingsPanelState extends State<MangaSourceSettingsPanel> {
   List<MangaSettingDef>? _schema;
   Map<String, dynamic> _values = const {};
   bool _failed = false;
   String? _busyKey;
+  // B399-B: bumped after AI adaptation saves headers so
+  // the editor below re-reads them.
+  int _adaptEpoch = 0;
 
   @override
   void initState() {
@@ -106,8 +108,9 @@ class _MangaSourceSettingsPanelState
     final source = widget.source;
     // Registration diagnostics exist only on the MangaKit
     // engine (batch 198); the legacy engine has none to show.
-    final diagnostics =
-        source is MangaKitMangaSource ? source.diagnostics : null;
+    final diagnostics = source is MangaKitMangaSource
+        ? source.diagnostics
+        : null;
     final origin = MangaSources.originOfKey(source.jsKey);
     return Container(
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -120,7 +123,11 @@ class _MangaSourceSettingsPanelState
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            S.f('版本 {} · {} · {}', [source.version, source.jsKey, source.fileName]),
+            S.f('版本 {} · {} · {}', [
+              source.version,
+              source.jsKey,
+              source.fileName,
+            ]),
             style: theme.textTheme.bodySmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
             ),
@@ -180,6 +187,34 @@ class _MangaSourceSettingsPanelState
             )
           else
             for (final def in _schema!) _editor(theme, def),
+          // B398-C: per-source custom headers + auto probe.
+          // The probe target is a real cover from popular —
+          // the same CDN/anti-leech rules page images face.
+          MangaSourceHeadersEditor(
+            key: ValueKey('headers-$_adaptEpoch'),
+            sourceId: source.id,
+            sourceRoot: source.declaredUrl,
+            probeTargets: () async {
+              final items = await source.popular(limit: 5);
+              return [for (final item in items) item.coverUrl];
+            },
+          ),
+          // B399-B: AI-assisted header adaptation (single
+          // source or batch), real-probed before saving.
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              onPressed: () => showMangaAiAdaptSheet(
+                context,
+                source: source,
+                onAdapted: () {
+                  if (mounted) setState(() => _adaptEpoch++);
+                },
+              ),
+              icon: const Icon(Icons.auto_awesome, size: 18),
+              label: Text(S.t('AI辅助适配')),
+            ),
+          ),
         ],
       ),
     );
@@ -284,7 +319,9 @@ class _InputSettingEditorState extends State<_InputSettingEditor> {
     if (validator != null && validator.isNotEmpty) {
       try {
         if (!RegExp(validator).hasMatch(value)) {
-          AnikumoDialog.showToast(message: S.f('「{}」格式不正确', [widget.def.title]));
+          AnikumoDialog.showToast(
+            message: S.f('「{}」格式不正确', [widget.def.title]),
+          );
           return;
         }
       } catch (_) {

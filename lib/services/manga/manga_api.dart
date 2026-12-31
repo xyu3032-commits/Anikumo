@@ -112,7 +112,21 @@ class MangaApi {
 
   static bool isSuggestiveItem(MangaItem item) {
     final rating = item.contentRating.trim().toLowerCase();
-    if (rating.isNotEmpty && rating != 'safe') return true;
+    // B398: only a KNOWN suggestive rating filters. The
+    // old rule (any non-empty rating other than 'safe')
+    // also filtered 'unknown' / 'everyone' / 'teen' /
+    // source-specific spellings — a whole source whose
+    // items carry such a rating vanished into a
+    // "success, 0 items" listing (the nhentai diagnosis
+    // shape) with nothing to distinguish it from a
+    // broken source.
+    if (rating.isNotEmpty &&
+        (_suggestiveMarkers.any(rating.contains) ||
+            rating == 'adult' ||
+            rating == 'mature' ||
+            rating == 'explicit')) {
+      return true;
+    }
     for (final tag in item.tags) {
       final lower = tag.trim().toLowerCase();
       if (_suggestiveMarkers.any(lower.contains)) return true;
@@ -126,6 +140,30 @@ class MangaApi {
       for (final item in items)
         if (!isSuggestiveItem(item)) item,
     ];
+  }
+
+  /// B398: [filterSuggestive] for whole-listing calls
+  /// (popular / updated / search). When the filter
+  /// removes EVERY item of a non-empty listing — an
+  /// adult-only source (nhentai, hitomi) with the
+  /// allow-suggestive setting off — returning [] reads
+  /// exactly like a broken source returning nothing.
+  /// Throw a distinguishable, user-actionable error
+  /// instead; partial filtering still returns the
+  /// remainder quietly. Section streaming and snapshot
+  /// reads keep the plain [filterSuggestive] (a section
+  /// or a stale snapshot must not fail the whole load).
+  static List<MangaItem> filterSuggestiveOrExplain(
+    List<MangaItem> items,
+  ) {
+    final filtered = filterSuggestive(items);
+    if (items.isNotEmpty && filtered.isEmpty) {
+      throw StateError(
+        '该源的 ${items.length} 条内容全部被成人内容过滤隐藏，'
+        '可在漫画设置中开启「允许成人内容」后重试',
+      );
+    }
+    return filtered;
   }
 
   /// Data-saver rendition of a chapter page URL: the
@@ -187,8 +225,9 @@ class MangaApi {
     // among them) waited forever, and the search page's
     // spinner with it.
     final watch = Stopwatch()..start();
+    final List<MangaItem> result;
     try {
-      final result = await source
+      result = await source
           .search(keyword, limit: limit, page: page)
           .timeout(const Duration(seconds: 30));
       MangaSourceHealth.record(
@@ -196,9 +235,6 @@ class MangaApi {
         ok: true,
         elapsedMs: watch.elapsedMilliseconds,
       );
-      final filtered = filterSuggestive(result);
-      if (filtered.isNotEmpty) _searchCache.put(key, filtered);
-      return filtered;
     } catch (error) {
       MangaSourceHealth.record(
         source.id,
@@ -208,6 +244,9 @@ class MangaApi {
       );
       rethrow;
     }
+    final filtered = filterSuggestiveOrExplain(result);
+    if (filtered.isNotEmpty) _searchCache.put(key, filtered);
+    return filtered;
   }
 
   /// The sources a cross-zone manga search uses by default
@@ -432,7 +471,7 @@ class MangaApi {
             )
           : source.popular(limit: limit, page: page),
     ).timeout(const Duration(seconds: 30));
-    final filtered = filterSuggestive(result);
+    final filtered = filterSuggestiveOrExplain(result);
     if (filtered.isNotEmpty) {
       _popularCache.put(key, filtered);
       _writePopularSnapshot(key, filtered);
@@ -578,7 +617,7 @@ class MangaApi {
           ? source.popularWithSections(page: page, fresh: fresh)
           : source.updated(limit: limit, page: page),
     ).timeout(const Duration(seconds: 30));
-    final filtered = filterSuggestive(result);
+    final filtered = filterSuggestiveOrExplain(result);
     if (filtered.isNotEmpty) _updatedCache.put(key, filtered);
     return filtered;
   }
@@ -606,7 +645,7 @@ class MangaApi {
       active
           .byTag(tagId, limit: limit, page: page)
           .timeout(const Duration(seconds: 30))
-          .then(filterSuggestive);
+          .then(filterSuggestiveOrExplain);
 
   /// [fresh] bypasses (and refreshes) the memo — the favorites
   /// new-chapter check uses it so badges never lag the cache.
@@ -632,7 +671,7 @@ class MangaApi {
       );
       MangaSourceHealth.record(
         source.id,
-        ok: true,
+        ok: result.isNotEmpty,
         elapsedMs: watch.elapsedMilliseconds,
       );
       if (result.isNotEmpty) _chaptersCache.put(key, result);
@@ -753,12 +792,12 @@ class MangaApi {
       final result = await retryTransient(
         () => source.pages(manga, chapter).timeout(const Duration(seconds: 60)),
       );
+      final quality = _applyQuality(result);
       MangaSourceHealth.record(
         source.id,
-        ok: true,
+        ok: quality.isNotEmpty,
         elapsedMs: watch.elapsedMilliseconds,
       );
-      final quality = _applyQuality(result);
       if (quality.isNotEmpty) _pagesCache.put(key, quality);
       return quality;
     } catch (error) {

@@ -507,27 +507,190 @@ class VeneraCompat {
     this._ComicSource = ComicSource;
   }
 
+  /// B404: adapt a plain ESM/CommonJS export (object,
+  /// factory function or non-ComicSource class) onto the
+  /// instance shape _buildDef consumes. Method aliases
+  /// cover the common foreign naming; callback-style
+  /// functions (extra trailing callback parameter) are
+  /// unified to Promises. Returns null when the export
+  /// exposes no recognizable surface.
+  _adaptForeignExport(exported) {
+    let src = exported;
+    if (typeof src === 'function') {
+      try { src = new src(); } catch (_) { /* factory below */ }
+      if (!src || typeof src !== 'object') {
+        try { src = exported(); } catch (_) { src = null; }
+      }
+    }
+    if (!src || typeof src !== 'object') return null;
+    const pick = (obj, names) => {
+      for (const n of names) {
+        if (obj && typeof obj[n] === 'function') return obj[n].bind(obj);
+      }
+      return null;
+    };
+    // Callback unification: fn(...args, cb) where cb is
+    // (err, value) or (value). Detected by arity: the
+    // function declares more params than we pass.
+    const unify = (fn, argc) => {
+      if (!fn) return null;
+      return (...args) => {
+        if (fn.length > argc) {
+          return new Promise((resolve, reject) => {
+            let settled = false;
+            const cb = (a, b) => {
+              if (settled) return;
+              settled = true;
+              if (b !== undefined) {
+                if (a) reject(a instanceof Error ? a : new Error(String(a)));
+                else resolve(b);
+              } else if (a instanceof Error) reject(a);
+              else resolve(a);
+            };
+            try {
+              const r = fn(...args.slice(0, argc), cb);
+              if (r && typeof r.then === 'function') {
+                r.then((v) => { if (!settled) { settled = true; resolve(v); } },
+                  (e) => { if (!settled) { settled = true; reject(e); } });
+              }
+            } catch (e) { if (!settled) { settled = true; reject(e); } }
+          });
+        }
+        return Promise.resolve().then(() => fn(...args.slice(0, argc)));
+      };
+    };
+    const exploreFn = unify(pick(src, ['explore', 'getExplore', 'home',
+      'getHome', 'popular', 'getPopular', 'recommend', 'latest',
+      'getLatest', 'ranking']), 1);
+    const searchFn = unify(pick(src, ['search', 'searchComics',
+      'searchManga', 'query', 'find']), 2)
+      || (src.search && typeof src.search === 'object'
+        ? unify(pick(src.search, ['load', 'search']), 3) : null);
+    const detailsFn = unify(pick(src, ['details', 'getDetails',
+      'comicInfo', 'getComicInfo', 'loadInfo', 'info', 'detail']), 1)
+      || (src.comic ? unify(pick(src.comic, ['loadInfo', 'details']), 1) : null);
+    const chaptersFn = unify(pick(src, ['chapters', 'getChapters',
+      'chapterList', 'getChapterList', 'episodes', 'getEpisodes']), 1);
+    const pagesFn = unify(pick(src, ['pages', 'getPages', 'loadEp',
+      'chapterPages', 'getChapterPages', 'images', 'getImages',
+      'pageImages']), 2)
+      || (src.comic ? unify(pick(src.comic, ['loadEp', 'pages']), 2) : null);
+    if (!exploreFn && !searchFn && !detailsFn && !pagesFn) return null;
+    const slug = String(src.key || src.id || src.name || '')
+      .toLowerCase().replace(/[^a-z0-9]+/g, '');
+    const instance = {
+      key: String(src.key || src.id || slug || ''),
+      name: String(src.name || src.title || src.key || 'Custom'),
+      version: String(src.version || '1.0.0'),
+      url: String(src.url || src.baseUrl || src.homepage || ''),
+      description: String(src.description || ''),
+      settings: src.settings && typeof src.settings === 'object'
+        ? src.settings : {},
+      init: typeof src.init === 'function' ? () => src.init() : undefined,
+    };
+    if (exploreFn) {
+      instance.explore = [{
+        title: String(src.exploreTitle || ''),
+        load: async (page) => {
+          const raw = await exploreFn(page);
+          if (Array.isArray(raw)) return raw;
+          if (raw && typeof raw === 'object') {
+            return raw.comics || raw.items || raw.list
+              || raw.results || raw.data || raw;
+          }
+          return [];
+        },
+      }];
+    }
+    if (searchFn) {
+      instance.search = {
+        load: async (keyword, _options, page) => {
+          const raw = await searchFn(keyword, page);
+          if (Array.isArray(raw)) return raw;
+          if (raw && typeof raw === 'object') {
+            return {
+              comics: raw.comics || raw.items || raw.list
+                || raw.results || raw.data || [],
+              maxPage: raw.maxPage || raw.totalPages || raw.pages,
+            };
+          }
+          return [];
+        },
+      };
+    }
+    if (detailsFn || chaptersFn || pagesFn) {
+      instance.comic = {};
+      if (detailsFn || chaptersFn) {
+        instance.comic.loadInfo = async (id) => {
+          const d = detailsFn ? await detailsFn(id) : {};
+          const details = d && typeof d === 'object' ? { ...d } : {};
+          if (chaptersFn && !details.chapters) {
+            details.chapters = await chaptersFn(id);
+          }
+          return details;
+        };
+      }
+      if (pagesFn) {
+        instance.comic.loadEp = async (comicId, chapterId) => {
+          const raw = await pagesFn(comicId, chapterId);
+          if (Array.isArray(raw)) return { images: raw };
+          if (raw && typeof raw === 'object') {
+            return {
+              images: raw.images || raw.pages || raw.list
+                || raw.data || [],
+            };
+          }
+          return { images: [] };
+        };
+      }
+    }
+    return instance;
+  }
+
   /// Evaluate a Venera-style source file and register it.
   /// Returns {manifest, diagnostics}.
   async registerSource(code) {
     this._installGlobals();
     const classMatch = /class\s+([A-Za-z_$][\w$]*)\s+extends\s+ComicSource/.exec(code);
+    let instance;
     if (!classMatch) {
-      throw new MkError(ERR.COMPAT_INCOMPATIBLE, 'no `class X extends ComicSource` found in source file');
+      // B404: plain ESM/CommonJS export — normalizeMangaScript
+      // already rewrote it onto __mangaSourceExport; adapt
+      // the exported object/function/class to the engine.
+      delete globalThis.__mangaSourceExport;
+      (0, eval)(code);
+      instance = this._adaptForeignExport(globalThis.__mangaSourceExport);
+      delete globalThis.__mangaSourceExport;
+      if (!instance) {
+        throw new MkError(ERR.COMPAT_INCOMPATIBLE,
+          'no ComicSource class and no recognizable exported source object');
+      }
+    } else {
+      const className = classMatch[1];
+      const captureKey = '__mkCompatCaptured';
+      // Indirect eval in global scope, mirroring how the
+      // reference runtime registers sources; the class is
+      // captured explicitly because eval class declarations do
+      // not leak to the global object.
+      // B404: `export default class A extends ComicSource`
+      // normalizes to a class EXPRESSION assigned to the
+      // export slot — its name is not in scope afterwards,
+      // so capture from the slot instead.
+      if (/__mangaSourceExport\s*=\s*class\s/.test(code)) {
+        delete globalThis.__mangaSourceExport;
+        (0, eval)(code);
+        globalThis[captureKey] = globalThis.__mangaSourceExport;
+        delete globalThis.__mangaSourceExport;
+      } else {
+        (0, eval)(`${code}\n;globalThis.${captureKey} = ${className};`);
+      }
+      const Ctor = globalThis[captureKey];
+      delete globalThis[captureKey];
+      if (typeof Ctor !== 'function') {
+        throw new MkError(ERR.COMPAT_INCOMPATIBLE, `class ${className} did not evaluate to a constructor`);
+      }
+      instance = new Ctor();
     }
-    const className = classMatch[1];
-    const captureKey = '__mkCompatCaptured';
-    // Indirect eval in global scope, mirroring how the
-    // reference runtime registers sources; the class is
-    // captured explicitly because eval class declarations do
-    // not leak to the global object.
-    (0, eval)(`${code}\n;globalThis.${captureKey} = ${className};`);
-    const Ctor = globalThis[captureKey];
-    delete globalThis[captureKey];
-    if (typeof Ctor !== 'function') {
-      throw new MkError(ERR.COMPAT_INCOMPATIBLE, `class ${className} did not evaluate to a constructor`);
-    }
-    const instance = new Ctor();
     const key = String(instance.key || '');
     if (!key) throw new MkError(ERR.COMPAT_INCOMPATIBLE, 'source instance has no key');
 
@@ -2105,9 +2268,9 @@ class HttpClient {
       }
     }
 
-    const cacheable = method === 'GET' && !opts.data && !opts.bytes && opts.cache !== false;
+    const cacheable = method === 'GET' && opts.data == null && !opts.bytes && opts.cache !== false;
     const state = sharedState(this.bridge, this.gateConfig);
-    const key = cacheable ? cacheKeyOf(String(url), headers) : null;
+    const key = cacheable ? JSON.stringify([this.sourceKey, cacheKeyOf(String(url), headers)]) : null;
 
     if (cacheable) {
       const hit = state.cache.get(key);
@@ -2117,7 +2280,7 @@ class HttpClient {
       if (flying) return flying;
     }
 
-    const promise = this._execute(method, url, headers, opts, state, key);
+    const promise = this._execute(method, url, headers, opts, state, this.bridge.host?.http?.managed ? null : key);
     if (cacheable) {
       state.inflight.set(key, promise);
       promise.then(() => state.inflight.delete(key), () => state.inflight.delete(key));
@@ -2132,6 +2295,8 @@ class HttpClient {
       headers,
       data: opts.data === undefined ? null : opts.data,
       bytes: !!opts.bytes,
+      cache: opts.cache !== false,
+      retry: opts.retry !== false,
     }, { callId: opts.callId, timeout: opts.timeout });
     // The gate wraps only the network exchange — never the
     // verification-solving wait (user-paced, can take
@@ -2144,7 +2309,7 @@ class HttpClient {
       try {
         reply = await send();
       } catch (e) {
-        if (method === 'GET' && opts.retry !== false) {
+        if (!this.bridge.host?.http?.managed && method === 'GET' && opts.retry !== false) {
           reply = await send(); // one retry, GET only
         } else throw e;
       }

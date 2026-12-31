@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:anikumo/services/storage/settings_keys.dart';
+import 'package:anikumo/services/privacy/app_lock.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batch 271: accumulated per-source health from REAL
@@ -41,10 +41,25 @@ class MangaSourceHealth {
     }
   }
 
-  /// A snapshot for display, best sources first by volume.
   static Map<String, SourceHealthStats> snapshot() {
+    if (PrivacyGate.guestMode) return const {};
     _ensureLoaded();
     return Map.unmodifiable(_stats);
+  }
+
+  static int compareForReading(
+    MapEntry<String, SourceHealthStats> first,
+    MapEntry<String, SourceHealthStats> second,
+  ) {
+    final left = first.value;
+    final right = second.value;
+    if ((left.total >= 3) != (right.total >= 3)) {
+      return left.total >= 3 ? -1 : 1;
+    }
+    final byRate = (right.successRate ?? -1).compareTo(left.successRate ?? -1);
+    if (byRate != 0) return byRate;
+    final byTime = (left.averageMs ?? 0).compareTo(right.averageMs ?? 0);
+    return byTime != 0 ? byTime : first.key.compareTo(second.key);
   }
 
   static void record(
@@ -53,7 +68,7 @@ class MangaSourceHealth {
     required int elapsedMs,
     String? error,
   }) {
-    if (sourceId.isEmpty) return;
+    if (sourceId.isEmpty || PrivacyGate.guestMode) return;
     try {
       _ensureLoaded();
       final stats = _stats.putIfAbsent(sourceId, SourceHealthStats.new);

@@ -10,6 +10,9 @@ import 'package:anikumo/services/manga/js/gbk_table.dart';
 import 'package:anikumo/services/manga/js/manga_ui_gateway.dart';
 import 'package:anikumo/services/manga/js/venera_bridge.dart';
 import 'package:anikumo/services/manga/js/venera_scripts.dart';
+import 'package:anikumo/services/manga/js/web_compat.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
+import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batch 34: the manga JS source runtime, rebuilt on Venera's
@@ -706,6 +709,7 @@ class QjsEngineHost {
       // wrap makes re-evaluation safe — no class collision).
       unregister(jsKey);
     }
+    _pushCustomHeaders();
     final instanceKey = await _task([
       'register',
       jsKey,
@@ -746,7 +750,23 @@ class QjsEngineHost {
 
   /// Runs one dispatcher call for a registered source and
   /// returns the dispatcher's JSON string.
-  Future<String> execute(String jsKey, String kind, Map<String, dynamic> args) {
+  /// B398: push the per-source custom-headers snapshot
+  /// into the engine isolate (its bridge cannot read
+  /// GStorage). Sent before register (init may fetch) and
+  /// before every execute, so a header edit takes effect
+  /// on the next call without an engine restart. Port
+  /// order guarantees it lands before the task message.
+  void _pushCustomHeaders() {
+    _port?.send(['customHeaders', MangaSourceHeaders.customHeadersJson()]);
+  }
+
+  Future<String> execute(
+    String jsKey,
+    String kind,
+    Map<String, dynamic> args,
+  ) async {
+    await _ensureStarted();
+    _pushCustomHeaders();
     return _task(['call', jsKey, kind, jsonEncode(args)]);
   }
 }
@@ -957,11 +977,13 @@ void _qjsIsolateMain(_QjsInit init) async {
         return VeneraBridge.handle(payload?.toString() ?? '');
       },
     ]);
+    bindMangaWeb(setter);
     setter.free();
 
     qjs.evaluate(veneraScriptStash);
     qjs.evaluate(veneraBridgeScript);
     qjs.evaluate(init.library);
+    qjs.evaluate(mangaWebScript);
     qjs.evaluate(veneraCompatScript);
     qjs.evaluate(veneraOverridesScript);
     // Batch 76: GBK codec — after the overrides (it binds
@@ -980,6 +1002,11 @@ void _qjsIsolateMain(_QjsInit init) async {
 
   await for (final message in receive) {
     if (message is List && message.isNotEmpty) {
+      if (message[0] == 'customHeaders') {
+        // B398: custom-headers snapshot for VeneraBridge.
+        VeneraBridge.customHeadersJson = message[1]?.toString() ?? '';
+        continue;
+      }
       if (message[0] == 'ui_result') {
         final completer = uiPending.remove(message[1]);
         if (completer != null && !completer.isCompleted) {
@@ -1041,7 +1068,8 @@ Future<void> _qjsHandleTask(
       uiPort.send(['result', id, true, 'pong']);
     } else if (kind == 'register') {
       final jsKey = message[2] as String;
-      final code = message[3] as String;
+      // B403: normalize at the legacy engine door too.
+      final code = normalizeMangaScript(message[3] as String);
       final kvJson = message[4] as String;
       final className = VeneraEngine.extractClassName(code);
       if (className == null) {
@@ -1103,7 +1131,7 @@ Future<void> _qjsHandleTask(
       // returns a Dart Future for its Promise natively.
       final dynamic pending = qjs.evaluate(
         '__anikumoCall(${jsonEncode(jsKey)}, ${jsonEncode(callKind)},'
-        ' $argsJson)',
+        ' $argsJson).catch(error => { throw new Error(__mangaError(error, ${jsonEncode(callKind)})); })',
       );
       final dynamic result = pending is Future ? await pending : pending;
       uiPort.send(['result', id, true, result?.toString() ?? '']);

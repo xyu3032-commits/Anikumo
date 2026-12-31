@@ -144,6 +144,7 @@ class _MangaHistoryPageState extends State<MangaHistoryPage> {
                           width: 44,
                           height: 62,
                           radius: 6,
+                          sourceId: entry.mangaSource,
                         ),
                         const SizedBox(width: 12),
                         Expanded(

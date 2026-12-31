@@ -7,6 +7,7 @@ import 'package:anikumo/services/download/rate_limiter.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:anikumo/utils/path_guard.dart';
 
@@ -263,7 +264,9 @@ class MangaDownloadStore {
     List<MangaDownloadEntry> entries,
   ) async {
     if (_indexUnreadable) {
-      throw StateError('manga download index is unreadable; refusing to overwrite it');
+      throw StateError(
+        'manga download index is unreadable; refusing to overwrite it',
+      );
     }
     final file = await _indexFile();
     final encoded = jsonEncode([for (final e in entries) e.toJson()]);
@@ -279,10 +282,7 @@ class MangaDownloadStore {
   /// Serialized read-modify-write of one entry: replaces
   /// any record with the same key, or removes it when
   /// [entry] is null.
-  static Future<void> _upsertIndexEntry(
-    String key,
-    MangaDownloadEntry? entry,
-  ) {
+  static Future<void> _upsertIndexEntry(String key, MangaDownloadEntry? entry) {
     return _serializedIndex(() async {
       final current = await _loadIndexUnlocked();
       await _saveIndexUnlocked([
@@ -419,6 +419,7 @@ class MangaDownloadStore {
           final bytes = await loadProcessedImageBytes(
             cacheManager: null,
             spec: spec,
+            priority: MangaImagePriority.download,
           );
           await target.writeAsBytes(bytes, flush: true);
         } else {
@@ -427,9 +428,15 @@ class MangaDownloadStore {
           // dio.download) so the shared rate limiter
           // can pace the transfer.
           final response = await dio.get<ResponseBody>(
-            page.url,
+            MangaSourceHeaders.normalizeUrl(page.url),
             options: Options(
-              headers: page.headers,
+              // B398-C: custom/cookie/default headers, same
+              // as the reader (was declared-only -> 403).
+              headers: MangaSourceHeaders.merge(
+                sourceId: manga.source,
+                url: page.url,
+                declared: page.headers,
+              ),
               responseType: ResponseType.stream,
               // B348: bare Dio had no timeouts — one stalled
               // page hung the chapter (and its queue slot)
@@ -497,8 +504,7 @@ class MangaDownloadStore {
           'chapter directory escapes the downloads root',
         );
       }
-      final stamp =
-          '$pid-${DateTime.now().microsecondsSinceEpoch}';
+      final stamp = '$pid-${DateTime.now().microsecondsSinceEpoch}';
       final staging = Directory('${base.path}/.import-tmp-$stamp');
       final trash = Directory('${base.path}/.import-old-$stamp');
       var swapped = false;
@@ -506,8 +512,9 @@ class MangaDownloadStore {
         await staging.create(recursive: true);
         for (var i = 0; i < pages.length; i++) {
           final name = i.toString().padLeft(4, '0');
-          await File('${staging.path}/$name.img')
-              .writeAsBytes(pages[i], flush: true);
+          await File(
+            '${staging.path}/$name.img',
+          ).writeAsBytes(pages[i], flush: true);
         }
         await dir.parent.create(recursive: true);
         if (await dir.exists()) await dir.rename(trash.path);

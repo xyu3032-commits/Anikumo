@@ -4,7 +4,11 @@ import 'package:anikumo/bean/theme/violet_glass.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
+import 'package:anikumo/pages/manga/manga_loading_widgets.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
+import 'package:anikumo/services/manga/manga_category_utils.dart';
+import 'package:anikumo/services/manga/manga_engine_extras.dart';
+import 'package:anikumo/services/manga/manga_load_governor.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
@@ -28,6 +32,10 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
   // this one page.
   Map<String, List<MangaTag>> _tagsBySource = const {};
   bool _loading = true;
+  // B403: sources whose full tag list the user expanded
+  // past the virtualization window.
+  final Set<String> _expandedSources = {};
+  String _tagQuery = '';
 
   @override
   void initState() {
@@ -44,9 +52,14 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
 
   Future<void> _load() async {
     final sources = MangaSources.all();
-    final results = await Future.wait([
+    // B403: category loads go through the shared limiter
+    // (was an unbounded Future.wait over every source).
+    final results = await MangaConcurrencyLimiter(3).mapAll([
       for (final source in sources)
-        source.tags().catchError((_) => const <MangaTag>[]),
+        () => source
+            .tags()
+            .timeout(const Duration(seconds: 20))
+            .catchError((_) => const <MangaTag>[]),
     ]);
     if (!mounted) return;
     setState(() {
@@ -88,9 +101,27 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
               ],
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: TextField(
+              onChanged: (v) => setState(() => _tagQuery = v),
+              decoration: InputDecoration(
+                hintText: S.t('搜索分类标签'),
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ),
           Expanded(
             child: _loading
-                ? const Center(child: CircularProgressIndicator())
+                ? MangaSkeletonGrid(
+                    columns:
+                        GStorage.getSetting(SettingsKeys.mangaGridColumns),
+                    stage: MangaLoadStage.parse,
+                  )
                 : ListView(
         scrollCacheExtent: const ScrollCacheExtent.pixels(700),
                     padding: const EdgeInsets.fromLTRB(
@@ -158,43 +189,64 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
         ),
       ];
     }
-    final groups = <String, List<MangaTag>>{};
-    for (final tag in tags) {
-      groups.putIfAbsent(tag.group, () => []).add(tag);
-    }
-    final orderedGroups = ['genre', 'theme', 'format', 'content', '']
-        .where((group) => groups.containsKey(group))
-        .toList();
-    return [
-      for (final group in orderedGroups) ...[
-        if (group.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 8),
-            child: Row(
-              children: [
-                Container(
-                  width: 3,
-                  height: 14,
-                  decoration: BoxDecoration(
-                    gradient: VioletGlass.gradient,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  groups[group]!.first.groupLabel,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ],
+    var visible = filterMangaTags(tags, _tagQuery);
+    // B403: virtualization window — a source with thousands
+    // of tags used to build every chip in the ListView
+    // children. Render the window (96 + 24 overscan) and
+    // offer expand-all; searching bypasses the cap so a
+    // matched tag is never hidden behind it.
+    final window = mangaVirtualWindow(
+      total: visible.length,
+      firstVisible: 0,
+      visibleCount: 96,
+      overscan: 24,
+    );
+    final capped = _tagQuery.trim().isEmpty &&
+        !_expandedSources.contains(source.id) &&
+        window.end < visible.length;
+    if (capped) visible = visible.sublist(window.start, window.end);
+    if (visible.isEmpty) {
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Text(
+            S.t('没有匹配的分类标签'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+        ),
+      ];
+    }
+    return [
+      for (final group in groupMangaTags(visible)) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 10, bottom: 8),
+          child: Row(
+            children: [
+              Container(
+                width: 3,
+                height: 14,
+                decoration: BoxDecoration(
+                  gradient: VioletGlass.gradient,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(width: 7),
+              Text(
+                S.f('{}（{}）', [group.label, group.tags.length]),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final tag in groups[group]!)
+            for (final tag in group.tags)
               ActionChip(
                 label: Text(
                   tag.name,
@@ -209,6 +261,15 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
           ],
         ),
       ],
+      if (capped)
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: OutlinedButton(
+            onPressed: () =>
+                setState(() => _expandedSources.add(source.id)),
+            child: Text(S.f('展开全部 {} 个结果', [tags.length])),
+          ),
+        ),
     ];
   }
 }
@@ -254,9 +315,29 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
   // Batch 348a: refresh/load-more race guard (see _loadMore).
   int _loadGen = 0;
 
+  // B401: sort + status filter over loaded items, persisted.
+  MangaItemSort _sort = MangaItemSort.source;
+  String _statusFilter = '';
+
+  List<MangaItem> get _displayed => sortMangaItems(
+        MangaItemFilter(
+          statuses: _statusFilter.isEmpty ? const {} : {_statusFilter},
+        ).apply(_items),
+        _sort,
+      );
+
   @override
   void initState() {
     super.initState();
+    try {
+      final savedSort = GStorage.getSetting(SettingsKeys.mangaCategorySort);
+      _sort = MangaItemSort.values.firstWhere(
+        (v) => v.name == savedSort,
+        orElse: () => MangaItemSort.source,
+      );
+      _statusFilter =
+          GStorage.getSetting(SettingsKeys.mangaCategoryStatusFilter);
+    } catch (_) {}
     _loadFirst();
   }
 
@@ -316,15 +397,10 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
           )
           .timeout(const Duration(seconds: 30));
       if (!mounted || gen != _loadGen) return;
-      final batch = nextMangaPageBatch(
-        [for (final item in _items) item.storageKey],
-        items,
-      );
+      final additions = mergeMangaPageAdditions(_items, items);
       setState(() {
-        _items.addAll(batch.additions);
-        _hasMore = _endOfList.record(
-          addedNew: batch.additions.isNotEmpty,
-        );
+        _items.addAll(additions);
+        _hasMore = _endOfList.record(addedNew: additions.isNotEmpty);
         _nextPage++;
       });
     } catch (_) {
@@ -338,10 +414,47 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
   @override
   Widget build(BuildContext context) {
     final columns = GStorage.getSetting(SettingsKeys.mangaGridColumns);
+    final displayed = _displayed;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.tag.name)),
+      appBar: AppBar(
+        title: Text(widget.tag.name),
+        actions: [
+          PopupMenuButton<MangaItemSort>(
+            icon: const Icon(Icons.sort),
+            tooltip: S.t('排序'),
+            initialValue: _sort,
+            onSelected: (sort) {
+              setState(() => _sort = sort);
+              GStorage.putSetting(
+                SettingsKeys.mangaCategorySort,
+                sort.name,
+              );
+            },
+            itemBuilder: (context) => [
+              for (final (sort, label) in [
+                (MangaItemSort.source, S.t('源站顺序')),
+                (MangaItemSort.titleAsc, S.t('标题 A-Z')),
+                (MangaItemSort.titleDesc, S.t('标题 Z-A')),
+                (MangaItemSort.yearDesc, S.t('年份新到旧')),
+                (MangaItemSort.yearAsc, S.t('年份旧到新')),
+                (MangaItemSort.authorAsc, S.t('作者 A-Z')),
+              ])
+                PopupMenuItem(value: sort, child: Text(label)),
+            ],
+          ),
+        ],
+      ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? MangaSkeletonGrid(
+              columns: columns,
+              stage: MangaLoadStage.connect,
+              sourceName: widget.args.source.name,
+              onCancel: () => setState(() {
+                _loadGen++;
+                _loading = false;
+                if (_items.isEmpty) _errorText = S.t('已取消加载');
+              }),
+            )
           : _items.isEmpty && _errorText != null
               ? Center(
                   child: Column(
@@ -372,7 +485,48 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
                 )
               : _items.isEmpty
               ? Center(child: Text(S.t('这个分类下暂时没有漫画')))
-              : NotificationListener<ScrollNotification>(
+              : Column(
+                  children: [
+                    SizedBox(
+                      height: 44,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        children: [
+                          for (final (value, label) in [
+                            ('', S.t('全部状态')),
+                            ('ongoing', S.t('连载中')),
+                            ('completed', S.t('已完结')),
+                            ('hiatus', S.t('休刊')),
+                          ])
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
+                              child: ChoiceChip(
+                                label: Text(label),
+                                selected: _statusFilter == value,
+                                onSelected: (_) {
+                                  setState(() => _statusFilter = value);
+                                  GStorage.putSetting(
+                                    SettingsKeys.mangaCategoryStatusFilter,
+                                    value,
+                                  );
+                                },
+                              ),
+                            ),
+                          if (_statusFilter.isNotEmpty)
+                            Center(
+                              child: Text(
+                                S.f('筛选后 {} 部', [displayed.length]),
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: displayed.isEmpty
+                          ? Center(child: Text(S.t('筛选后没有漫画')))
+                          : NotificationListener<ScrollNotification>(
                   onNotification: (notification) {
                     // Batch 16: prefetch the next page before the
                     // end (was a manual button only).
@@ -398,7 +552,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
                     crossAxisSpacing: 12,
                     childAspectRatio: 0.52,
                   ),
-                  itemCount: _items.length +
+                  itemCount: displayed.length +
                       ((_hasMore ||
                               _loadingMore ||
                               _loadMoreFailed ||
@@ -406,35 +560,18 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
                           ? 1
                           : 0),
                   itemBuilder: (context, index) {
-                    if (index == _items.length) {
-                      if (_loadingMore) {
-                        return const Center(
-                          child: CircularProgressIndicator(),
-                        );
-                      }
-                      if (_loadMoreFailed) {
-                        return Center(
-                          child: OutlinedButton(
-                            onPressed: _loadMore,
-                            child: Text(S.t('加载失败，点按重试')),
-                          ),
-                        );
-                      }
+                    if (index == displayed.length) {
                       return Center(
-                        child: Text(
-                          _hasMore ? S.t('继续下滑自动加载') : S.t('没有更多了'),
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .onSurfaceVariant,
-                              ),
+                        child: MangaListFooter(
+                          loadingMore: _loadingMore,
+                          loadMoreFailed: _loadMoreFailed,
+                          hasMore: _hasMore,
+                          count: _items.length,
+                          onRetry: _loadMore,
                         ),
                       );
                     }
-                    final item = _items[index];
+                    final item = displayed[index];
                     return MangaRailCard(
                       item: item,
                       width: double.infinity,
@@ -445,6 +582,9 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
                     );
                   },
                   ),
+                ),
+                    ),
+                  ],
                 ),
     );
   }

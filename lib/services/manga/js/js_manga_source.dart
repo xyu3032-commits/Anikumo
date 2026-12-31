@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 /// Batch 199: the surface every JS-backed manga source
@@ -111,6 +112,10 @@ class JsMangaSource extends JsBackedMangaSource {
     try {
       return await search('', limit: limit, page: page);
     } catch (_) {
+      // B398: same as the MangaKit host — empty explore
+      // plus a failing blank search must not collapse
+      // into "success, 0 items"; surface the failure.
+      if (items.isEmpty) rethrow;
       return items;
     }
   }
@@ -771,7 +776,20 @@ String? parseJsChapterNumber(String title) {
 /// URL strings, or {url, headers} objects on sources whose CDN
 /// needs per-image headers.
 List<MangaPage> mapJsPages(Map<String, dynamic> result) {
-  final images = result['images'] ?? result['urls'] ?? result['pages'];
+  var images = result['images'] ?? result['urls'] ?? result['pages'];
+  // B403: page-HTML fallback — a source that returns the
+  // chapter markup (html/body/content) instead of a URL
+  // list still yields pages via lazy-attr/srcset/background
+  // extraction, instead of an empty chapter.
+  if (images is! List || images.isEmpty) {
+    final html = result['html'] ?? result['body'] ?? result['content'];
+    if (html is String && html.contains('<')) {
+      images = extractMangaPageUrlsFromHtml(
+        html,
+        baseUrl: result['url']?.toString(),
+      );
+    }
+  }
   if (images is! List) return const [];
   final fallbackHeaders = <String, String>{};
   final rawHeaders = result['imageHeaders'] ?? result['headers'];
@@ -803,7 +821,12 @@ List<MangaPage> mapJsPages(Map<String, dynamic> result) {
   }
 
   for (final image in images) {
-    if (image is String) {
+    if (image is String && image.contains('<img')) {
+      // B403: an entry that is itself an <img> tag.
+      for (final url in extractMangaPageUrlsFromHtml(image)) {
+        addPage(url, fallbackHeaders);
+      }
+    } else if (image is String) {
       addPage(image, fallbackHeaders);
     } else if (image is Map && image['url'] != null) {
       addPage(

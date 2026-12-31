@@ -11,6 +11,7 @@ import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/legado_manga_source.dart';
 import 'package:anikumo/services/manga/local_manga_source.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/novel/legado_def.dart';
 import 'package:anikumo/services/novel/legado_parse.dart';
 import 'package:anikumo/services/novel/novel_source.dart';
@@ -316,7 +317,12 @@ class MangaSources {
     required String code,
     String? origin,
   }) async {
-    if (VeneraEngine.extractClassName(code) == null) {
+    // B403: foreign export styles (ESM/CommonJS/callback)
+    // are normalized onto the engine slot before storage;
+    // a Venera class passes through untouched.
+    final normalizedCode = normalizeMangaScript(code);
+    if (VeneraEngine.extractClassName(normalizedCode) == null &&
+        !normalizedCode.contains('__mangaSourceExport')) {
       throw const FormatException('不是有效的 JS 源文件');
     }
     // Batch 190: remember where this source's file came
@@ -334,7 +340,7 @@ class MangaSources {
         'name': name,
         'version': version,
         'fileName': fileName,
-        'code': code,
+        'code': normalizedCode,
         if (effectiveOrigin != null) 'origin': effectiveOrigin,
       },
     ];
@@ -370,7 +376,13 @@ class MangaSources {
         r'^\s*' + label + r'''\s*=\s*["']([^"']+)["']''',
         multiLine: true,
       ).firstMatch(body);
-      return match?.group(1)?.trim();
+      if (match != null) return match.group(1)?.trim();
+      // B404: plain ESM/CommonJS export object literal —
+      // `key: 'x'` / `"name": "y"` property form.
+      final prop = RegExp(
+        r'''["']?''' + label + r'''["']?\s*:\s*["']([^"']+)["']''',
+      ).firstMatch(body);
+      return prop?.group(1)?.trim();
     }
 
     var key = field('key') ?? '';
@@ -396,7 +408,12 @@ class MangaSources {
     String fileName = '',
     String? origin,
   }) async {
-    if (VeneraEngine.extractClassName(code) == null) {
+    // B403: normalize first so ESM/CommonJS sources install
+    // through the same path (installJs re-normalizes, which
+    // is idempotent for the slot form).
+    code = normalizeMangaScript(code);
+    if (VeneraEngine.extractClassName(code) == null &&
+        !code.contains('__mangaSourceExport')) {
       throw const FormatException('不是有效的 JS 源文件（没有找到源类）');
     }
     final meta = extractJsMetadata(code);

@@ -8,6 +8,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:anikumo/bean/widget/motion_kit.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 import 'package:anikumo/services/manga/manga_trim.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/bean/widget/repaired_cover.dart';
@@ -16,6 +17,15 @@ import 'package:anikumo/utils/title_text.dart';
 /// Shared building blocks for the manga zone's own visual language:
 /// taller covers, denser rails, status dots — deliberately distinct
 /// from the anime pages' card system.
+
+/// B398-C: cover headers with the source's custom headers,
+/// cookie jar and browser defaults merged in.
+Map<String, String> mangaCoverEffectiveHeaders(MangaItem item) =>
+    MangaSourceHeaders.merge(
+      sourceId: item.source,
+      url: MangaSourceHeaders.normalizeUrl(item.coverUrl),
+      declared: item.coverHeaders,
+    );
 
 class MangaCover extends StatelessWidget {
   const MangaCover({
@@ -28,6 +38,7 @@ class MangaCover extends StatelessWidget {
     this.transformOf,
     this.transform,
     this.repairKey,
+    this.sourceId,
   });
 
   final String url;
@@ -46,9 +57,23 @@ class MangaCover extends StatelessWidget {
   /// B356 (#32): repaired-cover identity, when known.
   final String? repairKey;
 
+  /// B398-C: when known, custom/default headers for this
+  /// source are merged over [headers] at load time.
+  final String? sourceId;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    // B398-C: protocol-relative/relative cover URLs and
+    // per-source custom headers (see MangaSourceHeaders).
+    final effectiveUrl = MangaSourceHeaders.normalizeUrl(url);
+    final effectiveHeaders = sourceId == null
+        ? headers
+        : MangaSourceHeaders.merge(
+            sourceId: sourceId!,
+            url: effectiveUrl,
+            declared: headers,
+          );
     final Widget placeholder = Container(
       width: width,
       height: height,
@@ -66,59 +91,59 @@ class MangaCover extends StatelessWidget {
         repairKey: repairKey,
         width: width,
         height: height,
-        fallback: url.isEmpty
-          ? Container(
-              width: width,
-              height: height,
-              color: theme.colorScheme.surfaceContainerHighest,
-              child: const Icon(AnikumoIcons.menu_book_outlined),
-            )
-          : url.startsWith('file://')
-              // Batch 102: local (imported) books carry their
-              // cover as an extracted page file.
-              ? Image.file(
-                  File(Uri.parse(url).toFilePath()),
-                  width: width,
-                  height: height,
-                  fit: BoxFit.cover,
-                  cacheWidth: (width * 2).round(),
-                  errorBuilder: (context, _, _) => error,
-                )
-              : transformOf != null && transform != null
-                  ? MangaTransformedImage(
-                      url: url,
-                      headers: headers,
-                      cacheManager: mangaCoverCacheManager,
-                      transform: transform!,
-                      width: width,
-                      height: height,
-                      fit: BoxFit.cover,
-                      memCacheWidth: (width * 2).round(),
-                      placeholder: placeholder,
-                      errorWidget: error,
-                    )
-                  : CachedNetworkImage(
-                      // Batch 49: no fade-in on covers. During a
-                      // fling, dozens of covers fading in at once are
-                      // dozens of concurrent opacity layers — the
-                      // image just appears now (it is already decoded
-                      // at display size).
-                      fadeInDuration: Duration.zero,
-                      fadeOutDuration: Duration.zero,
-                      imageUrl: url,
-                      httpHeaders: headers,
-                      // Batch 102: covers use their own gated
-                      // cache store now.
-                      cacheManager: mangaCoverCacheManager,
-                      width: width,
-                      height: height,
-                      fit: BoxFit.cover,
-                      // Decode at (up to) twice the display width: grid
-                      // covers no longer decode full-size images.
-                      memCacheWidth: (width * 2).round(),
-                      placeholder: (context, _) => placeholder,
-                      errorWidget: (context, _, _) => error,
-                    ),
+        fallback: effectiveUrl.isEmpty
+            ? Container(
+                width: width,
+                height: height,
+                color: theme.colorScheme.surfaceContainerHighest,
+                child: const Icon(AnikumoIcons.menu_book_outlined),
+              )
+            : effectiveUrl.startsWith('file://')
+            // Batch 102: local (imported) books carry their
+            // cover as an extracted page file.
+            ? Image.file(
+                File(Uri.parse(effectiveUrl).toFilePath()),
+                width: width,
+                height: height,
+                fit: BoxFit.cover,
+                cacheWidth: (width * 2).round(),
+                errorBuilder: (context, _, _) => error,
+              )
+            : transformOf != null && transform != null
+            ? MangaTransformedImage(
+                url: effectiveUrl,
+                headers: effectiveHeaders,
+                cacheManager: mangaCoverCacheManager,
+                transform: transform!,
+                width: width,
+                height: height,
+                fit: BoxFit.cover,
+                memCacheWidth: (width * 2).round(),
+                placeholder: placeholder,
+                errorWidget: error,
+              )
+            : CachedNetworkImage(
+                // Batch 49: no fade-in on covers. During a
+                // fling, dozens of covers fading in at once are
+                // dozens of concurrent opacity layers — the
+                // image just appears now (it is already decoded
+                // at display size).
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: Duration.zero,
+                imageUrl: effectiveUrl,
+                httpHeaders: effectiveHeaders,
+                // Batch 102: covers use their own gated
+                // cache store now.
+                cacheManager: mangaCoverCacheManager,
+                width: width,
+                height: height,
+                fit: BoxFit.cover,
+                // Decode at (up to) twice the display width: grid
+                // covers no longer decode full-size images.
+                memCacheWidth: (width * 2).round(),
+                placeholder: (context, _) => placeholder,
+                errorWidget: (context, _, _) => error,
+              ),
       ),
     );
   }
@@ -141,9 +166,11 @@ class MangaTransformedImage extends StatefulWidget {
     required this.fit,
     required this.placeholder,
     required this.errorWidget,
+    this.errorBuilder,
     this.width,
     this.height,
     this.memCacheWidth,
+    this.priority = MangaImagePriority.cover,
   });
 
   final String url;
@@ -162,12 +189,19 @@ class MangaTransformedImage extends StatefulWidget {
   final double? height;
   final BoxFit fit;
   final int? memCacheWidth;
+
+  /// B403: image-queue priority (covers default;
+  /// reader pages pass visible).
+  final MangaImagePriority priority;
   final Widget placeholder;
   final Widget errorWidget;
 
+  /// B398-C: receives the real load error (HTTP code /
+  /// decode failure) instead of the static [errorWidget].
+  final Widget Function(Object error)? errorBuilder;
+
   @override
-  State<MangaTransformedImage> createState() =>
-      _MangaTransformedImageState();
+  State<MangaTransformedImage> createState() => _MangaTransformedImageState();
 }
 
 class _MangaTransformedImageState extends State<MangaTransformedImage> {
@@ -193,6 +227,7 @@ class _MangaTransformedImageState extends State<MangaTransformedImage> {
       return loadProcessedImageBytes(
         cacheManager: widget.cacheManager,
         spec: spec,
+        priority: widget.priority,
       );
     }
     return loadTransformedImageBytes(
@@ -200,6 +235,7 @@ class _MangaTransformedImageState extends State<MangaTransformedImage> {
       url: widget.url,
       headers: widget.headers,
       transform: widget.transform!,
+      priority: widget.priority,
     );
   }
 
@@ -208,7 +244,10 @@ class _MangaTransformedImageState extends State<MangaTransformedImage> {
     return FutureBuilder<Uint8List>(
       future: _bytes,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return widget.errorWidget;
+        if (snapshot.hasError) {
+          return widget.errorBuilder?.call(snapshot.error!) ??
+              widget.errorWidget;
+        }
         final data = snapshot.data;
         if (data == null) return widget.placeholder;
         return Image.memory(
@@ -218,7 +257,8 @@ class _MangaTransformedImageState extends State<MangaTransformedImage> {
           fit: widget.fit,
           cacheWidth: widget.memCacheWidth,
           gaplessPlayback: true,
-          errorBuilder: (context, _, _) => widget.errorWidget,
+          errorBuilder: (context, error, _) =>
+              widget.errorBuilder?.call(error) ?? widget.errorWidget,
         );
       },
     );
@@ -240,6 +280,7 @@ class MangaTrimmedPageImage extends StatefulWidget {
     required this.fit,
     required this.placeholder,
     required this.errorWidget,
+    this.errorBuilder,
     this.memCacheWidth,
   });
 
@@ -248,6 +289,9 @@ class MangaTrimmedPageImage extends StatefulWidget {
   final int? memCacheWidth;
   final Widget placeholder;
   final Widget errorWidget;
+
+  /// B398-C: see MangaTransformedImage.errorBuilder.
+  final Widget Function(Object error)? errorBuilder;
 
   @override
   State<MangaTrimmedPageImage> createState() => _MangaTrimmedPageImageState();
@@ -272,7 +316,10 @@ class _MangaTrimmedPageImageState extends State<MangaTrimmedPageImage> {
     return FutureBuilder<Uint8List>(
       future: _bytes,
       builder: (context, snapshot) {
-        if (snapshot.hasError) return widget.errorWidget;
+        if (snapshot.hasError) {
+          return widget.errorBuilder?.call(snapshot.error!) ??
+              widget.errorWidget;
+        }
         final data = snapshot.data;
         if (data == null) return widget.placeholder;
         return Image.memory(
@@ -280,7 +327,8 @@ class _MangaTrimmedPageImageState extends State<MangaTrimmedPageImage> {
           fit: widget.fit,
           cacheWidth: widget.memCacheWidth,
           gaplessPlayback: true,
-          errorBuilder: (context, _, _) => widget.errorWidget,
+          errorBuilder: (context, error, _) =>
+              widget.errorBuilder?.call(error) ?? widget.errorWidget,
         );
       },
     );
@@ -311,168 +359,192 @@ class MangaRailCard extends StatelessWidget {
     return RepaintBoundary(
       child: PressableScale(
         child: LayoutBuilder(
-      builder: (context, constraints) {
-        final cardWidth = width.isInfinite ? constraints.maxWidth : width;
-        return SizedBox(
-          width: cardWidth,
-          // The cover flexes to whatever height the cell/rail
-          // leaves after the title block — a fixed cover height
-          // overflowed grid cells by ~7px with two-line titles.
-          child: InkWell(
-            onTap: () {
-              if (TapDebouncer.accept('manga:${item.source}:${item.id}')) {
-                onTap();
-              }
-            },
-            borderRadius: BorderRadius.circular(8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(14),
-                        child: item.coverUrl.isEmpty
-                        ? Container(
-                            color: theme.colorScheme.surfaceContainerHighest,
-                            child: const Center(
-                              child: Icon(AnikumoIcons.menu_book_outlined),
-                            ),
-                          )
-                        : item.coverUrl.startsWith('file://')
-                            // Batch 102: local (imported) books.
-                            ? Image.file(
-                                File(Uri.parse(item.coverUrl).toFilePath()),
-                                width: cardWidth,
-                                fit: BoxFit.cover,
-                                cacheWidth: (cardWidth *
-                                        MediaQuery.devicePixelRatioOf(
-                                            context))
-                                    .round(),
-                                errorBuilder: (context, _, _) => Container(
-                                  color: theme.colorScheme
-                                      .surfaceContainerHighest,
-                                  child: const Center(
-                                    child: Icon(AnikumoIcons.broken_image_outlined),
-                                  ),
-                                ),
-                              )
-                            : coverTransformCallback(item) != null
+          builder: (context, constraints) {
+            final cardWidth = width.isInfinite ? constraints.maxWidth : width;
+            return SizedBox(
+              width: cardWidth,
+              // The cover flexes to whatever height the cell/rail
+              // leaves after the title block — a fixed cover height
+              // overflowed grid cells by ~7px with two-line titles.
+              child: InkWell(
+                onTap: () {
+                  if (TapDebouncer.accept('manga:${item.source}:${item.id}')) {
+                    onTap();
+                  }
+                },
+                borderRadius: BorderRadius.circular(8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: item.coverUrl.isEmpty
+                                ? Container(
+                                    color: theme
+                                        .colorScheme
+                                        .surfaceContainerHighest,
+                                    child: const Center(
+                                      child: Icon(
+                                        AnikumoIcons.menu_book_outlined,
+                                      ),
+                                    ),
+                                  )
+                                : item.coverUrl.startsWith('file://')
+                                // Batch 102: local (imported) books.
+                                ? Image.file(
+                                    File(Uri.parse(item.coverUrl).toFilePath()),
+                                    width: cardWidth,
+                                    fit: BoxFit.cover,
+                                    cacheWidth:
+                                        (cardWidth *
+                                                MediaQuery.devicePixelRatioOf(
+                                                  context,
+                                                ))
+                                            .round(),
+                                    errorBuilder: (context, _, _) => Container(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      child: const Center(
+                                        child: Icon(
+                                          AnikumoIcons.broken_image_outlined,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : coverTransformCallback(item) != null
                                 // Batch 102: covers whose bytes an
                                 // onResponse transform must fix.
                                 ? MangaTransformedImage(
                                     url: item.coverUrl,
-                                    headers: item.coverHeaders,
+                                    headers: mangaCoverEffectiveHeaders(item),
                                     cacheManager: mangaCoverCacheManager,
                                     transform: coverTransformCallback(item)!,
                                     width: cardWidth,
                                     fit: BoxFit.cover,
-                                    memCacheWidth: (cardWidth *
-                                            MediaQuery.devicePixelRatioOf(
-                                                context))
-                                        .round(),
+                                    memCacheWidth:
+                                        (cardWidth *
+                                                MediaQuery.devicePixelRatioOf(
+                                                  context,
+                                                ))
+                                            .round(),
                                     placeholder: Container(
-                                      color: theme.colorScheme
+                                      color: theme
+                                          .colorScheme
                                           .surfaceContainerHighest,
                                     ),
                                     errorWidget: Container(
-                                      color: theme.colorScheme
+                                      color: theme
+                                          .colorScheme
                                           .surfaceContainerHighest,
                                       child: const Center(
-                                        child:
-                                            Icon(AnikumoIcons.broken_image_outlined),
+                                        child: Icon(
+                                          AnikumoIcons.broken_image_outlined,
+                                        ),
                                       ),
                                     ),
                                   )
                                 : CachedNetworkImage(
-                            imageUrl: item.coverUrl,
-                            httpHeaders: item.coverHeaders,
-                            // Batch 102: dedicated gated cover store.
-                            cacheManager: mangaCoverCacheManager,
-                            width: cardWidth,
-                            fit: BoxFit.cover,
-                            // Batch 92: no fade-in, matching
-                            // MangaCover (batch 49) and the
-                            // reader (batch 88) — this card
-                            // still used the 500ms default,
-                            // so grid covers kept cross-fading
-                            // in while everything around them
-                            // appeared instantly.
-                            fadeInDuration: Duration.zero,
-                            fadeOutDuration: Duration.zero,
-                            // Batch 21: decode at the real
-                            // device pixel ratio — the fixed
-                            // x2 under-decoded (blurry covers)
-                            // on DPR-3 phones.
-                            memCacheWidth: (cardWidth *
-                                    MediaQuery.devicePixelRatioOf(
-                                        context))
-                                .round(),
-                            placeholder: (context, _) => Container(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                            ),
-                            errorWidget: (context, _, _) => Container(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              child: const Center(
-                                child: Icon(AnikumoIcons.broken_image_outlined),
+                                    imageUrl: item.coverUrl,
+                                    httpHeaders: mangaCoverEffectiveHeaders(
+                                      item,
+                                    ),
+                                    // Batch 102: dedicated gated cover store.
+                                    cacheManager: mangaCoverCacheManager,
+                                    width: cardWidth,
+                                    fit: BoxFit.cover,
+                                    // Batch 92: no fade-in, matching
+                                    // MangaCover (batch 49) and the
+                                    // reader (batch 88) — this card
+                                    // still used the 500ms default,
+                                    // so grid covers kept cross-fading
+                                    // in while everything around them
+                                    // appeared instantly.
+                                    fadeInDuration: Duration.zero,
+                                    fadeOutDuration: Duration.zero,
+                                    // Batch 21: decode at the real
+                                    // device pixel ratio — the fixed
+                                    // x2 under-decoded (blurry covers)
+                                    // on DPR-3 phones.
+                                    memCacheWidth:
+                                        (cardWidth *
+                                                MediaQuery.devicePixelRatioOf(
+                                                  context,
+                                                ))
+                                            .round(),
+                                    placeholder: (context, _) => Container(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                    ),
+                                    errorWidget: (context, _, _) => Container(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      child: const Center(
+                                        child: Icon(
+                                          AnikumoIcons.broken_image_outlined,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                          ),
+                          if (badge != null)
+                            Positioned(
+                              left: 4,
+                              top: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Text(
+                                  badge!,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 9,
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                        ],
                       ),
-                      if (badge != null)
-                        Positioned(
-                          left: 4,
-                          top: 4,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 5,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              badge!,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 9,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      cleanTitleText(item.title),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        height: 1.25,
+                      ),
+                    ),
+                    // Batch 92: the status line is always
+                    // rendered (empty when there is no status),
+                    // reserving its height — in a fixed-height
+                    // rail every cover now gets the same height
+                    // instead of status-less cards stretching
+                    // taller than their neighbours.
+                    Text(
+                      item.statusLabel,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: theme.colorScheme.outline,
+                      ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  cleanTitleText(item.title),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    height: 1.25,
-                  ),
-                ),
-                // Batch 92: the status line is always
-                // rendered (empty when there is no status),
-                // reserving its height — in a fixed-height
-                // rail every cover now gets the same height
-                // instead of status-less cards stretching
-                // taller than their neighbours.
-                Text(
-                  item.statusLabel,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    color: theme.colorScheme.outline,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        );
-      },
+              ),
+            );
+          },
         ),
       ),
     );
@@ -505,6 +577,7 @@ class MangaListRow extends StatelessWidget {
               height: 62,
               radius: 8,
               headers: item.coverHeaders,
+              sourceId: item.source,
               transformOf: item.coverTransformOf,
               transform: coverTransformCallback(item),
             ),
@@ -537,7 +610,10 @@ class MangaListRow extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(AnikumoIcons.chevron_right_rounded, color: theme.colorScheme.outline),
+            Icon(
+              AnikumoIcons.chevron_right_rounded,
+              color: theme.colorScheme.outline,
+            ),
           ],
         ),
       ),
