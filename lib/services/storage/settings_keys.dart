@@ -1388,6 +1388,39 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B414 gap29 wiring: sandbox learned hosts / strict
+  /// mode, request recorder, pre-download, crash log.
+  static const gapSandboxHostsJson = SettingKey<String>(
+    'gapSandboxHostsJson',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const gapSandboxStrict = SettingKey<bool>(
+    'gapSandboxStrict',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const gapRequestRecorderEnabled = SettingKey<bool>(
+    'gapRequestRecorderEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+  static const gapPreDownloadEnabled = SettingKey<bool>(
+    'gapPreDownloadEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+  static const gapHealthPatrolEnabled = SettingKey<bool>(
+    'gapHealthPatrolEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+  static const gapCrashLogText = SettingKey<String>(
+    'gapCrashLogText',
+    '',
+    group: SettingGroup.misc,
+  );
+
   /// B399-B: last AI-assisted header adaptation result per
   /// source (JSON object of source id -> outcome/tried/at/
   /// via/header NAMES only — never header values, cookies
@@ -4929,6 +4962,12 @@ class SettingsKeys {
     mangaCustomHeadersJson,
     hotfixAutoCheck,
     hotfixManifestUrl,
+    gapSandboxHostsJson,
+    gapSandboxStrict,
+    gapRequestRecorderEnabled,
+    gapPreDownloadEnabled,
+    gapHealthPatrolEnabled,
+    gapCrashLogText,
     mangaAiAdaptLastJson,
     mangaTapToTurn,
     mangaReverseTap,

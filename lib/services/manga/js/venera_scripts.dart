@@ -982,7 +982,14 @@ var __anikumoEmptyElement = {
   parentNode: null,
   nextElementSibling: null,
   previousElementSibling: null,
-  get attributes() { return {}; },
+  // B411: any attribute read degrades to '' so source code
+  // like attributes.href.split('/') yields '' (filtered by
+  // id checks) instead of crashing the whole list.
+  get attributes() {
+    return typeof Proxy === 'function'
+        ? new Proxy({}, { get: function () { return ''; } })
+        : {};
+  },
   getAttribute: function () { return null; },
   hasAttribute: function () { return false; },
   querySelector: function () { return __anikumoEmptyElement; },
@@ -1717,6 +1724,56 @@ var __anikumoStatusText = {
   503: 'Service Unavailable', 504: 'Gateway Timeout',
 };
 
+// B412: tolerant response JSON, mirroring the MangaKit
+// host shim — BOM/prefix junk extracts the first JSON
+// value via a balanced-bracket scan (O(n) per candidate,
+// at most 8); an HTML error page surfaces as a readable
+// status+fragment error instead of "unexpected token".
+function __anikumoParseJson(text, status) {
+  var t = String(text == null ? '' : text)
+      .replace(/^[\uFEFF\s]+/, '').replace(/\s+$/, '');
+  try { return JSON.parse(t); } catch (e) {}
+  if (t && t.charAt(0) !== '<') {
+    var from = 0;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      var start = -1;
+      for (var i = from; i < t.length; i++) {
+        if (t[i] === '{' || t[i] === '[') { start = i; break; }
+      }
+      if (start < 0) break;
+      var stack = [t[start] === '{' ? '}' : ']'];
+      var inStr = false;
+      var esc = false;
+      var end = -1;
+      for (var j = start + 1; j < t.length; j++) {
+        var c = t[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (c === '\\') esc = true;
+          else if (c === '"') inStr = false;
+          continue;
+        }
+        if (c === '"') inStr = true;
+        else if (c === '{') stack.push('}');
+        else if (c === '[') stack.push(']');
+        else if (c === '}' || c === ']') {
+          if (stack.pop() !== c) break;
+          if (stack.length === 0) { end = j; break; }
+        }
+      }
+      if (end > start) {
+        try { return JSON.parse(t.slice(start, end + 1)); }
+        catch (e2) {}
+      }
+      from = start + 1;
+    }
+  }
+  var frag = t.slice(0, 80)
+      .replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '·');
+  throw new Error('response is not JSON (status ' +
+      (status || '?') + '): ' + (frag || '(empty body)'));
+}
+
 function __anikumoMakeResponse(parts) {
   var bytes = parts.bytes || new Uint8Array(0);
   var status = parts.status || 0;
@@ -1742,7 +1799,7 @@ function __anikumoMakeResponse(parts) {
     },
     json: async function () {
       res.bodyUsed = true;
-      return JSON.parse(decodeText());
+      return __anikumoParseJson(decodeText(), status);
     },
     arrayBuffer: async function () {
       res.bodyUsed = true;
@@ -1869,7 +1926,7 @@ if (typeof Request === 'undefined') {
     async text() {
       return typeof this._body === 'string' ? this._body : '';
     }
-    async json() { return JSON.parse(await this.text()); }
+    async json() { return __anikumoParseJson(await this.text(), 0); }
     async arrayBuffer() {
       return __anikumoBytes(this._body).slice().buffer;
     }

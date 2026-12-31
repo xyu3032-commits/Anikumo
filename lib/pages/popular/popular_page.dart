@@ -55,6 +55,17 @@ class _PopularPageState extends State<PopularPage> with RouteAware {
   /// share one read (the old rail loaded its own copy).
   List<ContinueEntry> _continueEntries = const [];
 
+  // B416: _filtered/_tasteRailSliver ran on EVERY build
+  // (keyword JSON decode + privacy state decode + taste
+  // profile over all collectibles), and the Observer
+  // rebuilds on any feed change. Memoize on the inputs
+  // that can actually change the result.
+  List<BangumiItem>? _filteredCache;
+  Object? _filteredKey;
+  List<BangumiItem>? _tasteCache;
+  Object? _tasteKey;
+  String _tasteSubtitle = '';
+
   @override
   void initState() {
     super.initState();
@@ -339,12 +350,24 @@ class _PopularPageState extends State<PopularPage> with RouteAware {
   // keywords. Batch 44: shared by the grid and the new
   // spotlight/rank presentations of the same list.
   List<BangumiItem> _filtered(List<BangumiItem> rawList) {
+    final key = (
+      identityHashCode(rawList),
+      rawList.length,
+      rawList.isEmpty ? 0 : rawList.first.id,
+      rawList.isEmpty ? 0 : rawList.last.id,
+      PrivacySpace.revision.value,
+      PrivacyGate.guestRevision.value,
+      GStorage.getSetting(SettingsKeys.titleFilterJson),
+    );
+    if (_filteredCache != null && _filteredKey == key) {
+      return _filteredCache!;
+    }
     final filterKeywords = TitleFilterStore.loadKeywords();
     // B375: the home recommendation pool (hero / ranking /
     // taste rail / feed all read this list) excludes
     // locked privacy-space works even when they trend.
     final hidden = PrivacySpace.hiddenChecker();
-    return [
+    final result = [
       for (final item in rawList)
         if (!hidden('anime:${item.id}') &&
             (filterKeywords.isEmpty ||
@@ -354,6 +377,9 @@ class _PopularPageState extends State<PopularPage> with RouteAware {
                 )))
           item,
     ];
+    _filteredCache = result;
+    _filteredKey = key;
+    return result;
   }
 
   /// Batch 290: the immersive hero. Source order per
@@ -450,24 +476,42 @@ class _PopularPageState extends State<PopularPage> with RouteAware {
     if (list.isEmpty) {
       return const SliverToBoxAdapter(child: SizedBox.shrink());
     }
-    final profile = currentTasteProfile();
-    final ranked = profile.isCold
-        ? list.take(12).toList()
-        : rankByTaste(
-            list,
-            profile,
-            tagsOf: (i) => [for (final t in i.tags) t.name],
-            yearOf: (i) => int.tryParse(i.airDate.split('-').first),
-          ).take(12).toList();
-    final topTag = profile.topTags.isEmpty ? '' : profile.topTags.first.key;
+    // B416: taste profile scans all collectibles; memoize
+    // per feed identity (collect changes rarely, and a
+    // stale rail until next feed change is invisible).
+    final tasteKey = (
+      identityHashCode(list),
+      list.length,
+      list.isEmpty ? 0 : list.first.id,
+      GStorage.collectibles.length,
+    );
+    final List<BangumiItem> ranked;
+    if (_tasteCache != null && _tasteKey == tasteKey) {
+      ranked = _tasteCache!;
+    } else {
+      final profile = currentTasteProfile();
+      ranked = profile.isCold
+          ? list.take(12).toList()
+          : rankByTaste(
+              list,
+              profile,
+              tagsOf: (i) => [for (final t in i.tags) t.name],
+              yearOf: (i) => int.tryParse(i.airDate.split('-').first),
+            ).take(12).toList();
+      final topTag =
+          profile.topTags.isEmpty ? '' : profile.topTags.first.key;
+      _tasteSubtitle = profile.isCold
+          ? S.t('数据不足，热门兜底')
+          : S.f('因为你喜欢 {}', [topTag]);
+      _tasteCache = ranked;
+      _tasteKey = tasteKey;
+    }
     return SliverMainAxisGroup(
       slivers: [
         SliverToBoxAdapter(
           child: ImmersiveSectionHeader(
             title: S.t('猜你喜欢'),
-            subtitle: profile.isCold
-                ? S.t('数据不足，热门兜底')
-                : S.f('因为你喜欢 {}', [topTag]),
+            subtitle: _tasteSubtitle,
           ),
         ),
         SliverToBoxAdapter(child: ImmersivePosterRail(items: ranked)),
@@ -542,6 +586,10 @@ class _PopularPageState extends State<PopularPage> with RouteAware {
         delegate: SliverChildBuilderDelegate((BuildContext context, int index) {
           return bangumiList.isNotEmpty
               ? BangumiCardV(
+                  // B416: stable key so load-more appends
+                  // reuse existing card elements/bitmaps
+                  // instead of rebuilding by position.
+                  key: ValueKey('home-grid-${bangumiList[index].id}'),
                   bangumiItem: bangumiList[index],
                   // Batch 290: the rails carry no Hero,
                   // so grid covers own the flight tag.

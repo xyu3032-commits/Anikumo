@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:path_provider/path_provider.dart';
+import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/novel/remote_tts.dart';
 import 'package:anikumo/services/novel/tts_presets.dart';
@@ -285,12 +286,12 @@ class TtsPlayer extends ChangeNotifier {
     for (final p in paragraphs) {
       if (multiVoice) {
         for (final segment in segmentSpeechText(p)) {
-          for (final chunk in splitTextForSpeech(segment.text)) {
+          for (final chunk in gapTtsUtterances(segment.text).expand(splitTextForSpeech)) {
             utterances.add(_Utterance(chunk, dialogue: segment.dialogue));
           }
         }
       } else {
-        for (final chunk in splitTextForSpeech(p)) {
+        for (final chunk in gapTtsUtterances(p).expand(splitTextForSpeech)) {
           utterances.add(_Utterance(chunk));
         }
       }

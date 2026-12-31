@@ -100,9 +100,8 @@ class MangaKitRuntime {
   Future<void> _start() async {
     // B406: signed hotfix may replace the engine script;
     // hash re-checked on read, bundled asset is fallback.
-    final bundle = await HotfixService.overrideText(
-          'assets/mangakit/mangakit.js',
-        ) ??
+    final bundle =
+        await HotfixService.overrideText('assets/mangakit/mangakit.js') ??
         await rootBundle.loadString('assets/mangakit/mangakit.js');
     final receive = ReceivePort();
     _receive = receive;
@@ -778,7 +777,9 @@ class MangaKitRuntime {
     }
     if (!hasHeader('referer')) {
       final uri = Uri.tryParse(url);
-      if (uri != null && uri.host.isNotEmpty && const {'https','http'}.contains(uri.scheme)) {
+      if (uri != null &&
+          uri.host.isNotEmpty &&
+          const {'https', 'http'}.contains(uri.scheme)) {
         headers['Referer'] = '${uri.origin}/';
       }
     }
@@ -1108,6 +1109,60 @@ var __mkStatusText = {
   503: 'Service Unavailable', 504: 'Gateway Timeout',
 };
 
+// B412: tolerant response JSON. Sources call res.json()
+// directly (MangaDex explore does), bypassing the bundle's
+// __mkParseJson — a BOM, anti-hijack prefix, stray bytes
+// or an HTML error page used to die as a bare
+// "unexpected token: ***" with no status and no fragment,
+// so diagnostics could not name the failure. Same
+// balanced-bracket extraction as the bundle (O(n) per
+// candidate, at most 8); HTML is never mined for embedded
+// JSON, it surfaces as a readable status+fragment error.
+function __mkFetchParseJson(text, status) {
+  var t = String(text == null ? '' : text)
+      .replace(/^[\uFEFF\s]+/, '').replace(/\s+$/, '');
+  try { return JSON.parse(t); } catch (e) {}
+  if (t && t.charAt(0) !== '<') {
+    var from = 0;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      var start = -1;
+      for (var i = from; i < t.length; i++) {
+        if (t[i] === '{' || t[i] === '[') { start = i; break; }
+      }
+      if (start < 0) break;
+      var stack = [t[start] === '{' ? '}' : ']'];
+      var inStr = false;
+      var esc = false;
+      var end = -1;
+      for (var j = start + 1; j < t.length; j++) {
+        var c = t[j];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (c === '\\') esc = true;
+          else if (c === '"') inStr = false;
+          continue;
+        }
+        if (c === '"') inStr = true;
+        else if (c === '{') stack.push('}');
+        else if (c === '[') stack.push(']');
+        else if (c === '}' || c === ']') {
+          if (stack.pop() !== c) break;
+          if (stack.length === 0) { end = j; break; }
+        }
+      }
+      if (end > start) {
+        try { return JSON.parse(t.slice(start, end + 1)); }
+        catch (e2) {}
+      }
+      from = start + 1;
+    }
+  }
+  var frag = t.slice(0, 80)
+      .replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '·');
+  throw new Error('response is not JSON (status ' +
+      (status || '?') + '): ' + (frag || '(empty body)'));
+}
+
 function __mkMakeResponse(parts) {
   var bytes = parts.bytes || new Uint8Array(0);
   var status = parts.status || 0;
@@ -1134,7 +1189,7 @@ function __mkMakeResponse(parts) {
     },
     json: async function () {
       res.bodyUsed = true;
-      return JSON.parse(await res.text());
+      return __mkFetchParseJson(await res.text(), status);
     },
     arrayBuffer: async function () {
       res.bodyUsed = true;
@@ -1318,7 +1373,7 @@ if (typeof Request === 'undefined') {
     async text() {
       return typeof this._body === 'string' ? this._body : '';
     }
-    async json() { return JSON.parse(await this.text()); }
+    async json() { return __mkFetchParseJson(await this.text(), 0); }
     async arrayBuffer() { return __mkBytesOf(this._body).slice().buffer; }
     clone() {
       return new globalThis.Request(this.url, {

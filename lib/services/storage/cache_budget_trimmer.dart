@@ -21,10 +21,20 @@ import 'package:anikumo/services/logging/logger.dart';
 // joins with its own 96 MB budget (it previously had a
 // count cap only). Evicted entries simply re-download on
 // next access; no feature reads these stores as data.
-const int mangaPageCacheBudgetBytes = 256 * 1024 * 1024;
-const int mangaCoverCacheBudgetBytes = 96 * 1024 * 1024;
-const int sharedImageCacheBudgetBytes = 128 * 1024 * 1024;
-const int filmCoverCacheBudgetBytes = 96 * 1024 * 1024;
+// B416: tightened again (user: storage) — total ceiling
+// 576 -> 384 MB. Pages 256->160 (still ~a dozen chapters
+// of resume cache), covers/shared/film trimmed likewise;
+// evicted entries re-download on next access.
+const int mangaPageCacheBudgetBytes = 160 * 1024 * 1024;
+const int mangaCoverCacheBudgetBytes = 64 * 1024 * 1024;
+const int sharedImageCacheBudgetBytes = 96 * 1024 * 1024;
+const int filmCoverCacheBudgetBytes = 64 * 1024 * 1024;
+
+/// B416: sum of all on-disk image-store ceilings.
+const int totalImageCacheBudgetBytes = mangaPageCacheBudgetBytes +
+    mangaCoverCacheBudgetBytes +
+    sharedImageCacheBudgetBytes +
+    filmCoverCacheBudgetBytes;
 
 /// Trims [dir] down to [budgetBytes] by deleting the
 /// oldest-modified files first. Returns the bytes freed.

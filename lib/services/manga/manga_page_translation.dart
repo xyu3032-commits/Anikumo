@@ -9,6 +9,7 @@ import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/logging/logger.dart';
 import 'package:anikumo/services/subtitle/subtitle_document.dart';
 import 'package:anikumo/services/subtitle/subtitle_translator.dart';
@@ -314,14 +315,21 @@ class MangaPageTranslationService {
     if (blocks.isEmpty) {
       throw const MangaTranslationException(MangaTranslationFailure.noText);
     }
-    final sample = blocks
+    // B414: reading-order sort before translation so the
+    // language sample and overlay follow page order.
+    final ordered = gapOcrOrdered([
+      for (final b in blocks)
+        {'x': b.rect.left, 'y': b.rect.top, 'b': b},
+    ]);
+    final blocks2 = [for (final m in ordered) m['b'] as OcrBlock];
+    final sample = blocks2
         .where((b) => b.translated == null)
         .map((b) => b.text)
         .join('\n');
     final detected = sample.isEmpty
         ? null
         : detectSubtitleLanguage(sample, minLetters: 4);
-    if (detected == 'zh' && blocks.every((b) => b.translated == null)) {
+    if (detected == 'zh' && blocks2.every((b) => b.translated == null)) {
       throw const MangaTranslationException(
         MangaTranslationFailure.alreadyChinese,
       );
@@ -331,7 +339,7 @@ class MangaPageTranslationService {
     final translatedByText = <String, String>{};
     final out = <MangaTranslatedBlock>[];
     try {
-      for (final block in blocks) {
+      for (final block in blocks2) {
         var translated = block.translated ?? translatedByText[block.text];
         if (translated == null) {
           translated = (await translator.translate(

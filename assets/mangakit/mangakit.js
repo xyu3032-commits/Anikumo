@@ -1,19 +1,55 @@
 
-// B408: tolerant JSON parse — some CDNs prepend junk /
-// return HTML with 200; extract the first JSON value
-// instead of dying with "unexpected token".
+// B408/B412: tolerant JSON parse — some CDNs prepend junk
+// (BOM, anti-hijack prefix, stray bytes) or return an HTML
+// error page with 200; extract the first JSON value instead
+// of dying with a bare "unexpected token". Extraction is a
+// balanced-bracket scan (string/escape aware), O(n) per
+// candidate start with at most 8 candidates — the old
+// shrink-from-the-end retry was O(n^2) on large bodies.
+// An HTML-looking body is NOT mined for embedded JSON: an
+// error page must surface as an error carrying its status
+// and a readable fragment, never as a random script object.
 function __mkParseJson(text, status) {
-  const t = String(text == null ? '' : text).replace(/^\uFEFF/, '').trim();
+  const t = String(text == null ? '' : text)
+    .replace(/^[\uFEFF\s]+/, '').replace(/\s+$/, '');
   try { return JSON.parse(t); } catch (_) {}
-  const start = Math.min(
-    ...['{', '['].map((c) => { const i = t.indexOf(c); return i < 0 ? 1e9 : i; }),
-  );
-  if (start < 1e9) {
-    for (let end = t.length; end > start; end--) {
-      try { return JSON.parse(t.slice(start, end)); } catch (_) {}
+  if (t && t.charAt(0) !== '<') {
+    let from = 0;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      let start = -1;
+      for (let i = from; i < t.length; i++) {
+        if (t[i] === '{' || t[i] === '[') { start = i; break; }
+      }
+      if (start < 0) break;
+      const stack = [t[start] === '{' ? '}' : ']'];
+      let inStr = false;
+      let esc = false;
+      let end = -1;
+      for (let i = start + 1; i < t.length; i++) {
+        const c = t[i];
+        if (inStr) {
+          if (esc) esc = false;
+          else if (c === '\\') esc = true;
+          else if (c === '"') inStr = false;
+          continue;
+        }
+        if (c === '"') inStr = true;
+        else if (c === '{') stack.push('}');
+        else if (c === '[') stack.push(']');
+        else if (c === '}' || c === ']') {
+          if (stack.pop() !== c) break;
+          if (stack.length === 0) { end = i; break; }
+        }
+      }
+      if (end > start) {
+        try { return JSON.parse(t.slice(start, end + 1)); } catch (_) {}
+      }
+      from = start + 1;
     }
   }
-  throw new Error('response is not JSON (status ' + (status || '?') + '): ' + t.slice(0, 80));
+  const frag = t.slice(0, 80).replace(/[\u0000-\u001F\u007F-\u009F\uFFFD]/g, '·');
+  throw new Error('response is not JSON (status ' + (status || '?') + '): ' +
+    (frag || '(empty body)'));
 }
 
 // mangakit — single-file bundle for QuickJS-class hosts.
@@ -189,7 +225,7 @@ class CompatElement {
 
   querySelector(sel) {
     const el = this._node ? this._node.querySelector(sel) : null;
-    return el ? new CompatElement(el) : null;
+    return el ? new CompatElement(el) : emptyCompatElement();
   }
 
   querySelectorAll(sel) {
@@ -202,6 +238,13 @@ class CompatElement {
   }
 }
 
+const EMPTY_ATTRS = new Proxy({}, { get: () => '' });
+function emptyCompatElement() {
+  const el = new CompatElement(null);
+  Object.defineProperty(el, 'attributes', { get: () => EMPTY_ATTRS });
+  return el;
+}
+
 class CompatHtmlDocument {
   constructor(html) { this._doc = parseHtml(html); }
 
@@ -209,7 +252,7 @@ class CompatHtmlDocument {
 
   querySelector(sel) {
     const el = this._doc.querySelector(sel);
-    return el ? new CompatElement(el) : null;
+    return el ? new CompatElement(el) : emptyCompatElement();
   }
 
   querySelectorAll(sel) {
@@ -855,11 +898,43 @@ class VeneraCompat {
     const adaptPaged = (raw) => {
       if (Array.isArray(raw)) return { items: raw, hasMore: false };
       if (raw && typeof raw === 'object') {
-        const items = raw.comics || raw.items || [];
-        const maxPage = raw.maxPage;
-        return { items, maxPage };
+        // B412: every envelope alias normalizePaged knows,
+        // nested included. Previously only comics/items
+        // were read and anything else collapsed to a
+        // successful empty page ({data:[...]} search read
+        // as "no results"). A shape with no recognizable
+        // list passes through untouched so normalizePaged
+        // raises BAD_RESULT instead of faking emptiness;
+        // a genuinely empty list stays a successful empty.
+        const keys = ['items', 'comics', 'list', 'results', 'data',
+          'manga', 'rows', 'records', 'content', 'books', 'entries'];
+        let items = null;
+        let node = raw;
+        for (let depth = 0; depth < 4 && node && typeof node === 'object'
+          && !Array.isArray(node); depth++) {
+          let next = null;
+          for (const k of keys) {
+            const v = node[k];
+            if (Array.isArray(v) && v.length) { items = v; break; }
+            if (Array.isArray(v) && items === null) items = v;
+            if (v && typeof v === 'object' && !Array.isArray(v)
+              && next === null
+              && keys.some((kk) => v[kk] !== undefined)) next = v;
+          }
+          if (items && items.length) break;
+          node = next;
+        }
+        if (items === null) return raw;
+        return {
+          items,
+          maxPage: raw.maxPage ?? raw.totalPages ?? raw.pageCount,
+          hasMore: typeof raw.hasMore === 'boolean' ? raw.hasMore
+            : (typeof raw.has_next === 'boolean' ? raw.has_next
+              : (raw.next !== undefined ? raw.next !== null : undefined)),
+          total: raw.total ?? raw.totalCount,
+        };
       }
-      return { items: [] };
+      return raw;
     };
 
     const def = {
@@ -955,7 +1030,18 @@ class VeneraCompat {
             raw = section;
           }
           if (Array.isArray(raw)) return thumbnailPass(raw);
-          if (raw && typeof raw === 'object' && Array.isArray(raw.comics)) return thumbnailPass(raw.comics);
+          if (raw && typeof raw === 'object') {
+            // Thumbnail hook over whichever list alias the
+            // section used; the envelope itself passes
+            // through to normalizeSections untouched.
+            for (const k of ['comics', 'items', 'list', 'results',
+              'data', 'manga']) {
+              if (Array.isArray(raw[k])) {
+                await thumbnailPass(raw[k]);
+                break;
+              }
+            }
+          }
           return raw; // section maps pass through to normalizeSections
         }),
       }));
@@ -989,8 +1075,25 @@ class VeneraCompat {
         return adaptDetails(d, id);
       });
       def.chapters = async (ctx, { id }) => withH(ctx, async () => {
-        const d = await instance.comic.loadInfo(id);
-        const chapters = mapToPlain(d && d.chapters);
+        let d = await instance.comic.loadInfo(id);
+        // No details at all is a failure, not a single-
+        // volume comic — synthesizing a chapter here
+        // would fake a readable book out of a dead reply.
+        if (!d || typeof d !== 'object') {
+          throw new Error('loadInfo returned no details');
+        }
+        // {data|comic|result: {...}} envelope, inner wins.
+        for (const k of ['data', 'comic', 'result']) {
+          if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])
+            && (d[k].chapters !== undefined || d[k].eps !== undefined
+              || d[k].episodes !== undefined
+              || d[k].chapterList !== undefined
+              || d[k].title !== undefined || d[k].name !== undefined)) {
+            d = { ...d, ...d[k] };
+            break;
+          }
+        }
+        const chapters = mapToPlain(d.chapters ?? d.eps ?? d.episodes ?? d.chapterList);
         if (!chapters || (typeof chapters === 'object' && Object.keys(chapters).length === 0)) {
           // Single-volume sources: the comic itself is the
           // one chapter (reference behavior).
@@ -1003,16 +1106,48 @@ class VeneraCompat {
     if (instance.comic && typeof instance.comic.loadEp === 'function') {
       def.pages = async (ctx, { comicId, chapterId }) => withH(ctx, async () => {
         const raw = await instance.comic.loadEp(comicId, chapterId);
-        let images = (raw && raw.images) || [];
+        // B412: bare list and every page-list alias, nested
+        // envelope included — previously only raw.images
+        // was read and the rest faked a zero-page chapter.
+        let images = null;
+        let node = raw;
+        const pageKeys = ['images', 'pages', 'urls', 'list', 'items',
+          'results', 'data'];
+        for (let depth = 0; depth < 4 && node !== null
+          && node !== undefined; depth++) {
+          if (Array.isArray(node)) { images = node; break; }
+          if (typeof node !== 'object') break;
+          let next = null;
+          for (const k of pageKeys) {
+            const v = node[k];
+            if (Array.isArray(v) && v.length) { images = v; break; }
+            if (Array.isArray(v) && images === null) images = v;
+            if (v && typeof v === 'object' && !Array.isArray(v)
+              && next === null
+              && pageKeys.some((kk) => v[kk] !== undefined)) next = v;
+          }
+          if (images && images.length) break;
+          node = next;
+        }
+        if (images === null) {
+          throw new Error('loadEp returned no image list');
+        }
         if (typeof instance.comic.onImageLoad === 'function') {
           const mapped = [];
-          for (const url of images) {
-            const cfg = await instance.comic.onImageLoad(url);
-            if (!cfg || !cfg.url) { mapped.push(url); continue; }
+          for (const entry of images) {
+            // Object entries keep their own url/headers;
+            // the hook still sees the plain url string.
+            const url = typeof entry === 'string' ? entry
+              : (entry && (entry.url || entry.src || entry.href)) || '';
+            if (!url) { mapped.push(entry); continue; }
+            const cfg = await instance.comic.onImageLoad(url, comicId, chapterId);
+            if (!cfg || typeof cfg !== 'object') { mapped.push(entry); continue; }
             imageHooks.set(url, cfg);
             mapped.push({
-              url: cfg.url,
-              headers: cfg.headers || {},
+              url: cfg.url || url,
+              headers: cfg.headers
+                || (entry && typeof entry === 'object' ? entry.headers : null)
+                || {},
               transformOf: cfg.onResponse ? url : null,
               modifyCode: cfg.modifyImage || null,
               fallbackOf: cfg.onLoadFailed ? url : null,
@@ -1027,7 +1162,13 @@ class VeneraCompat {
     if (instance.comic && typeof instance.comic.loadThumbnails === 'function') {
       def.thumbnails = async (ctx, { id }) => withH(ctx, async () => {
         const raw = await instance.comic.loadThumbnails(id);
-        return Array.isArray(raw) ? raw : [];
+        if (Array.isArray(raw)) return raw;
+        if (raw && typeof raw === 'object') {
+          for (const k of ['images', 'urls', 'list', 'data']) {
+            if (Array.isArray(raw[k])) return raw[k];
+          }
+        }
+        return [];
       });
     }
 
@@ -1217,24 +1358,49 @@ function mapToPlain(v) {
 
 function adaptDetails(d, id) {
   if (!d || typeof d !== 'object') return d;
-  const tags = [];
-  if (d.tags && typeof d.tags === 'object') {
-    for (const ns of Object.keys(d.tags)) {
-      const list = d.tags[ns];
-      if (Array.isArray(list)) tags.push(...list);
+  // {data|comic|result: {...}} envelope, inner wins.
+  for (const k of ['data', 'comic', 'result']) {
+    if (d[k] && typeof d[k] === 'object' && !Array.isArray(d[k])
+      && (d[k].title !== undefined || d[k].name !== undefined
+        || d[k].chapters !== undefined || d[k].eps !== undefined)) {
+      d = { ...d, ...d[k] };
+      break;
     }
   }
+  const tags = [];
+  const rawTags = d.tags ?? d.genres;
+  if (Array.isArray(rawTags)) {
+    tags.push(...rawTags);
+  } else if (rawTags && typeof rawTags === 'object') {
+    // Grouped {namespace: [names]} or flat {namespace: name}.
+    for (const ns of Object.keys(rawTags)) {
+      const list = rawTags[ns];
+      if (Array.isArray(list)) tags.push(...list);
+      else if (typeof list === 'string' && list) tags.push(list);
+    }
+  } else if (typeof rawTags === 'string' && rawTags) {
+    tags.push(...rawTags.split(/[,，、]/).map((s) => s.trim()).filter(Boolean));
+  }
+  const recs = d.recommendations ?? d.recommend ?? d.related;
   return {
     id: d.id || id,
-    title: d.title,
+    title: d.title ?? d.name,
     subtitle: d.subTitle || d.subtitle || '',
-    cover: d.cover,
-    author: Array.isArray(d.author) ? d.author.join(', ') : d.author,
-    description: d.description,
-    tags: tags.length ? tags : (Array.isArray(d.tags) ? d.tags : []),
-    status: d.status,
-    chapters: mapToPlain(d.chapters),
-    recommendations: Array.isArray(d.recommendations) ? d.recommendations : [],
+    cover: d.cover ?? d.coverUrl ?? d.thumbnail ?? d.thumb,
+    author: Array.isArray(d.author)
+      ? d.author.map((a) => (a && typeof a === 'object'
+          ? (a.name || a.title || '') : a)).filter(Boolean).join(', ')
+      : (d.author ?? d.artist ?? d.writer),
+    description: d.description ?? d.desc ?? d.summary ?? d.intro,
+    tags,
+    status: d.status ?? d.state,
+    // B412: eps/episodes/chapterList were dropped here, so
+    // details carried no chapters for those sources.
+    chapters: mapToPlain(
+      d.chapters ?? d.eps ?? d.episodes ?? d.chapterList),
+    recommendations: Array.isArray(recs) ? recs
+      : (recs && typeof recs === 'object'
+        ? (recs.data || recs.list || recs.items || []) : []),
     raw: d,
   };
 }
@@ -1603,40 +1769,96 @@ function validateManifest(def, extra = {}) {
   };
 }
 
+/// B412: readable text from the shapes sources use for
+/// title/author/description: plain string/number, a
+/// localized map ({en: 'X', 'zh-hans': 'Y'} — MangaDex
+/// style, previously stringified to "[object Object]"), a
+/// {name|title} object, or a list of any of those.
+function pickText(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number') return String(v);
+  if (Array.isArray(v)) {
+    return v.map(pickText).filter(Boolean).join(', ');
+  }
+  if (typeof v === 'object') {
+    for (const k of ['en', 'zh-hans', 'zh', 'ja', 'name', 'title', 'label']) {
+      const s = pickText(v[k]);
+      if (s) return s;
+    }
+    for (const k of Object.keys(v)) {
+      const s = pickText(v[k]);
+      if (s) return s;
+    }
+  }
+  return '';
+}
+
+function firstText(obj, keys) {
+  for (const k of keys) {
+    const s = pickText(obj[k]);
+    if (s) return s;
+  }
+  return '';
+}
+
 /// One comic as lists carry it.
 function normalizeComic(raw, sourceKey) {
+  // B412: a bare string/number entry is an id-only comic
+  // (chapters/pages already tolerated this; lists dropped
+  // it and reported a successful empty page).
+  if (typeof raw === 'string' || typeof raw === 'number') {
+    const id = String(raw).trim();
+    if (!id) return null;
+    return {
+      id, sourceKey, title: id, subtitle: '', author: '',
+      cover: '', coverHeaders: {}, coverTransformOf: null,
+      description: '', status: '', tags: [], rating: null,
+      updatedAt: '', raw,
+    };
+  }
   // Any non-null object qualifies — sources hand back model
   // class instances (e.g. `new Comic({...})`), not only
   // plain literals.
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const id = str(raw.id ?? raw.comicId ?? raw.path_word ?? raw.slug);
-  const title = str(raw.title ?? raw.name);
+  // B412: nested `attributes` envelope (MangaDex API shape)
+  // — fields live one level down, top level wins.
+  const attrs = isPlainObject(raw.attributes) ? raw.attributes : {};
+  const pick = (keys) => firstText(raw, keys) || firstText(attrs, keys);
+  const id = pick(['id', 'comicId', 'mangaId', 'bookId', 'uuid', 'path_word', 'slug']);
+  const title = pick(['title', 'name', 'bookName', 'comicName', 'label']);
   // An id-bearing item is kept even when its title is empty
   // (some sources return alt-title maps the host resolves);
   // only id-less entries are unusable.
   if (!id) return null;
   const tags = [];
-  const rawTags = raw.tags ?? raw.tagList ?? raw.themes;
-  if (Array.isArray(rawTags)) {
-    for (const t of rawTags) {
-      const s = isPlainObject(t) ? str(t.name ?? t.title ?? t.id) : str(t);
-      if (s) tags.push(s);
-    }
+  const rawTags = raw.tags ?? raw.tagList ?? raw.themes ?? raw.genres
+    ?? attrs.tags ?? attrs.genres;
+  const tagList = Array.isArray(rawTags) ? rawTags
+    : (typeof rawTags === 'string' && rawTags ? rawTags.split(/[,，、]/) : []);
+  for (const t of tagList) {
+    const s = isPlainObject(t)
+      ? pickText(t.name ?? t.title ?? t.label
+          ?? (isPlainObject(t.attributes) ? t.attributes.name : null) ?? t.id)
+      : pickText(t);
+    if (s.trim()) tags.push(s.trim());
   }
   return {
     id,
     sourceKey,
     title,
-    subtitle: str(raw.subtitle) || str(raw.subTitle),
-    author: str(raw.author ?? (Array.isArray(raw.authors) ? raw.authors.join(', ') : '')),
-    cover: str(raw.cover ?? raw.coverUrl ?? raw.thumb),
+    subtitle: pick(['subtitle', 'subTitle']),
+    author: pick(['author', 'authors', 'artist', 'writer']),
+    cover: pick(['cover', 'coverUrl', 'cover_url', 'thumb', 'thumbnail',
+      'image', 'img', 'pic', 'poster']),
     coverHeaders: normalizeHeaders(raw.coverHeaders),
     coverTransformOf: raw.coverTransformOf ? str(raw.coverTransformOf) : null,
-    description: str(raw.description ?? raw.brief ?? raw.intro),
-    status: normalizeStatus(raw.status),
+    description: pick(['description', 'desc', 'summary', 'brief', 'intro']),
+    status: normalizeStatus(pick(['status', 'state', 'serialStatus'])),
     tags,
     rating: raw.rating === undefined ? null : num(raw.rating, NaN) || null,
-    updatedAt: str(raw.updatedAt ?? raw.datetime_updated ?? raw.lastUpdate),
+    updatedAt: pick(['updatedAt', 'updated_at', 'datetime_updated',
+      'lastUpdate', 'lastUpdated']),
     raw,
   };
 }
@@ -1651,21 +1873,60 @@ function normalizeStatus(raw) {
   return v;
 }
 
-/// A paged list result. Accepts: array, {items|comics|list},
-/// {items, hasMore|maxPage|total}. Unknown shapes are errors,
-/// not silent empties — a garbage reply must surface.
+/// B412: envelope keys a paged list hides under, in
+/// preference order. Shared by normalizePaged/Sections and
+/// the compat adaptPaged so both layers read one list.
+const PAGED_LIST_KEYS = ['items', 'comics', 'list', 'results', 'data',
+  'manga', 'rows', 'records', 'content', 'books', 'entries'];
+
+/// Dig the item list out of an envelope, following nested
+/// wrappers ({data:{list:[...]}}) up to depth 3. A non-empty
+/// list under a later key beats an empty one under an
+/// earlier key; a genuinely empty envelope still returns [].
+function digPagedList(raw, depth = 0) {
+  if (Array.isArray(raw)) return raw;
+  if (!isPlainObject(raw) || depth > 3) return null;
+  let empty = null;
+  for (const k of PAGED_LIST_KEYS) {
+    const v = raw[k];
+    if (Array.isArray(v)) {
+      if (v.length) return v;
+      if (empty === null) empty = v;
+    } else if (isPlainObject(v)) {
+      const inner = digPagedList(v, depth + 1);
+      if (inner && inner.length) return inner;
+      if (inner && empty === null) empty = inner;
+    }
+  }
+  // Single-comic envelope {id, title}.
+  if (raw.id !== undefined || raw.title !== undefined || raw.name !== undefined) {
+    return [raw];
+  }
+  return empty;
+}
+
+/// A paged list result. Accepts: array, any PAGED_LIST_KEYS
+/// envelope (nested included), {items, hasMore|maxPage|total}
+/// and pagination aliases. Unknown shapes are errors, not
+/// silent empties — a garbage reply must surface; a list
+/// whose entries all lack ids is likewise an error (the
+/// legacy engine's B188 rule), while a genuinely empty list
+/// is a successful empty page.
 function normalizePaged(raw, sourceKey, extra = {}) {
-  let list = null;
+  const list = digPagedList(raw);
   let hasMore = null;
   let maxPage = null;
-  if (Array.isArray(raw)) {
-    list = raw;
-  } else if (isPlainObject(raw)) {
-    list = raw.items ?? raw.comics ?? raw.list ?? raw.results ?? null;
+  if (isPlainObject(raw)) {
     if (typeof raw.hasMore === 'boolean') hasMore = raw.hasMore;
-    if (raw.maxPage !== undefined) maxPage = num(raw.maxPage, 0);
-    if (raw.total !== undefined && Array.isArray(list)) {
-      hasMore = list.length < num(raw.total, 0);
+    else if (typeof raw.has_next === 'boolean') hasMore = raw.has_next;
+    else if (raw.next !== undefined) hasMore = raw.next !== null;
+    const mp = raw.maxPage ?? raw.totalPages ?? raw.pageCount ?? raw.pages;
+    if (mp !== undefined) maxPage = num(mp, 0) || null;
+    const total = raw.total ?? raw.totalCount;
+    // An explicit hasMore=false wins over the total guess:
+    // a successful last page must not be re-opened.
+    if (hasMore === null && total !== undefined && Array.isArray(list)) {
+      hasMore = list.length < num(total, 0);
     }
   }
   if (!Array.isArray(list)) {
@@ -1676,6 +1937,10 @@ function normalizePaged(raw, sourceKey, extra = {}) {
     const comic = normalizeComic(entry, sourceKey);
     if (comic) items.push(comic);
   }
+  if (list.length && !items.length) {
+    throw new MkError(ERR.BAD_RESULT,
+      'paged result entries carry no usable id', extra);
+  }
   return { items, hasMore: hasMore === true, maxPage, raw };
 }
 
@@ -1684,34 +1949,68 @@ function normalizePaged(raw, sourceKey, extra = {}) {
 /// [{title, items}].
 function normalizeSections(raw, sourceKey, extra = {}) {
   if (Array.isArray(raw)) {
-    // An array of {title, comics|items} objects is a
-    // multi-part section list, not a comic list.
+    // An array of {title, comics|items|list|...} objects is
+    // a multi-part section list, not a comic list.
     const sectionLike = raw.some((e) => e && typeof e === 'object'
-      && (Array.isArray(e.comics) || Array.isArray(e.items)));
+      && PAGED_LIST_KEYS.some((k) => Array.isArray(e[k])));
     if (sectionLike) {
       const sections = [];
       for (const e of raw) {
         if (!e || typeof e !== 'object') continue;
-        const list = e.comics ?? e.items;
+        const list = digPagedList(e);
         if (!Array.isArray(list)) continue;
-        sections.push({ title: str(e.title), items: normalizePaged(list, sourceKey, extra).items });
+        // One unreadable section degrades to empty instead
+        // of killing the whole explore (search/category
+        // keep the strict all-dropped error).
+        let items = [];
+        try { items = normalizePaged(list, sourceKey, extra).items; }
+        catch (_) { items = []; }
+        sections.push({
+          title: pickText(e.title ?? e.name ?? e.label),
+          items,
+        });
       }
       return sections;
     }
     return [{ title: '', items: normalizePaged(raw, sourceKey, extra).items }];
   }
   if (isPlainObject(raw)) {
+    // {sections|parts: [...]} envelope.
+    for (const k of ['sections', 'parts']) {
+      if (Array.isArray(raw[k])) return normalizeSections(raw[k], sourceKey, extra);
+    }
+    // {data: [sections|comics], maxPage} envelope (nhentai
+    // mixed explore): unwrap before section-map handling,
+    // else section objects normalize as id-less comics and
+    // the whole explore collapses to zero items. A nested
+    // {data: {section: [...]}} map unwraps the same way.
+    if (Array.isArray(raw.data) || isPlainObject(raw.data)) {
+      const inner = normalizeSections(raw.data, sourceKey, extra);
+      if (inner.some((s) => s.items.length)) return inner;
+      // Empty inner: fall through — other keys may carry
+      // the real sections; if none do, the empty result
+      // below is still a successful empty explore.
+      if (!Object.keys(raw).some((k) => k !== 'data'
+        && (Array.isArray(raw[k]) || isPlainObject(raw[k])))) return inner;
+    }
     const keys = Object.keys(raw);
-    const looksPaged = keys.some((k) => ['items', 'comics', 'list', 'results'].includes(k));
+    const looksPaged = keys.some((k) => PAGED_LIST_KEYS.includes(k)
+      && k !== 'data');
     if (looksPaged) {
-      return [{ title: '', items: normalizePaged(raw, sourceKey, extra).items }];
+      return [{
+        title: pickText(raw.title ?? raw.name ?? raw.label),
+        items: normalizePaged(raw, sourceKey, extra).items,
+      }];
     }
     const sections = [];
     for (const title of keys) {
       const value = raw[title];
-      if (!Array.isArray(value)) continue;
+      // Section value: bare list or a paged envelope.
+      const list = Array.isArray(value) ? value
+        : (isPlainObject(value) ? digPagedList(value) : null);
+      if (!Array.isArray(list)) continue;
       const items = [];
-      for (const entry of value) {
+      for (const entry of list) {
         const comic = normalizeComic(entry, sourceKey);
         if (comic) items.push(comic);
       }
@@ -1724,15 +2023,19 @@ function normalizeSections(raw, sourceKey, extra = {}) {
 
 function normalizeChapter(raw, index) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const id = str(raw.id ?? raw.epId ?? raw.chapterId ?? raw.key);
-  const title = str(raw.title ?? raw.name, id);
+  // Nested {chapter: {...}} entry unwraps, outer wins.
+  const inner = isPlainObject(raw.chapter) ? raw.chapter : {};
+  const pick = (keys) => firstText(raw, keys) || firstText(inner, keys);
+  const id = pick(['id', 'epId', 'ep_id', 'chapterId', 'chapter_id',
+    'key', 'url', 'href', 'path']);
+  const title = pick(['title', 'name', 'chapterTitle', 'label']) || id;
   if (!id) return null;
   return {
     id,
     title,
-    group: str(raw.group ?? raw.volume),
+    group: pick(['group', 'groupName', 'volume', 'volumeName']),
     order: raw.order === undefined ? index : num(raw.order, index),
-    time: str(raw.time ?? raw.datetime_created ?? raw.date),
+    time: pick(['time', 'datetime_created', 'date', 'publishedAt']),
     raw,
   };
 }
@@ -1741,12 +2044,39 @@ function normalizeChapter(raw, index) {
 /// {groupName: {chapterId: title} | [chapters]} (the shape
 /// long-running series use). Groups flatten with `group` set,
 /// order preserved.
+const CHAPTER_LIST_KEYS = ['chapters', 'eps', 'episodes', 'chapterList',
+  'list', 'items', 'results', 'data'];
+
 function normalizeChapters(raw, extra = {}) {
+  // Envelope unwrap, nested included ({data:{eps:[...]}}).
+  // A group map has none of these keys at the top level, so
+  // it falls through untouched; an empty list under one key
+  // does not hide a non-empty list under another.
+  for (let depth = 0; depth < 3 && isPlainObject(raw); depth++) {
+    let next;
+    let empty;
+    for (const k of CHAPTER_LIST_KEYS) {
+      const v = raw[k];
+      if (Array.isArray(v) && v.length) { next = v; break; }
+      if (Array.isArray(v) && empty === undefined) empty = v;
+      if (isPlainObject(v) && next === undefined
+        && (['chapters', 'eps', 'episodes', 'chapterList'].includes(k)
+          || CHAPTER_LIST_KEYS.some((kk) => v[kk] !== undefined))) next = v;
+    }
+    if (next === undefined) {
+      if (empty !== undefined) raw = empty;
+      break;
+    }
+    raw = next;
+  }
   const out = [];
   let index = 0;
   const pushList = (list, group) => {
     for (const entry of list) {
-      const ch = normalizeChapter(isPlainObject(entry) ? { ...entry, group: entry.group ?? group } : entry, index);
+      const norm = typeof entry === 'string' || typeof entry === 'number'
+        ? { id: String(entry), title: String(entry) }
+        : isPlainObject(entry) ? { ...entry, group: entry.group ?? group } : entry;
+      const ch = normalizeChapter(norm, index);
       if (ch) { out.push(ch); index++; }
     }
   };
@@ -1757,11 +2087,16 @@ function normalizeChapters(raw, extra = {}) {
   if (isPlainObject(raw)) {
     for (const group of Object.keys(raw)) {
       const value = raw[group];
-      if (typeof value === 'string') {
+      if (typeof value === 'string' || typeof value === 'number') {
         // Flat chapter map: {chapterId: title}
-        pushList([{ id: group, title: value }], '');
+        pushList([{ id: group, title: String(value) }], '');
       } else if (Array.isArray(value)) {
         pushList(value, group);
+      } else if (isPlainObject(value)
+        && CHAPTER_LIST_KEYS.some((k) => Array.isArray(value[k]))) {
+        // Group value is itself an envelope {list: [...]}.
+        pushList(normalizeChapters(value, extra)
+          .map((c) => ({ ...c, group: c.group || group })), group);
       } else if (isPlainObject(value)) {
         const list = Object.keys(value).map((id) => (
           isPlainObject(value[id]) ? { id, ...value[id] } : { id, title: str(value[id]) }
@@ -1780,16 +2115,40 @@ function normalizeDetails(raw, sourceKey, extra = {}) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new MkError(ERR.BAD_RESULT, 'details result is not an object', extra);
   }
-  const base = normalizeComic({ id: extra.id, ...raw }, sourceKey);
+  // B412: {data|comic|result: {...}} envelope — inner wins,
+  // outer chapters/recommendations survive the merge.
+  for (const k of ['data', 'comic', 'result']) {
+    if (isPlainObject(raw[k])
+      && (raw[k].title !== undefined || raw[k].name !== undefined
+        || raw[k].id !== undefined || raw[k].chapters !== undefined
+        || raw[k].eps !== undefined)) {
+      raw = { ...raw, ...raw[k] };
+      break;
+    }
+  }
+  // An empty-string id in the payload must not clobber the
+  // id the host asked for.
+  const base = normalizeComic(
+    { ...raw, id: pickText(raw.id) || extra.id }, sourceKey);
   if (!base) {
     throw new MkError(ERR.BAD_RESULT, 'details result lacks id/title', extra);
   }
   const details = { ...base };
-  const chapterRaw = raw.chapters ?? raw.eps ?? raw.episodes;
-  details.chapters = chapterRaw === undefined ? null : normalizeChapters(chapterRaw, extra);
+  const chapterRaw = raw.chapters ?? raw.eps ?? raw.episodes
+    ?? raw.chapterList;
+  try {
+    details.chapters = chapterRaw === undefined
+      ? null : normalizeChapters(chapterRaw, extra);
+  } catch (e) {
+    // Degrade loudly: null + the reason, never a fake
+    // empty chapter list pretending the comic has none.
+    details.chapters = null;
+    details.chaptersError = e && e.message ? e.message : String(e);
+  }
   const recs = raw.recommendations ?? raw.recommend ?? raw.related;
-  details.recommendations = Array.isArray(recs)
-    ? recs.map((r) => normalizeComic(r, sourceKey)).filter(Boolean)
+  const recList = Array.isArray(recs) ? recs : digPagedList(recs);
+  details.recommendations = Array.isArray(recList)
+    ? recList.map((r) => normalizeComic(r, sourceKey)).filter(Boolean)
     : [];
   return details;
 }
@@ -1827,19 +2186,39 @@ function normalizeComments(raw, extra = {}) {
   return { comments, maxPage };
 }
 
+const PAGE_LIST_KEYS = ['images', 'pages', 'urls', 'list', 'items',
+  'results', 'data'];
+
 function normalizePages(raw, extra = {}) {
+  // Envelope unwrap, nested included ({data:{images:[...]}});
+  // an empty list under one key does not hide a non-empty
+  // list under another.
   let list = null;
-  if (Array.isArray(raw)) list = raw;
-  else if (isPlainObject(raw)) list = raw.images ?? raw.pages ?? raw.list ?? null;
+  let node = raw;
+  for (let depth = 0; depth < 4 && node !== null; depth++) {
+    if (Array.isArray(node)) { list = node; break; }
+    if (!isPlainObject(node)) break;
+    let next = null;
+    for (const k of PAGE_LIST_KEYS) {
+      const v = node[k];
+      if (Array.isArray(v) && v.length) { list = v; break; }
+      if (Array.isArray(v) && list === null) list = v;
+      if (isPlainObject(v) && next === null
+        && PAGE_LIST_KEYS.some((kk) => v[kk] !== undefined)) next = v;
+    }
+    if (list && list.length) break;
+    node = next;
+  }
   if (!Array.isArray(list)) {
     throw new MkError(ERR.BAD_RESULT, 'pages result has no image list', extra);
   }
   const images = [];
   for (const entry of list) {
     if (typeof entry === 'string') {
-      if (entry) images.push({ url: entry, headers: {} });
+      if (entry.trim()) images.push({ url: entry.trim(), headers: {} });
     } else if (isPlainObject(entry)) {
-      const url = str(entry.url ?? entry.src);
+      const url = firstText(entry,
+        ['url', 'src', 'href', 'link', 'path', 'image', 'img']);
       if (!url) continue;
       images.push({
         url,
@@ -1850,6 +2229,12 @@ function normalizePages(raw, extra = {}) {
         raw: entry,
       });
     }
+  }
+  // Entries existed but none carried a URL: an unreadable
+  // shape, not a chapter with zero pages.
+  if (list.length && !images.length) {
+    throw new MkError(ERR.BAD_RESULT,
+      'pages result entries carry no image url', extra);
   }
   return { images, raw };
 }
@@ -3777,10 +4162,10 @@ class Dispatcher {
       }
       case 'chapters': {
         const raw = await this._runSource(() => load(ctx, { id: args.id }), extra);
-        if (Array.isArray(raw) || (raw && typeof raw === 'object' && !raw.chapters && !raw.eps)) {
-          return { chapters: normalizeChapters(raw, extra) };
-        }
-        return { chapters: normalizeChapters(raw.chapters ?? raw.eps, extra) };
+        // normalizeChapters unwraps every envelope alias
+        // itself (episodes/chapterList/data included — the
+        // old branch dropped episodes on the floor).
+        return { chapters: normalizeChapters(raw, extra) };
       }
       case 'pages': {
         const raw = await this._runSource(() => load(ctx, {
@@ -3801,7 +4186,8 @@ class Dispatcher {
       }
       case 'thumbnails': {
         const raw = await this._runSource(() => load(ctx, { id: args.id }), extra);
-        const list = Array.isArray(raw) ? raw : (raw && raw.images) || [];
+        const list = Array.isArray(raw) ? raw
+          : (raw && (raw.images || raw.urls || raw.list || raw.data)) || [];
         return { images: list.map((u) => (typeof u === 'string' ? u : (u && u.url) || '')).filter(Boolean) };
       }
       case 'comments': {

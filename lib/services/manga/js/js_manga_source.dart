@@ -279,11 +279,11 @@ class JsMangaSource extends JsBackedMangaSource {
     return MangaCommentsPage(
       comments: [
         for (final entry in raw)
-          if (entry is Map)
-            MangaComment.fromMap(entry.cast<String, dynamic>()),
+          if (entry is Map) MangaComment.fromMap(entry.cast<String, dynamic>()),
       ],
-      maxPage:
-          result['maxPage'] is num ? (result['maxPage'] as num).toInt() : 1,
+      maxPage: result['maxPage'] is num
+          ? (result['maxPage'] as num).toInt()
+          : 1,
     );
   }
 
@@ -303,10 +303,7 @@ class JsMangaSource extends JsBackedMangaSource {
   }
 
   @override
-  Future<List<MangaPage>> pages(
-    MangaItem manga,
-    MangaChapter chapter,
-  ) async {
+  Future<List<MangaPage>> pages(MangaItem manga, MangaChapter chapter) async {
     final result = await engine.call('loadEp', {
       'id': manga.id,
       'ep': chapter.id,
@@ -437,9 +434,7 @@ class JsMangaSource extends JsBackedMangaSource {
   @override
   Future<List<String>> loadThumbnails(MangaItem manga) async {
     try {
-      final result = await engine.call('loadThumbnails', {
-        'id': manga.id,
-      });
+      final result = await engine.call('loadThumbnails', {'id': manga.id});
       if (result is List) {
         return [
           for (final url in result)
@@ -455,9 +450,7 @@ class JsMangaSource extends JsBackedMangaSource {
   /// Batch 88: run `comic.onThumbnailLoad` over list/detail
   /// covers the same way. Sources without the hook answer
   /// null and the items pass through untouched.
-  Future<List<MangaItem>> _withThumbnailConfigs(
-    List<MangaItem> items,
-  ) async {
+  Future<List<MangaItem>> _withThumbnailConfigs(List<MangaItem> items) async {
     if (items.isEmpty) return items;
     try {
       // Batch 96: a 6 s cap on the cover-hook pass. A
@@ -492,10 +485,7 @@ class JsMangaSource extends JsBackedMangaSource {
 
   @override
   Future<void> login(String username, String password) async {
-    await engine.call('login', {
-      'username': username,
-      'password': password,
-    });
+    await engine.call('login', {'username': username, 'password': password});
     await MangaAccountSessions.markLoggedIn(jsKey);
   }
 
@@ -566,41 +556,133 @@ class MangaAccountSessions {
   }
 }
 
+/// B412: readable text from string/number, a localized
+/// map ({en:.., 'zh-hans':..}), a {name|title} object, or
+/// a list of those — never "[object Object]"-style garbage
+/// from stringifying a map.
+String _jsText(dynamic v) {
+  if (v == null) return '';
+  if (v is String) return v.trim();
+  if (v is num) return '$v';
+  if (v is List) {
+    return v.map(_jsText).where((s) => s.isNotEmpty).join(', ');
+  }
+  if (v is Map) {
+    for (final k in const [
+      'en',
+      'zh-hans',
+      'zh',
+      'ja',
+      'name',
+      'title',
+      'label',
+      'url',
+      'src',
+    ]) {
+      final s = _jsText(v[k]);
+      if (s.isNotEmpty) return s;
+    }
+    for (final e in v.values) {
+      final s = _jsText(e);
+      if (s.isNotEmpty) return s;
+    }
+  }
+  return '';
+}
+
+String _jsPick(Map<dynamic, dynamic> m, List<String> keys) {
+  for (final k in keys) {
+    final s = _jsText(m[k]);
+    if (s.isNotEmpty) return s;
+  }
+  return '';
+}
+
 /// Maps one Venera `Comic` JSON object to a [MangaItem].
 /// Pure and synchronous — the unit-testable half of the JS
 /// source support.
 MangaItem mapJsComic(Map<String, dynamic> json, {required String sourceId}) {
   final tags = <String>[];
-  final rawTags = json['tags'];
+  final attrs = json['attributes'] is Map
+      ? json['attributes'] as Map<dynamic, dynamic>
+      : const <dynamic, dynamic>{};
+  String pick(List<String> keys) {
+    final top = _jsPick(json, keys);
+    return top.isNotEmpty ? top : _jsPick(attrs, keys);
+  }
+
+  final rawTags = json['tags'] ?? json['genres'] ?? attrs['tags'];
+  void addTag(dynamic tag) {
+    final s = tag is Map
+        ? (_jsPick(tag, const ['name', 'title', 'label']).isNotEmpty
+              ? _jsPick(tag, const ['name', 'title', 'label'])
+              : (tag['attributes'] is Map
+                    ? _jsPick(tag['attributes'] as Map, const ['name'])
+                    : ''))
+        : _jsText(tag);
+    if (s.isNotEmpty) tags.add(s);
+  }
+
   if (rawTags is List) {
-    for (final tag in rawTags) {
-      if (tag != null && tag.toString().isNotEmpty) {
-        tags.add(tag.toString());
-      }
-    }
+    rawTags.forEach(addTag);
   } else if (rawTags is Map) {
-    // Details-style grouped tags: {group: [names]}.
+    // Details-style grouped tags: {group: [names]} or
+    // flat {group: name}.
     for (final group in rawTags.values) {
       if (group is List) {
-        for (final tag in group) {
-          if (tag != null && tag.toString().isNotEmpty) {
-            tags.add(tag.toString());
-          }
-        }
+        group.forEach(addTag);
+      } else {
+        addTag(group);
       }
     }
+  } else if (rawTags is String && rawTags.isNotEmpty) {
+    tags.addAll(
+      rawTags
+          .split(RegExp(r'[,，、]'))
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty),
+    );
   }
   return MangaItem(
-    id: json['id']?.toString() ?? '',
-    title: (json['title'] ?? json['name'])?.toString() ?? '',
-    description: json['description']?.toString() ?? '',
-    coverUrl:
-        (json['cover'] ?? json['coverUrl'] ?? json['thumbnail'])?.toString() ??
-            '',
-    author:
-        (json['subtitle'] ?? json['subTitle'] ?? json['author'])?.toString() ??
-            '',
-    status: normalizeMangaStatus(json['status']?.toString() ?? ''),
+    id: pick(const [
+      'id',
+      'comicId',
+      'mangaId',
+      'bookId',
+      'uuid',
+      'slug',
+      'path_word',
+    ]),
+    title: pick(const ['title', 'name', 'bookName', 'comicName', 'label']),
+    description: pick(const [
+      'description',
+      'desc',
+      'summary',
+      'brief',
+      'intro',
+    ]),
+    coverUrl: pick(const [
+      'cover',
+      'coverUrl',
+      'cover_url',
+      'thumbnail',
+      'thumb',
+      'image',
+      'img',
+      'pic',
+      'poster',
+    ]),
+    author: pick(const [
+      'subtitle',
+      'subTitle',
+      'author',
+      'authors',
+      'artist',
+      'writer',
+    ]),
+    status: normalizeMangaStatus(
+      pick(const ['status', 'state', 'serialStatus']),
+    ),
     year: null,
     tags: tags,
     source: sourceId,
@@ -618,34 +700,80 @@ MangaItem mapJsComic(Map<String, dynamic> json, {required String sourceId}) {
 /// or a map carrying sections under 'sections'/'parts'; both
 /// are flattened to their comics.
 List<MangaItem> mapJsComicList(dynamic result, {required String sourceId}) {
-  var raw = switch (result) {
-    Map m => m['comics'] ?? m['sections'] ?? m['parts'],
-    List l => l,
-    _ => null,
-  };
+  // B412: every envelope alias, nested included
+  // ({data:{list:[...]}} previously flattened to a
+  // successful empty page). A non-empty list under a
+  // later key beats an empty one under an earlier key.
+  const listKeys = [
+    'comics',
+    'items',
+    'list',
+    'results',
+    'data',
+    'manga',
+    'rows',
+    'records',
+    'content',
+    'books',
+    'entries',
+    'sections',
+    'parts',
+  ];
+  List<dynamic>? dig(dynamic node, int depth) {
+    if (node is List) return node;
+    if (node is! Map || depth > 4) return null;
+    List<dynamic>? empty;
+    for (final k in listKeys) {
+      final v = node[k];
+      if (v is List) {
+        if (v.isNotEmpty) return v;
+        empty ??= v;
+      } else if (v is Map) {
+        final inner = dig(v, depth + 1);
+        if (inner != null && inner.isNotEmpty) return inner;
+        empty ??= inner;
+      }
+    }
+    return empty;
+  }
+
+  var raw = dig(result, 0);
   // Batch 37: some sources' explore returns a map keyed by
   // SECTION TITLE ({推荐: [...], 热门: [...]}) — copy_manga
   // among them. Its home section and explore tab read as
   // permanently empty because only the comics/sections/parts
   // keys were consulted. Flatten the values instead.
-  if (raw == null && result is Map) {
-    raw = [
+  if ((raw == null || raw.isEmpty) && result is Map) {
+    final flattened = [
       for (final value in result.values)
         if (value is List) ...value,
     ];
+    if (flattened.isNotEmpty) raw = flattened;
   }
   if (raw is! List) return const [];
   final items = <MangaItem>[];
   void addEntry(dynamic entry) {
+    // B412: bare string/number entry is an id-only comic.
+    if (entry is String || entry is num) {
+      final id = '$entry'.trim();
+      if (id.isEmpty) return;
+      items.add(mapJsComic({'id': id, 'title': id}, sourceId: sourceId));
+      return;
+    }
     if (entry is! Map) return;
     final map = entry.cast<String, dynamic>();
-    final nested = map['comics'];
-    if (nested is List && map['id'] == null && map['cover'] == null) {
-      // A section, not a comic.
-      for (final inner in nested) {
-        addEntry(inner);
+    // A section, not a comic: a list under any alias and
+    // no comic identity of its own.
+    if (map['id'] == null && map['cover'] == null) {
+      for (final k in listKeys) {
+        final nested = map[k];
+        if (nested is List) {
+          for (final inner in nested) {
+            addEntry(inner);
+          }
+          return;
+        }
       }
-      return;
     }
     items.add(mapJsComic(map, sourceId: sourceId));
   }
@@ -672,16 +800,26 @@ List<MangaItem> mapJsComicList(dynamic result, {required String sourceId}) {
   return items;
 }
 
-/// Some sources wrap ComicDetails in a {comic: {...}} envelope;
-/// merge it over the outer map so chapters/tags sit at the top.
+/// Some sources wrap ComicDetails in a {comic: {...}}
+/// envelope (B412: also {data: {...}} / {result: {...}});
+/// merge it over the outer map so chapters/tags sit at
+/// the top. Outer chapter aliases survive the merge.
 Map<String, dynamic> unwrapJsDetails(Map<String, dynamic> result) {
-  final inner = result['comic'];
-  if (inner is Map) {
-    return {
-      ...result,
-      ...inner.cast<String, dynamic>(),
-      if (result['chapters'] != null) 'chapters': result['chapters'],
-    };
+  for (final k in const ['comic', 'data', 'result']) {
+    final inner = result[k];
+    if (inner is Map &&
+        (inner['title'] != null ||
+            inner['name'] != null ||
+            inner['chapters'] != null ||
+            inner['eps'] != null ||
+            inner['episodes'] != null)) {
+      return {
+        ...result,
+        ...inner.cast<String, dynamic>(),
+        for (final ck in const ['chapters', 'eps', 'episodes', 'chapterList'])
+          if (result[ck] != null) ck: result[ck],
+      };
+    }
   }
   return result;
 }
@@ -697,8 +835,7 @@ List<MangaTag> mapJsCategories(dynamic result) {
         tags.add(MangaTag(id: entry, name: entry, group: ''));
       }
     } else if (entry is Map) {
-      final name =
-          (entry['name'] ?? entry['title'] ?? '').toString();
+      final name = (entry['name'] ?? entry['title'] ?? '').toString();
       if (name.isEmpty) continue;
       final key = (entry['key'] ?? entry['id'] ?? name).toString();
       tags.add(MangaTag(id: key, name: name, group: ''));
@@ -712,7 +849,58 @@ List<MangaTag> mapJsCategories(dynamic result) {
 /// order preserved by the JS normalization pass) or a list of
 /// {id, title}.
 List<MangaChapter> mapJsChapters(Map<String, dynamic> details) {
-  final raw = details['chapters'];
+  // B412: chapter-list aliases + nested envelope
+  // ({data:{eps:[...]}}); a non-empty alias beats an
+  // empty one. Group maps fall through untouched.
+  const chapterKeys = [
+    'chapters',
+    'eps',
+    'episodes',
+    'chapterList',
+    'list',
+    'items',
+    'results',
+    'data',
+  ];
+  dynamic raw;
+  dynamic node = details;
+  for (var depth = 0; depth < 4 && node is Map; depth++) {
+    dynamic next;
+    var found = false;
+    for (final k in chapterKeys) {
+      final v = node[k];
+      if (v is List && v.isNotEmpty) {
+        raw = v;
+        found = true;
+        break;
+      }
+      if (v is Map && v.isNotEmpty && raw == null) raw = v;
+      if (v is List && raw == null) raw = v;
+      if (v is Map && next == null && chapterKeys.any((kk) => v[kk] != null)) {
+        next = v;
+      }
+    }
+    if (found) break;
+    // A group map under chapters/eps/... is the raw value
+    // itself; only descend when it looks like an envelope.
+    if (next == null) break;
+    node = next;
+    raw = null;
+  }
+  // Entry id/title aliases, shared by list and group forms.
+  String entryId(Map<dynamic, dynamic> m) => _jsPick(m, const [
+    'id',
+    'epId',
+    'ep_id',
+    'chapterId',
+    'chapter_id',
+    'key',
+    'url',
+    'href',
+    'path',
+  ]);
+  String entryTitle(Map<dynamic, dynamic> m) =>
+      _jsPick(m, const ['title', 'name', 'chapterTitle', 'label']);
   final chapters = <MangaChapter>[];
   final seenIds = <String>{};
   void add(String id, String title) {
@@ -744,16 +932,33 @@ List<MangaChapter> mapJsChapters(Map<String, dynamic> details) {
         // Flat {epId: title} map (no groups).
         add(entry.key.toString(), group.toString());
       } else if (group is Map) {
-        for (final inner in group.entries) {
-          add(inner.key.toString(), inner.value?.toString() ?? '');
+        // Group envelope {list: [...]} or {epId: title|{...}}.
+        final innerList = [
+          for (final k in chapterKeys)
+            if (group[k] is List) group[k] as List,
+        ].firstOrNull;
+        if (innerList != null) {
+          for (final item in innerList) {
+            if (item is Map) {
+              add(entryId(item), entryTitle(item));
+            } else if (item != null) {
+              add(item.toString(), item.toString());
+            }
+          }
+        } else {
+          for (final inner in group.entries) {
+            final v = inner.value;
+            add(inner.key.toString(), v is Map ? entryTitle(v) : _jsText(v));
+          }
         }
       } else if (group is List) {
         for (final item in group) {
           if (item is Map) {
-            add(
-              (item['id'] ?? '').toString(),
-              (item['title'] ?? item['name'] ?? '').toString(),
-            );
+            add(entryId(item), entryTitle(item));
+          } else if (item != null) {
+            // String/number chapter entry inside a group
+            // was dropped before.
+            add(item.toString(), item.toString());
           }
         }
       }
@@ -761,12 +966,14 @@ List<MangaChapter> mapJsChapters(Map<String, dynamic> details) {
   } else if (raw is List) {
     for (final entry in raw) {
       if (entry is Map) {
-        add(
-          (entry['id'] ?? '').toString(),
-          (entry['title'] ?? entry['name'] ?? '').toString(),
-        );
+        final nested = entry['chapter'];
+        if (nested is Map && entryId(entry).isEmpty) {
+          add(entryId(nested), entryTitle(nested));
+        } else {
+          add(entryId(entry), entryTitle(entry));
+        }
       } else if (entry != null) {
-        add(entry.toString(), '');
+        add(entry.toString(), entry.toString());
       }
     }
   }
@@ -784,7 +991,38 @@ String? parseJsChapterNumber(String title) {
 /// URL strings, or {url, headers} objects on sources whose CDN
 /// needs per-image headers.
 List<MangaPage> mapJsPages(Map<String, dynamic> result) {
-  var images = result['images'] ?? result['urls'] ?? result['pages'];
+  // B412: page-list aliases + nested envelope
+  // ({data:{images:[...]}}); non-empty beats empty.
+  const pageKeys = [
+    'images',
+    'pages',
+    'urls',
+    'list',
+    'items',
+    'results',
+    'data',
+  ];
+  dynamic images;
+  dynamic node = result;
+  for (var depth = 0; depth < 4 && node is Map; depth++) {
+    dynamic next;
+    var found = false;
+    for (final k in pageKeys) {
+      final v = node[k];
+      if (v is List && v.isNotEmpty) {
+        images = v;
+        found = true;
+        break;
+      }
+      if (v is List && images == null) images = v;
+      if (v is Map && next == null && pageKeys.any((kk) => v[kk] != null)) {
+        next = v;
+      }
+    }
+    if (found || next == null) break;
+    node = next;
+    images = null;
+  }
   // B403: page-HTML fallback — a source that returns the
   // chapter markup (html/body/content) instead of a URL
   // list still yields pages via lazy-attr/srcset/background
@@ -836,9 +1074,17 @@ List<MangaPage> mapJsPages(Map<String, dynamic> result) {
       }
     } else if (image is String) {
       addPage(image, fallbackHeaders);
-    } else if (image is Map && image['url'] != null) {
+    } else if (image is Map) {
       addPage(
-        image['url'].toString(),
+        _jsPick(image, const [
+          'url',
+          'src',
+          'href',
+          'link',
+          'path',
+          'image',
+          'img',
+        ]),
         {
           ...fallbackHeaders,
           if (image['headers'] is Map)
@@ -890,10 +1136,7 @@ MangaPage _applyImageConfig(
   final markerKey = fromFallback ? effectiveUrl : page.url;
   return MangaPage(
     effectiveUrl,
-    headers: {
-      ...page.headers,
-      ..._configHeaders(config['headers']),
-    },
+    headers: {...page.headers, ..._configHeaders(config['headers'])},
     // Batch 102: the dispatcher flags configs whose hook
     // carried an onResponse; the transform is keyed by the
     // page's ORIGINAL url.
@@ -904,16 +1147,14 @@ MangaPage _applyImageConfig(
     // speaks for the same logical page).
     modifyCode: modify.isNotEmpty ? modify : page.modifyCode,
     fallbackOf: config['fallback'] == true ? markerKey : page.fallbackOf,
+    descramble: config['descramble']?.toString() ?? page.descramble,
   );
 }
 
 /// Batch 88: applies `comic.onThumbnailLoad` results to
 /// items' covers the same way (URL replacement + headers,
 /// which the cover widgets pass as `item.coverHeaders`).
-List<MangaItem> applyThumbnailConfigs(
-  List<MangaItem> items,
-  dynamic configs,
-) {
+List<MangaItem> applyThumbnailConfigs(List<MangaItem> items, dynamic configs) {
   if (configs is! List) return items;
   return [
     for (var i = 0; i < items.length; i++)
@@ -949,21 +1190,24 @@ Map<String, String> _configHeaders(dynamic raw) {
 
 /// Merges a ComicDetails payload into the list-level item.
 MangaItem mapJsDetails(Map<String, dynamic> details, MangaItem base) {
-  final merged = mapJsComic(
-    {
-      'id': base.id,
-      'title': details['title'] ?? base.title,
-      'subtitle': details['subtitle'] ?? details['subTitle'] ?? base.author,
-      'cover': details['cover'] ?? base.coverUrl,
-      'description': details['description'] ?? base.description,
-      'tags': details['tags'] ?? base.tags,
-      'status': details['status'] ?? base.status,
-    },
-    sourceId: base.source,
+  // B412: pass the whole payload through mapJsComic's
+  // alias handling instead of a whitelist that dropped
+  // name/coverUrl/author/desc spellings; base fills gaps.
+  final rich = mapJsComic({...details, 'id': base.id}, sourceId: base.source);
+  return base.copyWith(
+    title: rich.title.isNotEmpty ? rich.title : base.title,
+    description: rich.description.isNotEmpty
+        ? rich.description
+        : base.description,
+    coverUrl: rich.coverUrl.isNotEmpty ? rich.coverUrl : base.coverUrl,
+    author: rich.author.isNotEmpty ? rich.author : base.author,
+    status: rich.status.isNotEmpty ? rich.status : base.status,
+    tags: rich.tags.isNotEmpty ? rich.tags : base.tags,
+    contentRating: rich.contentRating.isNotEmpty
+        ? rich.contentRating
+        : base.contentRating,
   );
-  return merged;
 }
-
 
 /// Batch 191: one entry of a JS source's declared
 /// settings schema, as reported by the runtime.
@@ -979,10 +1223,7 @@ class MangaSettingDef {
     required this.hasCallback,
   });
 
-  factory MangaSettingDef.fromJson(
-    String key,
-    Map<String, dynamic> json,
-  ) {
+  factory MangaSettingDef.fromJson(String key, Map<String, dynamic> json) {
     return MangaSettingDef(
       key: key,
       title: (json['title'] as String?) ?? key,
@@ -993,7 +1234,8 @@ class MangaSettingDef {
             if (option is Map)
               (
                 value: option['value']?.toString() ?? '',
-                text: option['text']?.toString() ??
+                text:
+                    option['text']?.toString() ??
                     option['value']?.toString() ??
                     '',
               )

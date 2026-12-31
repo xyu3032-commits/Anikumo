@@ -796,10 +796,26 @@ class _AppWidgetState extends State<AppWidget>
                           ),
                         ),
                       );
-                      if (lineHeight <= 0) return stack;
+                      // B414: a11y tap targets >=48dp when
+                      // screen-reader / large-text is on.
+                      final a11yTargets = screenReader ||
+                          GStorage.getSetting(SettingsKeys.a11yLargeText);
+                      final themed = a11yTargets
+                          ? IconButtonTheme(
+                              data: IconButtonThemeData(
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(48, 48),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.padded,
+                                ),
+                              ),
+                              child: stack,
+                            )
+                          : stack;
+                      if (lineHeight <= 0) return themed;
                       return DefaultTextStyle.merge(
                         style: TextStyle(height: lineHeight),
-                        child: stack,
+                        child: themed,
                       );
                     },
                   ),

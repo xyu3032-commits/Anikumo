@@ -8,6 +8,7 @@ import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/pages/manga/manga_verification_page.dart';
 import 'package:anikumo/pages/manga/manga_loading_widgets.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
+import 'package:anikumo/services/gap29/gap29_system.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/manga/manga_category_utils.dart';
@@ -479,7 +480,13 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final columns = GStorage.getSetting(SettingsKeys.mangaGridColumns);
+    // B414: tablet/foldable breakpoints widen the grid
+    // beyond the phone column setting on large screens.
+    final settingColumns = GStorage.getSetting(SettingsKeys.mangaGridColumns);
+    final width = MediaQuery.sizeOf(context).width;
+    final columns = width >= 600
+        ? tabletLayout(width).columns.clamp(settingColumns, 8)
+        : settingColumns;
     if (_loading) {
       return MangaSkeletonGrid(
         columns: columns,

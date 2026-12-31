@@ -1936,6 +1936,21 @@ class _StorageManagePageState extends State<StorageManagePage> {
                   title: Text(S.t('应用文档总量')),
                   subtitle: Text(_label(_docsBytes)),
                 ),
+                // B415: gap29 wiring toggles (were setting-only).
+                for (final (label, key) in [
+                  (S.t('源沙箱严格模式'), SettingsKeys.gapSandboxStrict),
+                  (S.t('请求录制'), SettingsKeys.gapRequestRecorderEnabled),
+                  (S.t('预下载多章'), SettingsKeys.gapPreDownloadEnabled),
+                  (S.t('源健康巡检'), SettingsKeys.gapHealthPatrolEnabled),
+                ])
+                  SwitchListTile(
+                    title: Text(label),
+                    value: GStorage.getSetting(key),
+                    onChanged: (v) async {
+                      await GStorage.putSetting(key, v);
+                      if (mounted) setState(() {});
+                    },
+                  ),
               ],
             ),
     );

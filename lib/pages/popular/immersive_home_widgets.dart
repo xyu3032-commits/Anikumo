@@ -23,6 +23,59 @@ import 'package:anikumo/utils/title_text.dart';
 String immersiveItemTitle(BangumiItem item) =>
     cleanTitleText(item.nameCn.isNotEmpty ? item.nameCn : item.name);
 
+/// B416: decode scale for blurred backdrops. A sigma-28
+/// blur destroys all detail, so decoding (and rasterizing
+/// the blur) at full display size was pure waste — the
+/// hero backdrop alone held a full-screen bitmap and
+/// re-rasterized on scroll. Quarter size = 1/16 the
+/// pixels, sigma scaled down to match, visually identical
+/// under the dark scrim.
+const double kBackdropDecodeScale = 0.25;
+
+class BlurredBackdrop extends StatelessWidget {
+  const BlurredBackdrop({
+    super.key,
+    required this.src,
+    this.fallbackSrc,
+    required this.width,
+    required this.height,
+    required this.sigma,
+  });
+
+  final String src;
+  final String? fallbackSrc;
+  final double width;
+  final double height;
+  final double sigma;
+
+  @override
+  Widget build(BuildContext context) {
+    final smallW = (width * kBackdropDecodeScale).clamp(24.0, width);
+    final smallH = (height * kBackdropDecodeScale).clamp(24.0, height);
+    return RepaintBoundary(
+      child: SizedBox(
+        width: width,
+        height: height,
+        child: FittedBox(
+          fit: BoxFit.fill,
+          child: ImageFiltered(
+            imageFilter: ui.ImageFilter.blur(
+              sigmaX: sigma * kBackdropDecodeScale,
+              sigmaY: sigma * kBackdropDecodeScale,
+            ),
+            child: NetworkImgLayer(
+              src: src,
+              fallbackSrc: fallbackSrc,
+              width: smallW,
+              height: smallH,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 String _zoneLabel(String zone) => switch (zone) {
   'manga' => '漫画区',
   'novel' => '小说区',
@@ -156,16 +209,12 @@ class ImmersiveHero extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                RepaintBoundary(
-                  child: ImageFiltered(
-                    imageFilter: ui.ImageFilter.blur(sigmaX: 28, sigmaY: 28),
-                    child: NetworkImgLayer(
-                      src: coverUrl,
-                      fallbackSrc: fallbackCoverUrl,
-                      width: width,
-                      height: height,
-                    ),
-                  ),
+                BlurredBackdrop(
+                  src: coverUrl,
+                  fallbackSrc: fallbackCoverUrl,
+                  width: width,
+                  height: height,
+                  sigma: 28,
                 ),
                 const ColoredBox(color: Color(0x590B0B10)),
                 // B340: poster sits high and a touch smaller
@@ -594,18 +643,11 @@ class _ContinueCard extends StatelessWidget {
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              RepaintBoundary(
-                                child: ImageFiltered(
-                                  imageFilter: ui.ImageFilter.blur(
-                                    sigmaX: 18,
-                                    sigmaY: 18,
-                                  ),
-                                  child: NetworkImgLayer(
-                                    src: entry.coverUrl,
-                                    width: 220,
-                                    height: 124,
-                                  ),
-                                ),
+                              BlurredBackdrop(
+                                src: entry.coverUrl,
+                                width: 220,
+                                height: 124,
+                                sigma: 18,
                               ),
                               const ColoredBox(color: Color(0x400B0B10)),
                               Center(

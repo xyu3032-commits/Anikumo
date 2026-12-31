@@ -7,6 +7,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import '../../bean/dialog/dialog.dart';
 import '../../services/build_info.dart';
+import '../../services/gap29/gap29_wiring.dart';
 import '../../services/manga/manga_diagnostic_classify.dart';
 import '../../services/manga/manga_engine_extras.dart';
 import '../../services/manga/manga_load_governor.dart';
@@ -267,10 +268,10 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
           describe: (v) => '${(v as List).length} 条',
         ),
       );
-      if (_cancelRequested) return lines;
+      if (_cancelRequested) return _withScore(lines);
       if (first == null) {
         lines.add('  （无条目，后续步骤跳过）');
-          return lines;
+          return _withScore(lines);
       }
       dynamic chapters;
       lines.add(
@@ -285,10 +286,10 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
           describe: (v) => '${(v as List).length} 章',
         ),
       );
-      if (_cancelRequested) return lines;
+      if (_cancelRequested) return _withScore(lines);
       if (chapters == null || (chapters as List).isEmpty) {
         lines.add('  （无章节，后续步骤跳过）');
-          return lines;
+          return _withScore(lines);
       }
       lines.add(
         await _step(
@@ -302,7 +303,17 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
           describe: (v) => '${(v as List).length} 页',
         ),
       );
-    return lines;
+    return _withScore(lines);
+  }
+
+  /// B414: compat score from this source's step lines.
+  List<String> _withScore(List<String> lines) {
+    final steps = lines.where((l) => l.contains('] 成功') || l.contains('] 失败')).toList();
+    if (steps.isEmpty) return lines;
+    final ok = steps.where((l) => l.contains('] 成功')).length;
+    final secs = steps.map((l) => double.tryParse(RegExp(r'([0-9.]+)s').firstMatch(l)?.group(1) ?? '') ?? 0).toList();
+    final avgMs = secs.isEmpty ? 0 : (secs.reduce((a, b) => a + b) / secs.length * 1000).round();
+    return [...lines, gapCompatLine(okSteps: ok, totalSteps: steps.length, avgMs: avgMs, hasHeaders: lines.any((l) => l.contains('已注入')))];
   }
 
   /// Batch 271: accumulated health from real usage

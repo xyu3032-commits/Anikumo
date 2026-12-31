@@ -62,8 +62,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
   /// The key the framework registered this source under
   /// (the source file's own key; normally identical to
   /// [jsKey]).
-  String get manifestKey =>
-      _manifest?['key']?.toString() ?? jsKey;
+  String get manifestKey => _manifest?['key']?.toString() ?? jsKey;
 
   /// Registration diagnostics from the compat layer
   /// (unmapped surfaces, init warnings), for the source
@@ -112,7 +111,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     int page = 1,
   }) async {
     final result = await _call('search', {'keyword': keyword, 'page': page});
-    return mapMkComicList(result['items'], sourceId: id);
+    return mapMkComicList(result, sourceId: id);
   }
 
   @override
@@ -153,6 +152,13 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     List<MangaItem> seed = const [],
   }) async {
     try {
+      // B411: blank keyword is a 400/404 on many sources
+      // (nhentai query= -> 400, manhuagui /s/_p1 -> 404);
+      // '*' is the wildcard those APIs accept.
+      try {
+        final star = await search('*', page: page);
+        if (star.isNotEmpty) return star;
+      } catch (_) {}
       return await search('', page: page);
     } catch (_) {
       // B398: an empty explore plus a failing blank
@@ -198,7 +204,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
       onSection: onSection == null
           ? null
           : (section) {
-              final items = mapMkComicList(section['items'], sourceId: id);
+              final items = mapMkComicList(section, sourceId: id);
               if (items.isNotEmpty) onSection(items);
             },
     );
@@ -206,7 +212,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     if (sections is List) {
       for (final section in sections) {
         if (section is Map) {
-          absorb(mapMkComicList(section['items'], sourceId: id));
+          absorb(mapMkComicList(section, sourceId: id));
         }
       }
     }
@@ -224,9 +230,15 @@ class MangaKitMangaSource extends JsBackedMangaSource {
           if (entry is Map)
             MangaTag(
               // B405: id aliases + name fallback, never ''.
-              id: (entry['id'] ?? entry['key'] ?? entry['param'] ??
-                      entry['value'] ?? entry['name'] ?? entry['title'] ?? '')
-                  .toString(),
+              id:
+                  (entry['id'] ??
+                          entry['key'] ??
+                          entry['param'] ??
+                          entry['value'] ??
+                          entry['name'] ??
+                          entry['title'] ??
+                          '')
+                      .toString(),
               name: (entry['name'] ?? entry['title'] ?? entry['id'] ?? '')
                   .toString(),
               group: entry['group']?.toString() ?? '',
@@ -251,17 +263,49 @@ class MangaKitMangaSource extends JsBackedMangaSource {
       'param': tagId,
       'page': page,
     });
-    return mapMkComicList(result['items'], sourceId: id);
+    return mapMkComicList(result, sourceId: id);
   }
 
   @override
   Future<List<MangaChapter>> chapters(MangaItem manga) async {
     final result = await _call('chapters', {'id': manga.id});
-    final raw = result['chapters'];
+    // B412: chapter-list aliases + group-map form.
+    dynamic raw =
+        result['chapters'] ??
+        result['eps'] ??
+        result['episodes'] ??
+        result['chapterList'] ??
+        result['list'] ??
+        result['data'];
+    if (raw is Map) {
+      raw = [
+        for (final e in raw.entries)
+          if (e.value is List)
+            for (final inner in e.value as List)
+              if (inner is Map)
+                {...inner.cast<String, dynamic>(), 'group': e.key}
+              else
+                {'id': '$inner', 'title': '$inner', 'group': e.key}
+          else if (e.value is Map)
+            for (final inner in (e.value as Map).entries)
+              {
+                'id': '${inner.key}',
+                'title': inner.value is Map
+                    ? (inner.value['title'] ?? inner.value['name'] ?? '')
+                    : '${inner.value ?? ''}',
+                'group': e.key,
+              }
+          else
+            {'id': e.key, 'title': '${e.value ?? ''}'},
+      ];
+    }
     final chapters = <MangaChapter>[
       if (raw is List)
         for (final entry in raw)
-          if (entry is Map) mapMkChapter(entry.cast<String, dynamic>()),
+          if (entry is Map)
+            mapMkChapter(entry.cast<String, dynamic>())
+          else if (entry is String || entry is num)
+            mapMkChapter({'id': '$entry', 'title': '$entry'}),
     ];
     if (chapters.isNotEmpty) return chapters;
     // Single-volume sources: the comic itself is the one
@@ -287,15 +331,19 @@ class MangaKitMangaSource extends JsBackedMangaSource {
   }
 
   @override
-  Future<List<MangaPage>> pages(
-    MangaItem manga,
-    MangaChapter chapter,
-  ) async {
+  Future<List<MangaPage>> pages(MangaItem manga, MangaChapter chapter) async {
     final result = await _call('pages', {
       'comicId': manga.id,
       'chapterId': chapter.id,
     });
-    var images = result['images'] ?? result['urls'] ?? result['pages'];
+    var images =
+        result['images'] ??
+        result['urls'] ??
+        result['pages'] ??
+        result['list'] ??
+        result['items'] ??
+        result['results'] ??
+        result['data'];
     // B403: same page-HTML fallback as the legacy engine.
     if (images is! List || images.isEmpty) {
       final html = result['html'] ?? result['body'] ?? result['content'];
@@ -312,8 +360,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
         if (entry is Map)
           mapMkPage(entry.cast<String, dynamic>())
         else if (entry is String && entry.contains('<img'))
-          for (final url in extractMangaPageUrlsFromHtml(entry))
-            MangaPage(url)
+          for (final url in extractMangaPageUrlsFromHtml(entry)) MangaPage(url)
         else if (entry is String && entry.trim().isNotEmpty)
           MangaPage(entry.trim()),
     ];
@@ -343,8 +390,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     return MangaCommentsPage(
       comments: [
         for (final entry in raw)
-          if (entry is Map)
-            MangaComment.fromMap(entry.cast<String, dynamic>()),
+          if (entry is Map) MangaComment.fromMap(entry.cast<String, dynamic>()),
       ],
       maxPage: result['maxPage'] is num
           ? (result['maxPage'] as num).toInt()
@@ -484,7 +530,8 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     return MangaAccountInfo(
       hasLogin: true,
       hasLogout: result['hasLogout'] == true,
-      isLoggedIn: result['isLoggedIn'] == true ||
+      isLoggedIn:
+          result['isLoggedIn'] == true ||
           kvHasToken ||
           MangaAccountSessions.isLoggedIn(jsKey),
       registerWebsite: website.isEmpty ? null : website,
@@ -524,7 +571,8 @@ class MangaKitMangaSource extends JsBackedMangaSource {
                 if (option is Map)
                   (
                     value: option['value']?.toString() ?? '',
-                    text: option['text']?.toString() ??
+                    text:
+                        option['text']?.toString() ??
                         option['value']?.toString() ??
                         '',
                   )
@@ -595,19 +643,63 @@ MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
     updatedAt = DateTime.tryParse(rawUpdated);
   } else if (rawUpdated is num && rawUpdated > 0) {
     updatedAt = DateTime.fromMillisecondsSinceEpoch(
-      rawUpdated > 100000000000 ? rawUpdated.toInt() : (rawUpdated * 1000).toInt(),
+      rawUpdated > 100000000000
+          ? rawUpdated.toInt()
+          : (rawUpdated * 1000).toInt(),
     );
   }
-  final author = json['author']?.toString() ?? '';
+  // B412: alias belt-and-braces — the framework normalizes
+  // these already, but a raw-shaped map reaching here
+  // (details merge, older bundle) must not blank out.
+  String pick(List<String> keys) {
+    for (final k in keys) {
+      final v = json[k];
+      if (v is String && v.trim().isNotEmpty) return v.trim();
+      if (v is num) return '$v';
+      if (v is Map) {
+        for (final lk in const ['en', 'zh-hans', 'zh', 'ja', 'name', 'title']) {
+          final inner = v[lk];
+          if (inner is String && inner.trim().isNotEmpty) {
+            return inner.trim();
+          }
+        }
+      }
+      if (v is List && v.isNotEmpty) {
+        final parts = v
+            .map(
+              (e) =>
+                  e is Map ? (e['name'] ?? e['title'] ?? '').toString() : '$e',
+            )
+            .where((s) => s.trim().isNotEmpty);
+        if (parts.isNotEmpty) return parts.join(', ');
+      }
+    }
+    return '';
+  }
+
+  final author = pick(const ['author', 'authors', 'artist', 'writer']);
   return MangaItem(
-    id: json['id']?.toString() ?? '',
-    title: json['title']?.toString() ?? '',
-    description: json['description']?.toString() ?? '',
-    coverUrl: json['cover']?.toString() ?? '',
-    author: author.isNotEmpty
-        ? author
-        : json['subtitle']?.toString() ?? '',
-    status: normalizeMangaStatus(json['status']?.toString() ?? ''),
+    id: pick(const ['id', 'comicId', 'mangaId', 'uuid', 'slug']),
+    title: pick(const ['title', 'name', 'bookName', 'comicName', 'label']),
+    description: pick(const [
+      'description',
+      'desc',
+      'summary',
+      'brief',
+      'intro',
+    ]),
+    coverUrl: pick(const [
+      'cover',
+      'coverUrl',
+      'cover_url',
+      'thumb',
+      'thumbnail',
+      'image',
+    ]),
+    author: author.isNotEmpty ? author : pick(const ['subtitle', 'subTitle']),
+    status: normalizeMangaStatus(
+      pick(const ['status', 'state', 'serialStatus']),
+    ),
     year: updatedAt?.year,
     tags: tags,
     source: sourceId,
@@ -619,10 +711,41 @@ MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
 }
 
 List<MangaItem> mapMkComicList(dynamic raw, {required String sourceId}) {
-  if (raw is! List) return const [];
+  // B412: envelope + string/number entries, mirroring the
+  // framework shapes so a raw-shaped result still maps.
+  dynamic list = raw;
+  if (list is Map) {
+    for (final k in const [
+      'items',
+      'comics',
+      'list',
+      'results',
+      'data',
+      'manga',
+    ]) {
+      final v = list[k];
+      if (v is List && v.isNotEmpty) {
+        list = v;
+        break;
+      }
+      if (v is List) list = v;
+      if (v is Map) {
+        final inner = mapMkComicList(v, sourceId: sourceId);
+        if (inner.isNotEmpty) return inner;
+      }
+    }
+  }
+  if (list is! List) return const [];
   return [
-    for (final entry in raw)
-      if (entry is Map) mapMkComic(entry.cast<String, dynamic>(), sourceId: sourceId),
+    for (final entry in list)
+      if (entry is Map)
+        mapMkComic(entry.cast<String, dynamic>(), sourceId: sourceId)
+      else if (entry is String || entry is num)
+        if ('$entry'.trim().isNotEmpty)
+          mapMkComic({
+            'id': '$entry'.trim(),
+            'title': '$entry'.trim(),
+          }, sourceId: sourceId),
   ];
 }
 
@@ -634,12 +757,22 @@ MangaChapter mapMkChapter(Map<String, dynamic> json) {
   if (rawUpdated is String && rawUpdated.isNotEmpty) {
     publishedAt = DateTime.tryParse(rawUpdated);
   }
-  final group = json['group']?.toString() ?? '';
+  final group =
+      (json['group'] ?? json['groupName'] ?? json['volume'])?.toString() ?? '';
   return MangaChapter(
-    id: json['id']?.toString() ?? '',
+    id:
+        (json['id'] ??
+                json['epId'] ??
+                json['chapterId'] ??
+                json['key'] ??
+                json['url'])
+            ?.toString() ??
+        '',
     volume: group.isEmpty ? null : group,
     chapter: null,
-    title: json['title']?.toString() ?? '',
+    title:
+        (json['title'] ?? json['name'] ?? json['chapterTitle'])?.toString() ??
+        '',
     language: '',
     pages: 0,
     publishedAt: publishedAt,
@@ -657,7 +790,13 @@ MangaPage mapMkPage(Map<String, dynamic> json) {
     });
   }
   return MangaPage(
-    json['url']?.toString() ?? '',
+    (json['url'] ??
+                json['src'] ??
+                json['href'] ??
+                json['link'] ??
+                json['image'])
+            ?.toString() ??
+        '',
     headers: headers,
     transformOf: json['transformOf']?.toString(),
     modifyCode: json['modifyCode']?.toString(),
@@ -672,8 +811,9 @@ MangaItem mergeMkDetails(MangaItem base, Map<String, dynamic> details) {
   final rich = mapMkComic(details, sourceId: base.source);
   return base.copyWith(
     title: rich.title.isNotEmpty ? rich.title : base.title,
-    description:
-        rich.description.isNotEmpty ? rich.description : base.description,
+    description: rich.description.isNotEmpty
+        ? rich.description
+        : base.description,
     coverUrl: rich.coverUrl.isNotEmpty ? rich.coverUrl : base.coverUrl,
     author: rich.author.isNotEmpty ? rich.author : base.author,
     status: rich.status.isNotEmpty ? rich.status : base.status,

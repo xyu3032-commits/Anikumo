@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
@@ -289,14 +287,16 @@ class _CapsuleDockHostState extends State<CapsuleDockHost> {
               ? kCapsuleVerticalWidth
               : MediaQuery.sizeOf(context).width - kCapsuleSideMargin * 2,
           maxHeight: vertical ? double.infinity : kCapsuleHeight,
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: Container(
+          // B416: no BackdropFilter — it re-blurred the
+          // scrolling feed under the capsule every frame
+          // (same lesson as Batch 47 elsewhere). Alpha
+          // raised 0.86 -> 0.94 to keep legibility.
+          child: Container(
               width: vertical ? kCapsuleVerticalWidth : null,
               height: vertical ? null : kCapsuleHeight,
               decoration: BoxDecoration(
                 color: ImmersivePalette.capsule.withValues(
-                  alpha: _dragging ? 0.96 : 0.86,
+                  alpha: _dragging ? 0.98 : 0.94,
                 ),
                 border: Border.all(
                   color: _dragging
@@ -318,7 +318,6 @@ class _CapsuleDockHostState extends State<CapsuleDockHost> {
               child: vertical
                   ? Column(mainAxisSize: MainAxisSize.min, children: entries)
                   : Row(children: entries),
-            ),
           ),
         ),
       ),

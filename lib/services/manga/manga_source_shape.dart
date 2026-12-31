@@ -44,8 +44,7 @@ String normalizeMangaScript(String code) {
   // (its body may legitimately contain 'module.exports' etc.
   // in strings); only foreign export styles are rewritten.
   if (detectMangaScriptStyle(code) == 'venera-class' &&
-      !RegExp(r'export\s+(default|class|const|function)')
-          .hasMatch(code) &&
+      !RegExp(r'export\s+(default|class|const|function)').hasMatch(code) &&
       !RegExp(r'(^|\n)\s*module\.exports\s*=').hasMatch(code)) {
     return code;
   }
@@ -59,22 +58,20 @@ String normalizeMangaScript(String code) {
     (m) => '${m[1]} ${m[2]}',
   );
   // Named ESM exports: remember the last declared name.
-  final named = RegExp(r'export\s+(?:class|const|function)\s+(\w+)')
-      .allMatches(code)
-      .toList();
+  final named = RegExp(
+    r'export\s+(?:class|const|function)\s+(\w+)',
+  ).allMatches(code).toList();
   if (named.isNotEmpty && !out.contains('__mangaSourceExport')) {
     out = '$out\n;globalThis.__mangaSourceExport = ${named.last[1]};';
   }
-  out = out.replaceAll(
-    'module.exports',
-    'globalThis.__mangaSourceExport',
-  );
+  out = out.replaceAll('module.exports', 'globalThis.__mangaSourceExport');
   out = out.replaceAllMapped(
     RegExp(r'(?<![\w.])exports\.(\w+)\s*='),
     (m) => '(globalThis.__mangaSourceExport ??= {}).${m[1]} =',
   );
   if (detectMangaScriptStyle(code) == 'callback') {
-    out = '$out\n;globalThis.__mangaCallbackToPromise = '
+    out =
+        '$out\n;globalThis.__mangaCallbackToPromise = '
         '(fn) => (...a) => new Promise((res, rej) => '
         'fn(...a, (err, v) => err ? rej(err) : res(v)));';
   }
@@ -86,6 +83,18 @@ String classifyMangaResponse({
   required String body,
   Map<String, String> headers = const {},
 }) {
+  // B409 perf: classify on the head only — trimLeft +
+  // toLowerCase over a multi-MB body copied it twice on
+  // the UI isolate for a prefix decision.
+  // B412: body shape wins over transport headers. A
+  // chunked JSON reply is JSON (the transport already
+  // de-chunked it), and a decoded body under a stale
+  // Content-Encoding header is JSON too — labelling
+  // either 'chunked'/'compressed' hid the real shape
+  // from diagnostics and skipped JSONP unwrapping.
+  final head = (body.length > 8192 ? body.substring(0, 8192) : body)
+      .replaceFirst(RegExp(r'^[\uFEFF\s]+'), '');
+  if (head.startsWith('{') || head.startsWith('[')) return 'json';
   final enc = (headers['content-encoding'] ?? '').toLowerCase();
   if (enc.contains('gzip') || enc.contains('br') || enc.contains('deflate')) {
     return 'compressed';
@@ -93,11 +102,6 @@ String classifyMangaResponse({
   if ((headers['transfer-encoding'] ?? '').toLowerCase().contains('chunked')) {
     return 'chunked';
   }
-  // B409 perf: classify on the head only — trimLeft +
-  // toLowerCase over a multi-MB body copied it twice on
-  // the UI isolate for a prefix decision.
-  final head = (body.length > 8192 ? body.substring(0, 8192) : body).trimLeft();
-  if (head.startsWith('{') || head.startsWith('[')) return 'json';
   if (RegExp(r'^[\w$.]+\s*\(').hasMatch(head)) return 'jsonp';
   final lower = head.toLowerCase();
   if (lower.contains('<html') || lower.contains('<!doctype')) {
@@ -114,13 +118,15 @@ String classifyMangaResponse({
 /// Pull JSON out of JSONP / embedded-script / mixed bodies.
 /// Returns null when nothing parseable is found.
 dynamic extractMangaJson(String body) {
-  final trimmed = body.trim();
+  final trimmed = body.replaceFirst(RegExp(r'^[\uFEFF\s]+'), '').trimRight();
   try {
     return jsonDecode(trimmed);
   } catch (_) {}
   // JSONP: callback({...});
-  final jsonp = RegExp(r'^[\w$.]+\s*\((.*)\)\s*;?$', dotAll: true)
-      .firstMatch(trimmed);
+  final jsonp = RegExp(
+    r'^[\w$.]+\s*\((.*)\)\s*;?$',
+    dotAll: true,
+  ).firstMatch(trimmed);
   if (jsonp != null) {
     try {
       return jsonDecode(jsonp.group(1)!);
@@ -129,8 +135,11 @@ dynamic extractMangaJson(String body) {
   // Embedded: <script id="__NEXT_DATA__" ...>{...}</script>
   // or window.__DATA__ = {...};
   for (final pattern in [
-    RegExp(r'<script[^>]*(?:__NEXT_DATA__|application/json)[^>]*>(.*?)</script>',
-        dotAll: true, caseSensitive: false),
+    RegExp(
+      r'<script[^>]*(?:__NEXT_DATA__|application/json)[^>]*>(.*?)</script>',
+      dotAll: true,
+      caseSensitive: false,
+    ),
     RegExp(r'window\.__\w+__?\s*=\s*(\{.*?\})\s*;', dotAll: true),
   ]) {
     final m = pattern.firstMatch(body);
@@ -140,26 +149,53 @@ dynamic extractMangaJson(String body) {
       } catch (_) {}
     }
   }
-  // Mixed: first balanced {...} or [...] span.
-  final start = trimmed.indexOf(RegExp(r'[\{\[]'));
-  if (start >= 0) {
-    var depth = 0;
-    var inStr = false;
-    for (var i = start; i < trimmed.length; i++) {
-      final ch = trimmed[i];
-      if (ch == '"' && (i == 0 || trimmed[i - 1] != r'\')) inStr = !inStr;
-      if (inStr) continue;
-      if (ch == '{' || ch == '[') depth++;
-      if (ch == '}' || ch == ']') {
-        depth--;
-        if (depth == 0) {
-          try {
-            return jsonDecode(trimmed.substring(start, i + 1));
-          } catch (_) {
-            return null;
+  // Mixed: first balanced {...} or [...] span. B412:
+  // proper escape state (the old previous-char check
+  // misread "\\\"" and ended the string early) and a
+  // closer stack (mismatched types are not a span);
+  // a junk first candidate retries the next start,
+  // bounded at 8 candidates so it stays O(n).
+  if (!trimmed.startsWith('<')) {
+    var from = 0;
+    for (var attempt = 0; attempt < 8; attempt++) {
+      final start = trimmed.indexOf(RegExp(r'[\{\[]'), from);
+      if (start < 0) break;
+      final stack = <String>[trimmed[start] == '{' ? '}' : ']'];
+      var inStr = false;
+      var esc = false;
+      var end = -1;
+      for (var i = start + 1; i < trimmed.length; i++) {
+        final ch = trimmed[i];
+        if (inStr) {
+          if (esc) {
+            esc = false;
+          } else if (ch == r'\') {
+            esc = true;
+          } else if (ch == '"') {
+            inStr = false;
+          }
+          continue;
+        }
+        if (ch == '"') {
+          inStr = true;
+        } else if (ch == '{') {
+          stack.add('}');
+        } else if (ch == '[') {
+          stack.add(']');
+        } else if (ch == '}' || ch == ']') {
+          if (stack.removeLast() != ch) break;
+          if (stack.isEmpty) {
+            end = i;
+            break;
           }
         }
       }
+      if (end > start) {
+        try {
+          return jsonDecode(trimmed.substring(start, end + 1));
+        } catch (_) {}
+      }
+      from = start + 1;
     }
   }
   return null;
@@ -197,31 +233,38 @@ List<String> extractMangaPageUrlsFromHtml(String html, {String? baseUrl}) {
     if (raw == null) return;
     final url = MangaSourceHeaders.normalizeUrl(raw, baseUrl: baseUrl);
     if (url.isEmpty || url.startsWith('data:')) return;
-    if (RegExp(r'(pixel|spacer|blank|1x1|tracking)', caseSensitive: false)
-        .hasMatch(url)) {
+    if (RegExp(
+      r'(pixel|spacer|blank|1x1|tracking)',
+      caseSensitive: false,
+    ).hasMatch(url)) {
       return;
     }
     if (seen.add(url)) found.add(url);
   }
 
-  for (final tag
-      in RegExp(r'<img\b[^>]*>', caseSensitive: false).allMatches(html)) {
+  for (final tag in RegExp(
+    r'<img\b[^>]*>',
+    caseSensitive: false,
+  ).allMatches(html)) {
     final t = tag.group(0)!;
     String? attr(String name) => RegExp(
-          '$name\\s*=\\s*["\']([^"\']+)["\']',
-          caseSensitive: false,
-        ).firstMatch(t)?.group(1);
+      '$name\\s*=\\s*["\']([^"\']+)["\']',
+      caseSensitive: false,
+    ).firstMatch(t)?.group(1);
     final srcset = attr('data-srcset') ?? attr('srcset');
-    add(attr('data-src') ??
-        attr('data-original') ??
-        attr('data-lazy-src') ??
-        attr('data-url') ??
-        (srcset != null ? _srcsetBest(srcset) : null) ??
-        attr('src'));
+    add(
+      attr('data-src') ??
+          attr('data-original') ??
+          attr('data-lazy-src') ??
+          attr('data-url') ??
+          (srcset != null ? _srcsetBest(srcset) : null) ??
+          attr('src'),
+    );
   }
-  for (final m in RegExp(r"""background(?:-image)?\s*:\s*url\(["']?([^"')]+)""",
-          caseSensitive: false)
-      .allMatches(html)) {
+  for (final m in RegExp(
+    r"""background(?:-image)?\s*:\s*url\(["']?([^"')]+)""",
+    caseSensitive: false,
+  ).allMatches(html)) {
     add(m.group(1));
   }
   return found;
@@ -234,16 +277,27 @@ int? mangaSignedUrlExpiry(String url) {
   final uri = Uri.tryParse(url);
   if (uri == null) return null;
   for (final key in const [
-    'expires', 'expire', 'exp', 'e', 'deadline', 'validuntil',
+    'expires',
+    'expire',
+    'exp',
+    'e',
+    'deadline',
+    'validuntil',
   ]) {
     final v = int.tryParse(uri.queryParameters[key] ?? '');
     if (v != null && v > 1000000000) {
       return v > 100000000000 ? v ~/ 1000 : v;
     }
   }
-  final hasSign = uri.queryParameters.keys.any((k) => const {
-        'sign', 'signature', 'token', 'auth_key', 'key-pair-id',
-      }.contains(k.toLowerCase()));
+  final hasSign = uri.queryParameters.keys.any(
+    (k) => const {
+      'sign',
+      'signature',
+      'token',
+      'auth_key',
+      'key-pair-id',
+    }.contains(k.toLowerCase()),
+  );
   return hasSign ? -1 : null; // signed, expiry unknown
 }
 
@@ -267,16 +321,18 @@ String detectMangaAccessBlock({
           lower.contains('cf-'))) {
     return 'cloudflare';
   }
-  if (RegExp(r'not available in your (country|region)|'
-          r'geo.?block|region.?lock|地区限制|所在地区|'
-          r'仅限.{0,6}地区|unavailable in your location')
-      .hasMatch(lower)) {
+  if (RegExp(
+    r'not available in your (country|region)|'
+    r'geo.?block|region.?lock|地区限制|所在地区|'
+    r'仅限.{0,6}地区|unavailable in your location',
+  ).hasMatch(lower)) {
     return 'region';
   }
   if (status == 401 ||
-      RegExp(r'please (log ?in|sign ?in)|login required|'
-              r'请先登录|需要登录|未登录|会员专享|vip.{0,4}only')
-          .hasMatch(lower)) {
+      RegExp(
+        r'please (log ?in|sign ?in)|login required|'
+        r'请先登录|需要登录|未登录|会员专享|vip.{0,4}only',
+      ).hasMatch(lower)) {
     return 'login';
   }
   return 'none';

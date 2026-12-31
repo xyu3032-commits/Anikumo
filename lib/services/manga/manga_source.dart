@@ -9,6 +9,7 @@ class MangaPage {
     this.transformOf,
     this.modifyCode,
     this.fallbackOf,
+    this.descramble,
   });
 
   final String url;
@@ -34,6 +35,11 @@ class MangaPage {
   /// with. When the download of [url] fails, the reader asks
   /// the hook for a replacement config and retries with it.
   final String? fallbackOf;
+
+  /// B414: built-in tile descramble grid from the image
+  /// config (`descramble: "4x4"`), applied in the pipeline
+  /// without running source code.
+  final String? descramble;
 }
 
 /// Normalizes the many status spellings sources use into the

@@ -12,7 +12,9 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/pages/manga/manga_detail_page.dart';
+import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/manga/manga_features.dart';
+import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/manga/manga_image_enhance.dart';
 import 'package:anikumo/services/manga/manga_auto_scroll.dart';
 import 'package:anikumo/services/manga/manga_library.dart';
@@ -675,14 +677,15 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     final nextIndex = _chapterIndex + 1;
     if (nextIndex >= _chapters.length) return;
     final next = _chapters[nextIndex];
-    // Batch 234 （深度预读 pack): also warm the chapter
-    // after next, so a three-chapter run never waits at a
-    // boundary.
-    if (MangaFeatures.isInstalled(MangaFeatures.deepPrefetchId)) {
-      final deepIndex = nextIndex + 1;
-      if (deepIndex < _chapters.length) {
-        unawaited(_prefetchChapterAt(deepIndex));
-      }
+    // B414: smart pre-download schedule (wifi/metered
+    // aware) warms the following chapters, replacing the
+    // fixed deep-prefetch single chapter.
+    for (final index in gapReaderPreDownload(
+      currentChapter: _chapterIndex,
+      totalChapters: _chapters.length,
+      metered: MeteredNetworkService.isMetered,
+    )) {
+      if (index != nextIndex) unawaited(_prefetchChapterAt(index));
     }
     final key = ChapterPrefetchCache.keyOf(_manga.source, _manga.id, next.id);
     if (ChapterPrefetchCache.peek(key) != null) return;

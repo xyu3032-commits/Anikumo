@@ -11,6 +11,7 @@ import 'package:anikumo/bean/widget/github_file_picker.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/pages/manga/manga_source_settings_panel.dart';
 import 'package:anikumo/pages/manga/manga_source_update_prompt.dart';
+import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/local_manga_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
@@ -113,6 +114,21 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
   }) async {
     setState(() => _importing = true);
     try {
+      // B414: a local engine-plugin manifest (JSON with
+      // capabilities) registers capabilities; no code runs.
+      if (code.contains('"capabilities"')) {
+        try {
+          final count = gapLoadPluginManifest(code);
+          if (count > 0) {
+            if (!mounted) return;
+            AnikumoDialog.showToast(
+              message: S.f('已加载 {} 个引擎插件', [count]),
+            );
+            setState(() {});
+            return;
+          }
+        } catch (_) {}
+      }
       // Batch 88: a pasted/opened payload may be a source
       // *index* — it holds links, not source code, so it can
       // only be imported by URL. Say so instead of failing

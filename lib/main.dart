@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:anikumo/app_module.dart';
 import 'package:anikumo/app_widget.dart';
@@ -33,6 +34,9 @@ import 'package:anikumo/bean/dialog/dialog_helper.dart';
 import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/player/mini_player_session.dart';
 import 'package:anikumo/services/dlna/dlna_startup_restore.dart';
+import 'package:anikumo/services/gap29/gap29_system.dart';
+import 'package:anikumo/services/gap29/gap29_wiring.dart';
+import 'package:anikumo/services/manga/manga_sources.dart';
 
 void main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,7 +47,10 @@ void main(List<String> args) async {
   // entries are still evicted under memory pressure.
   // Batch 239: 2000 -> 1500 objects alongside the byte
   // trim below (the user's "less cache" pass).
-  PaintingBinding.instance.imageCache.maximumSize = 1500;
+  // B416: 1500 -> 1200 objects, 96 -> 72 MB (memory pass;
+  // decode-capped covers mean the visible working set is
+  // a few hundred entries — the tail was stale pages).
+  PaintingBinding.instance.imageCache.maximumSize = 1200;
   // Batch 32: byte cap trimmed 256 -> 192 MB (still ~2x the
   // framework default). Covers are decode-capped at 2x their
   // display width by the cover widgets, so the resident set
@@ -57,7 +64,7 @@ void main(List<String> args) async {
   // Batch 239: 128 -> 96 MB, same reasoning — the width
   // caps keep the visible working set resident; what got
   // trimmed is the tail of pages nobody scrolls back to.
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 96 * 1024 * 1024;
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 72 * 1024 * 1024;
   AppDeepLinks().start();
   // Batch 307 (#25): desktop multi-window sibling instance.
   final launchRoute = DesktopMultiWindow.routeFromArgs(args);
@@ -132,6 +139,18 @@ void main(List<String> args) async {
   // B376: macOS bookmark restore is IO that nothing on
   // the first frame reads (download state itself restores
   // deferred in InitPage) — don't block runApp on it.
+  // B414: crash log hooks + source health patrol.
+  gapInstallCrashHooks();
+  if (GStorage.getSetting(SettingsKeys.gapHealthPatrolEnabled)) {
+    GapHealthPatrol.start(() async {
+    final sources = MangaSources.all();
+    if (sources.isEmpty) return true;
+    final items = await sources.first
+        .popular(limit: 1)
+        .timeout(const Duration(seconds: 20));
+      return items.isNotEmpty;
+    });
+  }
   unawaited(DownloadDirectoryService().restoreAccess());
   // B379: bring back the DLNA server / cast receiver if
   // their switches were left on — previously they only
@@ -141,8 +160,15 @@ void main(List<String> args) async {
   if (isDesktop()) {
     await windowManager.ensureInitialized();
     final lowResolution = await isLowResolution();
+    final display = ui.PlatformDispatcher.instance.views.first.display;
+    final screen = display.size / display.devicePixelRatio;
+    final clamped = clampWindowState(
+      {'w': lowResolution ? 840 : 1280, 'h': lowResolution ? 600 : 860},
+      screen.width,
+      screen.height,
+    );
     final windowOptions = WindowOptions(
-      size: lowResolution ? const Size(840, 600) : const Size(1280, 860),
+      size: Size(clamped['w']!, clamped['h']!),
       center: true,
       skipTaskbar: false,
       // macOS embeds native buttons in the Flutter view.

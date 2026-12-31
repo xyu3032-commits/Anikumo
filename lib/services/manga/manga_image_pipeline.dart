@@ -6,6 +6,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/download/rate_limiter.dart';
+import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/manga_http.dart';
 import 'package:anikumo/services/manga/manga_load_governor.dart';
@@ -503,18 +504,21 @@ MangaImageLoadSpec? mangaPageLoadSpec({
 }) {
   if (page.transformOf == null &&
       page.modifyCode == null &&
-      page.fallbackOf == null) {
+      page.fallbackOf == null &&
+      page.descramble == null) {
     return null;
   }
   final source = MangaSources.byId(manga.source);
-  if (source is! JsBackedMangaSource) return null;
+  if (source is! JsBackedMangaSource && page.descramble == null) {
+    return null;
+  }
   var process = pageTransformCallback(
     manga: manga,
     chapter: chapter,
     page: page,
   );
   final modifyCode = page.modifyCode;
-  if (modifyCode != null) {
+  if (modifyCode != null && source is JsBackedMangaSource) {
     final inner = process;
     process = (raw) async {
       var bytes = raw;
@@ -522,6 +526,23 @@ MangaImageLoadSpec? mangaPageLoadSpec({
         bytes = await inner(bytes) ?? bytes;
       }
       return source.modifyImageBytes(code: modifyCode, raw: bytes);
+    };
+  }
+  // B414: built-in tile descramble, last in the chain.
+  final grid = gapParseDescramble(page.descramble);
+  if (grid != null) {
+    final inner = process;
+    process = (raw) async {
+      var bytes = raw;
+      if (inner != null) {
+        bytes = await inner(bytes) ?? bytes;
+      }
+      return gapDescrambleBytes(
+        bytes,
+        cols: grid.cols,
+        rows: grid.rows,
+        permutation: grid.permutation,
+      );
     };
   }
   final fallbackOf = page.fallbackOf;
@@ -535,10 +556,13 @@ MangaImageLoadSpec? mangaPageLoadSpec({
       declared: page.headers,
     ),
     process: process,
-    cacheKeySuffix: (page.transformOf == null && page.modifyCode == null)
+    cacheKeySuffix:
+        (page.transformOf == null &&
+            page.modifyCode == null &&
+            page.descramble == null)
         ? null
-        : 'p${Object.hash(page.transformOf, page.modifyCode)}',
-    fallback: fallbackOf == null
+        : 'p${Object.hash(page.transformOf, page.modifyCode, page.descramble)}',
+    fallback: (fallbackOf == null || source is! JsBackedMangaSource)
         ? null
         : () async {
             final config = await source.loadFailedConfig(
