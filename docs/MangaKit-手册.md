@@ -648,7 +648,7 @@ const { manifest, diagnostics } = await kit.registerVeneraSource(codeText);
 | 环节 | 结果 |
 |---|---|
 | explore | 7 个分节有内容（推荐 / 热门 / 最新 / 完结 / 今日 / 本周 / 本月排行） |
-| search「海贼王」 | **21 条**，首条《海贼王》 |
+| search「xxx」 | **21 条**，首条《xxx》 |
 | details + chapters | **402 章** |
 | pages（第一章） | **209 张图** |
 
