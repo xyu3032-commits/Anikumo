@@ -9,6 +9,7 @@ import 'package:anikumo/services/network/metered_network_service.dart';
 import 'package:anikumo/services/notifications/download_notification_service.dart';
 
 import 'manga_downloads.dart';
+import 'manga_perf_utils.dart';
 
 /// Batch 271: the manga download queue. Chapter downloads
 /// used to start the moment they were tapped — tapping ten
@@ -148,8 +149,20 @@ class MangaDownloadQueue extends ChangeNotifier {
         manga: job.manga,
         chapter: job.chapter,
         onProgress: (done, total) {
-          if (total > 0) {
-            job._progress = done / total;
+          if (total <= 0) return;
+          final value = done / total;
+          job._progress = value;
+          // B410: coalesce — per-page notify rebuilt the
+          // downloads page + detail page every page.
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (mangaProgressShouldNotify(
+            lastNotified: job._lastNotifiedProgress,
+            current: value,
+            lastNotifiedMs: job._lastNotifiedMs,
+            nowMs: now,
+          )) {
+            job._lastNotifiedProgress = value;
+            job._lastNotifiedMs = now;
             notifyListeners();
           }
         },
@@ -194,6 +207,8 @@ class MangaDownloadJob {
 
   MangaDownloadJobStatus _status = MangaDownloadJobStatus.queued;
   double _progress = 0;
+  double _lastNotifiedProgress = 0;
+  int _lastNotifiedMs = 0;
 
   MangaDownloadJobStatus get status => _status;
 

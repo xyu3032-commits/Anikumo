@@ -245,7 +245,17 @@ class JsMangaSource extends JsBackedMangaSource {
 
   /// The source's own declared site URL, when its class
   /// declares one (`url = "..."`), for the info panel.
-  String? get declaredUrl => deriveMangaSiteUrl(engine.code);
+  String? _declaredUrlCache;
+  bool _declaredUrlResolved = false;
+  String? get declaredUrl {
+    // B409 perf: derivation regex-scans the whole source
+    // script; it was re-run on every access.
+    if (!_declaredUrlResolved) {
+      _declaredUrlResolved = true;
+      _declaredUrlCache = deriveMangaSiteUrl(engine.code);
+    }
+    return _declaredUrlCache;
+  }
 
   @override
   Future<MangaCommentsPage?> loadComments(

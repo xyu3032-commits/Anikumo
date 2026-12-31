@@ -64,6 +64,7 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
     MangaDiagnosticCategory.loginRequired => S.t('需要登录（源站要求账号）'),
     MangaDiagnosticCategory.regionBlocked => S.t('地区限制（源站不对当前地区开放）'),
     MangaDiagnosticCategory.rateLimited => S.t('请求太频繁（源站限流）'),
+    MangaDiagnosticCategory.badRequest => S.t('请求被拒（HTTP 400）'),
     MangaDiagnosticCategory.unknown => S.t('未知失败'),
   };
 
@@ -93,6 +94,9 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
     ),
     MangaDiagnosticCategory.rateLimited => S.t(
       '建议：源站限流了，等几分钟再诊断；频繁重试只会延长限制。',
+    ),
+    MangaDiagnosticCategory.badRequest => S.t(
+      '建议：源站拒绝了请求格式（HTTP 400），应用已自动换请求头/编码重试仍失败，多为源参数与源站接口对不上。先检查该源是否有更新；没有更新时复制本报告反馈，等待源适配。',
     ),
     MangaDiagnosticCategory.unknown => S.t('建议：暂时无法归类，复制本报告反馈给开发者，并注明失败的源与步骤。'),
   };

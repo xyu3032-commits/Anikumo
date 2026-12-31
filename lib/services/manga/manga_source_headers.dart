@@ -76,12 +76,20 @@ class MangaSourceHeaders {
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 
+  // B409 perf: cover cards merge headers in build(), and
+  // every merge used to jsonDecode the whole custom-header
+  // store + cookie jar again — per card, per rebuild,
+  // while scrolling. Memoize by the raw stored string.
+  static String? _decodeMemoRaw;
+  static Map<String, Map<String, String>> _decodeMemo = const {};
+
   static Map<String, Map<String, String>> _decodeAll(String raw) {
     if (raw.isEmpty) return {};
+    if (raw == _decodeMemoRaw) return _decodeMemo;
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return {};
-      return {
+      final result = {
         for (final e in decoded.entries)
           if (e.value is Map)
             e.key.toString(): {
@@ -91,6 +99,9 @@ class MangaSourceHeaders {
                   h.key.toString().trim(): h.value.toString().trim(),
             },
       };
+      _decodeMemoRaw = raw;
+      _decodeMemo = result;
+      return result;
     } catch (_) {
       return {};
     }
@@ -195,6 +206,9 @@ class MangaSourceHeaders {
 
   /// Cookie header from the shared jar (mangaJsCookiesJson,
   /// host -> name -> value; parent domains ride along).
+  static String? _jarMemoRaw;
+  static Map<dynamic, dynamic>? _jarMemo;
+
   static String cookieHeaderFor(String url) {
     final host = Uri.tryParse(url)?.host ?? '';
     if (host.isEmpty) return '';
@@ -203,7 +217,12 @@ class MangaSourceHeaders {
       // (getSetting inside the try: uninitialized storage
       // in an engine isolate must not crash a request.)
       if (raw.isEmpty) return '';
-      final decoded = jsonDecode(raw);
+      final decoded =
+          raw == _jarMemoRaw ? _jarMemo : jsonDecode(raw);
+      if (raw != _jarMemoRaw) {
+        _jarMemoRaw = raw;
+        _jarMemo = decoded is Map ? decoded : null;
+      }
       if (decoded is! Map) return '';
       final pairs = <String, String>{};
       decoded.forEach((domain, values) {
@@ -263,7 +282,12 @@ class MangaSourceHeaders {
             ?.value ??
         desktopUa;
     final jarCookie = cookieHeaderFor(url);
-    return buildMangaComplexHeaders(
+    // B409 perf: identical merges (same source/url/declared
+    // across grid rebuilds) return the memoized map.
+    final memoKey = '$sourceId|$url|${declared.entries.map((e) => '${e.key}=${e.value}').join('&')}|$jarCookie|${custom.entries.map((e) => '${e.key}=${e.value}').join('&')}';
+    final memoHit = _mergeMemo[memoKey];
+    if (memoHit != null) return memoHit;
+    final built = buildMangaComplexHeaders(
       url: url,
       userAgent: ua,
       kind: 'image',
@@ -274,7 +298,12 @@ class MangaSourceHeaders {
         custom,
       ],
     );
+    if (_mergeMemo.length > 256) _mergeMemo.clear();
+    _mergeMemo[memoKey] = built;
+    return built;
   }
+
+  static final _mergeMemo = <String, Map<String, String>>{};
 
   /// Normalizes one page URL spelling: trims, decodes
   /// `&amp;`, completes protocol-relative (`//cdn/…`) and

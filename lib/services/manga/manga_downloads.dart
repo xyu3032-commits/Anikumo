@@ -465,11 +465,20 @@ class MangaDownloadStore {
         onProgress?.call(done, pages.length);
       }
 
-      for (var i = 0; i < pages.length; i += 3) {
-        await Future.wait([
-          for (var j = i; j < i + 3 && j < pages.length; j++) fetchPage(j),
-        ]);
+      // B410: worker pool instead of barrier batches of
+      // 3 — one slow page used to idle the other slots
+      // until its whole batch finished. 4 workers keep
+      // the pipe full without hammering the source.
+      var nextPage = 0;
+      Future<void> worker() async {
+        while (nextPage < pages.length) {
+          await fetchPage(nextPage++);
+        }
       }
+
+      await Future.wait([
+        for (var i = 0; i < 4 && i < pages.length; i++) worker(),
+      ]);
     } catch (_) {
       return null;
     }

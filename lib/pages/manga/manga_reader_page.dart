@@ -32,6 +32,7 @@ import 'package:anikumo/services/reader_chrome_prefs.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_engine_extras.dart';
 import 'package:anikumo/services/manga/manga_load_governor.dart';
+import 'package:anikumo/services/manga/manga_perf_utils.dart';
 import 'package:anikumo/services/manga/manga_page_cache.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/manga_header_probe.dart';
@@ -297,6 +298,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   /// re-decoding pages. The reader raises the ceiling while
   /// it is open and restores it on exit.
   int? _previousImageCacheBytes;
+  int? _previousImageCacheCount;
 
   @override
   void initState() {
@@ -315,6 +317,11 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     // less and low-RAM devices stop evicting under pressure.
     imageCache.maximumSizeBytes =
         (SmoothMode.notifier.value ? 64 : 128) * 1024 * 1024;
+    // B410: also cap entry count — hundreds of small
+    // decoded covers/pages otherwise linger past the
+    // byte budget's intent on low-RAM devices.
+    _previousImageCacheCount = imageCache.maximumSize;
+    imageCache.maximumSize = SmoothMode.notifier.value ? 160 : 320;
     _chapters = widget.args.chapters;
     _chapterIndex = widget.args.chapterIndex;
     _pageController = PageController();
@@ -354,6 +361,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     if (_previousImageCacheBytes != null) {
       PaintingBinding.instance.imageCache.maximumSizeBytes =
           _previousImageCacheBytes!;
+    }
+    if (_previousImageCacheCount != null) {
+      PaintingBinding.instance.imageCache.maximumSize =
+          _previousImageCacheCount!;
     }
     // Batch 145: leaving the reader is when the page store
     // has just grown the most — trim it back to its byte
@@ -896,7 +907,14 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   }
 
   void _pokeChrome() {
-    if (_overlayVisible) _armChromeTimer();
+    if (!_overlayVisible) return;
+    // B410: scroll events fire per frame; recreating the
+    // hide timer each time is churn. 250 ms granularity
+    // is invisible against a >=0.5 s hide delay.
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastPokeMs < 250) return;
+    _lastPokeMs = now;
+    _armChromeTimer();
   }
 
   void _syncSystemUi() {
@@ -918,6 +936,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     if (aspect <= 0 || !aspect.isFinite) return;
     if (_pageAspects[url] == aspect) return;
     _pageAspects[url] = aspect;
+    _stripIndex = null;
     if (_pageAspects.length > 800) {
       for (final key in _pageAspects.keys.take(200).toList()) {
         _pageAspects.remove(key);
@@ -942,27 +961,34 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
 
   /// Scroll offset where [page] starts, from measured
   /// page heights (fallback aspect for unmeasured ones).
-  double stripOffsetForPage(int page, double width) => stripOffsetForPageIn(
-    [for (final p in _pages) p.url],
-    _pageAspects,
-    _stripFallbackAspect,
-    page,
-    width,
-  );
+  MangaStripIndex get _stripIdx {
+    if (_stripIndex == null || _stripIndexPages != _pages.length) {
+      _stripIndexPages = _pages.length;
+      _stripIndex = MangaStripIndex([
+        for (final p in _pages) _pageAspects[p.url] ?? _stripFallbackAspect,
+      ]);
+    }
+    return _stripIndex!;
+  }
+
+  double stripOffsetForPage(int page, double width) =>
+      _stripIdx.offsetOfPage(page) * width;
 
   /// The page under the reading line (viewport middle)
   /// at [offset], from measured page heights.
   int stripPageAtOffset(double offset, double width, double viewportHeight) =>
-      stripPageAtOffsetIn(
-        [for (final p in _pages) p.url],
-        _pageAspects,
-        _stripFallbackAspect,
-        offset,
-        width,
-        viewportHeight,
-      );
+      width <= 0
+          ? 0
+          : _stripIdx.pageAt(offset / width, viewportHeight / width);
 
   final Set<String> _aspectProbesInFlight = {};
+  // B410: prefix-sum strip index, rebuilt only when the
+  // page list or a measured aspect changes — scroll
+  // events binary-search it instead of rescanning every
+  // page (and reallocating the URL list) per event.
+  MangaStripIndex? _stripIndex;
+  int _stripIndexPages = -1;
+  int _lastPokeMs = 0;
 
   /// Batch 252: URLs whose bytes this session already
   /// warmed (or is warming) for the strip download-ahead.
@@ -2762,6 +2788,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         return false;
       },
       child: PageView.builder(
+        // B410: keep neighbours built so a page turn
+        // never pays first-build of the incoming page.
+        allowImplicitScrolling: true,
         controller: _pageController,
         physics: _zoomLocked ? const NeverScrollableScrollPhysics() : null,
         itemCount: _spreadActive ? spreadCount(_pages.length) : _pages.length,

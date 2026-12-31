@@ -72,7 +72,17 @@ class MangaKitMangaSource extends JsBackedMangaSource {
 
   /// The source's own declared site URL, when known (the
   /// registration manifest's url, else the class field).
-  String? get declaredUrl => deriveMangaSiteUrl(_code);
+  String? _declaredUrlCache;
+  bool _declaredUrlResolved = false;
+  String? get declaredUrl {
+    // B409 perf: derivation regex-scans the whole source
+    // script; it was re-run on every access.
+    if (!_declaredUrlResolved) {
+      _declaredUrlResolved = true;
+      _declaredUrlCache = deriveMangaSiteUrl(_code);
+    }
+    return _declaredUrlCache;
+  }
 
   /// Registers the source with the framework (idempotent —
   /// the runtime dedupes and caches registrations).

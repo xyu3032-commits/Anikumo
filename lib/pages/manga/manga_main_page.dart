@@ -171,15 +171,29 @@ class _MangaMainPageState extends State<MangaMainPage>
     // Batch 16: warm up the active JS source's runtime in the
     // background so the first search/tap doesn't pay the
     // QuickJS spin-up cost.
-    final activeSource = MangaSources.activeOrNull();
-    if (activeSource is MangaKitMangaSource) {
-      unawaited(activeSource.ensureInitialized().catchError((_) {}));
-    } else if (activeSource is JsMangaSource) {
-      // Batch 253: the legacy engine's active source gets
-      // the same warm-up (its registration used to be
-      // paid by the first home load instead).
-      unawaited(activeSource.engine.ensureInitialized().catchError((_) {}));
+    void warmSource(MangaSource? source) {
+      if (source is MangaKitMangaSource) {
+        unawaited(source.ensureInitialized().catchError((_) {}));
+      } else if (source is JsMangaSource) {
+        unawaited(source.engine.ensureInitialized().catchError((_) {}));
+      }
     }
+
+    final activeSource = MangaSources.activeOrNull();
+    warmSource(activeSource);
+    // B410: also prewarm the next display-order source
+    // (the one explore/search reaches for second), but
+    // delayed so it never competes with first paint.
+    Future<void>.delayed(const Duration(milliseconds: 900), () {
+      if (!mounted) return;
+      final ordered = MangaSources.sortForDisplay(MangaSources.all());
+      for (final source in ordered) {
+        if (source.id != activeSource?.id) {
+          warmSource(source);
+          break;
+        }
+      }
+    });
     // Batch 102: load the local book library so the 本地导入
     // source (and its home section) joins the registry when
     // books exist.

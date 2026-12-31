@@ -93,7 +93,10 @@ String classifyMangaResponse({
   if ((headers['transfer-encoding'] ?? '').toLowerCase().contains('chunked')) {
     return 'chunked';
   }
-  final head = body.trimLeft();
+  // B409 perf: classify on the head only — trimLeft +
+  // toLowerCase over a multi-MB body copied it twice on
+  // the UI isolate for a prefix decision.
+  final head = (body.length > 8192 ? body.substring(0, 8192) : body).trimLeft();
   if (head.startsWith('{') || head.startsWith('[')) return 'json';
   if (RegExp(r'^[\w$.]+\s*\(').hasMatch(head)) return 'jsonp';
   final lower = head.toLowerCase();

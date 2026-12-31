@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:anikumo/bean/theme/signature.dart';
 import 'package:anikumo/bean/widget/search_stage.dart';
 import 'package:flutter_modular/flutter_modular.dart';
@@ -262,6 +263,7 @@ class MangaResultsGrid extends StatelessWidget {
     return GridView.builder(
       shrinkWrap: shrinkWrap,
       physics: shrinkWrap ? const NeverScrollableScrollPhysics() : null,
+      scrollCacheExtent: const ScrollCacheExtent.pixels(700),
       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: columns,
         mainAxisSpacing: 14,
@@ -272,6 +274,7 @@ class MangaResultsGrid extends StatelessWidget {
       itemBuilder: (context, index) {
         final item = items[index];
         return MangaRailCard(
+          key: ValueKey(item.storageKey),
           item: item,
           badge: showSourceBadge
               ? (sourceNames[item.source] ?? item.source)

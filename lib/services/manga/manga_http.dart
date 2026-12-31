@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -12,6 +13,7 @@ import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 import 'js/gbk_table.dart';
+import 'package:anikumo/services/manga/manga_request_sanitize.dart';
 import 'package:anikumo/services/manga/manga_source_headers.dart';
 
 class MangaImageGate {
@@ -47,11 +49,12 @@ const _transient = {408, 429, 500, 502, 503, 504};
 
 Future<T> mangaRetry<T>(Future<T> Function() send, {
   bool safe = true,
+  int maxAttempts = 3,
   int? Function(T)? status,
   Future<void> Function(T)? discard,
 }) async {
   for (var attempt = 0; ; attempt++) {
-    if (!safe || attempt == 2) return send();
+    if (!safe || attempt == maxAttempts - 1) return send();
     try {
       final result = await send();
       if (!_transient.contains(status?.call(result))) return result;
@@ -130,11 +133,11 @@ String decodeMangaText(Uint8List bytes, String contentType) {
 }
 
 class MangaHttp {
-  static final _gate = MangaImageGate(maxConcurrent: 6);
+  static final _gate = MangaImageGate(maxConcurrent: 8);
   // B402 load governance: coalesce identical cacheable
   // GETs, AIMD-tune gate width, fail fast per dead source.
   static final _coalescer = MangaRequestCoalescer();
-  static final _adaptive = MangaAdaptiveConcurrency(initial: 6, max: 10);
+  static final _adaptive = MangaAdaptiveConcurrency(initial: 8, max: 12);
   static final _breaker = MangaCircuitBreaker();
   static final _clock = Stopwatch()..start();
   static final _cache = <String, ({int expires, Map<String, dynamic> value})>{};
@@ -161,6 +164,17 @@ class MangaHttp {
   }) async {
     final verb = method.toUpperCase();
     url = MangaSourceHeaders.normalizeUrl(url);
+    // B409: one sanitization point for both engines —
+    // duplicate-case headers, forbidden hop-by-hop
+    // headers, null values, GET bodies and JSON bodies
+    // mislabelled text/plain were drawing HTTP 400s.
+    final clean = sanitizeMangaRequest(
+      method: verb,
+      headers: headers,
+      data: data,
+    );
+    headers = clean.headers;
+    data = clean.data;
     final normalized = SplayTreeMap<String, dynamic>.from({
       for (final entry in {...client.options.headers, ...headers}.entries)
         entry.key.toLowerCase(): entry.value,
@@ -170,7 +184,9 @@ class MangaHttp {
         Uri.tryParse(url)?.userInfo == '' &&
         !_uncacheable.hasMatch('${normalized['cache-control']} ${normalized['pragma']}');
     final key = cacheable ? jsonEncode([source, url, normalized, bytes, binaryKey]) : '';
-    _cache.removeWhere((_, entry) => entry.expires <= _clock.elapsedMilliseconds);
+    if (_cache.length > 32) {
+      _cache.removeWhere((_, entry) => entry.expires <= _clock.elapsedMilliseconds);
+    }
     final cached = _cache[key];
     if (cached != null) return _copy(cached.value);
     if (source.isNotEmpty && _breaker.isOpen(source)) {
@@ -215,11 +231,15 @@ class MangaHttp {
     required String key,
   }) async {
     final logWatch = Stopwatch()..start();
-    final result = await mangaRetry(() => _gate.run(() async {
-      final response = await client.request<ResponseBody>(url, data: data,
-        options: Options(method: verb, headers: headers, responseType: ResponseType.stream,
+    Future<({Map<String, dynamic> reply, Map<String, dynamic> headers, int size})>
+        send(String reqUrl, Map<String, dynamic> reqHeaders, Object? reqData) =>
+            mangaRetry(() => _gate.run(() async {
+      final hasContentType =
+          reqHeaders.keys.any((k) => k.toLowerCase() == 'content-type');
+      final response = await client.request<ResponseBody>(reqUrl, data: reqData,
+        options: Options(method: verb, headers: reqHeaders, responseType: ResponseType.stream,
           validateStatus: (_) => true, maxRedirects: 5,
-          contentType: data is Map && !normalized.containsKey('content-type') ? Headers.jsonContentType : null));
+          contentType: reqData is Map && !hasContentType ? Headers.jsonContentType : null));
       final fields = <String, dynamic>{};
       response.headers.forEach((name, values) {
         fields[name.toLowerCase()] = name.toLowerCase() == 'set-cookie' ? values : values.join(', ');
@@ -229,7 +249,16 @@ class MangaHttp {
           body.length >= 2 && body[0] == 31 && body[1] == 139) {
         body = await readMangaBytes(gzip.decoder.bind(Stream.value(body)));
       }
-      var text = bytes ? '' : decodeMangaText(body, '${fields['content-type']}');
+      // B409 perf: decoding a multi-MB HTML/JSON body on
+      // the UI isolate janks browsing; large bodies decode
+      // off-thread (small ones stay inline — isolate spawn
+      // would cost more than the decode).
+      var text = bytes
+          ? ''
+          : body.length > 384 * 1024
+              ? await Isolate.run(
+                  () => decodeMangaText(body, '${fields['content-type']}'))
+              : decodeMangaText(body, '${fields['content-type']}');
       // B403: response-shape wiring. JSONP unwraps to plain
       // JSON (sources parse JSON, not callback wrappers);
       // HTML/mixed bodies pass through untouched (sources
@@ -268,11 +297,39 @@ class MangaHttp {
         'body': text,
         'responseKind': responseKind,
         'accessBlock': accessBlock,
-        if (bytes) binaryKey: base64Encode(body),
+        if (bytes)
+          binaryKey: body.length > 512 * 1024
+              ? await Isolate.run(() => base64Encode(body))
+              : base64Encode(body),
       };
       return (reply: reply, headers: fields, size: body.length);
-    }), safe: retry && data == null && (verb == 'GET' || verb == 'HEAD'),
+    }), safe: retry && reqData == null && (verb == 'GET' || verb == 'HEAD'),
+      maxAttempts: 2,
       status: (value) => value.reply['status'] as int);
+    var result = await send(url, headers, data);
+    // B409: HTTP 400 retry variants. A 400 is the server
+    // rejecting the request's SPELLING (headers / body
+    // encoding / query encoding), not the content — retry
+    // semantically-equivalent spellings and record every
+    // attempt on the reply for diagnostics. Bounded:
+    // at most 3 extra sends, only when retry is allowed.
+    if (retry && result.reply['status'] == 400) {
+      final attempts = <String>['original:400'];
+      for (final variant in manga400Variants(
+        method: verb, url: url, headers: headers, data: data,
+      ).take(3)) {
+        try {
+          final next = await send(variant.url, variant.headers, variant.data);
+          attempts.add('${variant.name}:${next.reply['status']}');
+          result = next;
+          if (next.reply['status'] != 400) break;
+        } catch (e) {
+          attempts.add('${variant.name}:error');
+          break;
+        }
+      }
+      result.reply['http400Retries'] = attempts;
+    }
     final fields = result.headers;
     if (cacheable && key.length < 8192 && result.reply['status'] == 200 &&
         !fields.containsKey('set-cookie') && fields['vary'] != '*' &&
@@ -294,6 +351,9 @@ class MangaHttp {
           status: result.reply['status'] as int?,
           elapsedMs: logWatch.elapsedMilliseconds,
           sourceId: source,
+          error: result.reply['http400Retries'] is List
+              ? '400 retries: ${(result.reply['http400Retries'] as List).join(' -> ')}'
+              : '',
         ));
       }
     } catch (_) {}

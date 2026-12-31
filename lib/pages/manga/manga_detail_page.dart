@@ -26,6 +26,7 @@ import 'package:anikumo/services/manga/local_manga_source.dart';
 import 'package:anikumo/services/manga/manga_download_queue.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
+import 'package:anikumo/services/manga/manga_perf_utils.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
@@ -61,7 +62,7 @@ class MangaDetailPage extends StatefulWidget {
 
 class _MangaDetailPageState extends State<MangaDetailPage> {
   List<MangaChapter> _chapters = const [];
-  bool _showAllChapters = false;
+  int _chapterExpandSteps = 0;
   bool _loadingChapters = true;
   bool _descending = true;
   bool _expandedDescription = false;
@@ -120,14 +121,26 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
     _progress = MangaLibraryStore.loadProgressMap()[_current.storageKey];
     _rating = MangaExtrasStore.loadRatings()[_current.storageKey];
     _noteController.text = _rating?.note ?? '';
+    // B410: chapters + details first — they are what the
+    // user came for. Companion rails (cross-media, author,
+    // tags, thumbnails) used to fire 6 more engine/network
+    // calls in the same frame, competing with chapters on
+    // the shared JS runtime; they now start after the
+    // first frame settles.
     _loadChapters();
-    _loadCrossMedia();
-    _loadPairedNovels();
     _loadDetails();
     _loadDownloads();
-    _loadAuthorWorks();
-    _loadTagRecommendations();
-    _loadThumbnails();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (!mounted) return;
+        _loadCrossMedia();
+        _loadPairedNovels();
+        _loadAuthorWorks();
+        _loadTagRecommendations();
+        _loadThumbnails();
+      });
+    });
   }
 
   Future<void> _loadThumbnails() async {
@@ -541,9 +554,14 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
     // Batch 30: cap the eagerly built chapter rows — a
     // 1000+-chapter series used to build every row up front
     // and jank the page open. The rest is one tap away.
-    final visibleChapters = _showAllChapters
-        ? displayedChapters
-        : displayedChapters.take(300).toList();
+    final visibleChapters = displayedChapters
+        .take(
+          mangaChapterVisibleLimit(
+            displayedChapters.length,
+            _chapterExpandSteps,
+          ),
+        )
+        .toList();
     // Batch 302: full immersive treatment, same as
     // the anime detail page.
     return Theme(
@@ -939,7 +957,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                       TextButton.icon(
                         onPressed: () => setState(() {
                           _descending = !_descending;
-                          _showAllChapters = false;
+                          _chapterExpandSteps = 0;
                         }),
                         icon: Icon(
                           _descending
@@ -1080,15 +1098,19 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                         ),
                         onTap: () => _openReader(_chapters.indexOf(chapter)),
                       ),
-                  if (!_showAllChapters && displayedChapters.length > 300)
+                  if (visibleChapters.length < displayedChapters.length)
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(
-                        S.f('展开全部 {} 章', [displayedChapters.length]),
+                        S.f('展开更多章节（已显示 {} / {}）', [
+                          visibleChapters.length,
+                          displayedChapters.length,
+                        ]),
                         style: TextStyle(color: theme.colorScheme.primary),
                       ),
                       trailing: const Icon(AnikumoIcons.expand_more),
-                      onTap: () => setState(() => _showAllChapters = true),
+                      onTap: () =>
+                          setState(() => _chapterExpandSteps++),
                     ),
                   if (_pairedAnime.isNotEmpty) ...[
                     const SizedBox(height: 22),

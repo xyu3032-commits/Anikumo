@@ -14,6 +14,7 @@ import 'package:anikumo/models/novel_item.dart';
 import 'package:anikumo/services/novel/novel_api.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
+import 'package:anikumo/services/manga/manga_perf_utils.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/utils/constants.dart';
@@ -143,6 +144,12 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
   bool _animeLoading = false;
   bool _searched = false;
   int _generation = 0;
+  // B410: zones already fetched for the current query.
+  // The default manga mode used to also query anime +
+  // novel on every submit — wasted network/engine work
+  // competing with the manga results the user asked for.
+  final Set<CrossSearchMode> _fetchedZones = {};
+  String _fetchedQuery = '';
 
   // Search scope for the manga side (batch 97): '' means
   // all sources aggregated; otherwise the id of ONE chosen
@@ -266,7 +273,8 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
         onSelected: (_) {
           if (_scopeId == id) return;
           setState(() => _scopeId = id);
-          if (_searched) _searchFromUser();
+          _fetchedZones.remove(CrossSearchMode.manga);
+          if (_searched) _search();
         },
         visualDensity: VisualDensity.compact,
         shape: const StadiumBorder(),
@@ -309,7 +317,21 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
   /// a tag tap only.
   Future<void> _searchFromUser() {
     _tagMode = false;
+    _fetchedZones.clear();
+    _fetchedQuery = '';
     return _search();
+  }
+
+  void _onModeChanged(CrossSearchMode mode) {
+    setState(() => _mode = mode);
+    // B410: fetch a zone lazily the first time its pane
+    // is opened for this query.
+    if (_searched &&
+        _controller.text.trim() == _fetchedQuery &&
+        !_fetchedZones.contains(mode) &&
+        mode != CrossSearchMode.film) {
+      _search();
+    }
   }
 
   Future<void> _search() async {
@@ -317,47 +339,78 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
     final query = _controller.text.trim();
     if (query.isEmpty) return;
     FocusScope.of(context).unfocus();
+    if (query != _fetchedQuery) {
+      _fetchedZones.clear();
+      _fetchedQuery = query;
+    }
+    // B410: only the zones the current mode shows.
+    final wantManga =
+        _mode == CrossSearchMode.manga || _mode == CrossSearchMode.all;
+    final wantAnime =
+        _mode == CrossSearchMode.anime || _mode == CrossSearchMode.all;
+    final wantNovel =
+        _mode == CrossSearchMode.novel || _mode == CrossSearchMode.all;
     final generation = ++_generation;
     setState(() {
       _searched = true;
-      _mangaLoading = true;
-      _animeLoading = true;
-      _hiddenKeys.clear();
-      _touchHidden();
-      _showHidden = false;
-      _mangaPage = 1;
-      _mangaHasMore = false;
+      if (wantManga && !_fetchedZones.contains(CrossSearchMode.manga)) {
+        _mangaLoading = true;
+        _hiddenKeys.clear();
+        _touchHidden();
+        _showHidden = false;
+        _mangaPage = 1;
+        _mangaHasMore = false;
+      }
+      if (wantAnime && !_fetchedZones.contains(CrossSearchMode.anime)) {
+        _animeLoading = true;
+      }
+      if (wantNovel && !_fetchedZones.contains(CrossSearchMode.novel)) {
+        _novelLoading = true;
+      }
       _lastQuery = query;
     });
-    setState(() => _novelLoading = true);
-    final novelFuture = NovelApi.searchAll(query)
-        .then((all) {
+    final jobs = <Future<void>>[];
+    if (wantNovel && !_fetchedZones.contains(CrossSearchMode.novel)) {
+      _fetchedZones.add(CrossSearchMode.novel);
+      jobs.add(
+        NovelApi.searchAll(query)
+            .then((all) {
+              if (!mounted || generation != _generation) return;
+              setState(() {
+                _novelResults = rankNovels(query, all, strict: true);
+                _novelResultsAll = rankNovels(query, all);
+                _novelLoading = false;
+              });
+            })
+            .catchError((_) {
+              if (!mounted || generation != _generation) return;
+              setState(() {
+                _novelResults = const [];
+                _novelResultsAll = const [];
+                _novelLoading = false;
+              });
+            }),
+      );
+    }
+    if (wantManga && !_fetchedZones.contains(CrossSearchMode.manga)) {
+      _fetchedZones.add(CrossSearchMode.manga);
+      jobs.add(_fetchManga(query, generation));
+    }
+    if (wantAnime && !_fetchedZones.contains(CrossSearchMode.anime)) {
+      _fetchedZones.add(CrossSearchMode.anime);
+      jobs.add(
+        BangumiApi.bangumiSearch(query, limit: 18).then((page) {
           if (!mounted || generation != _generation) return;
           setState(() {
-            _novelResults = rankNovels(query, all, strict: true);
-            _novelResultsAll = rankNovels(query, all);
-            _novelLoading = false;
+            _animeResults = page == null
+                ? const []
+                : rankCrossAnime(page.items, query);
+            _animeLoading = false;
           });
-        })
-        .catchError((_) {
-          if (!mounted || generation != _generation) return;
-          setState(() {
-            _novelResults = const [];
-            _novelResultsAll = const [];
-            _novelLoading = false;
-          });
-        });
-    final mangaFuture = _fetchManga(query, generation);
-    final animeFuture = BangumiApi.bangumiSearch(query, limit: 18).then((page) {
-      if (!mounted || generation != _generation) return;
-      setState(() {
-        _animeResults = page == null
-            ? const []
-            : rankCrossAnime(page.items, query);
-        _animeLoading = false;
-      });
-    });
-    await Future.wait([mangaFuture, animeFuture, novelFuture]);
+        }),
+      );
+    }
+    await Future.wait(jobs);
   }
 
   Future<void> _fetchManga(String query, int generation) async {
@@ -412,18 +465,32 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
         for (final source in MangaSources.all())
           if (source.id != activeId) source,
       ];
-      final perSource = await Future.wait([
-        for (final source in orderedSources)
-          source
-              .search(query, limit: _pageSize)
-              // Batch 95: one slow or wedged source must
-              // not hold the aggregated search hostage.
-              .timeout(
-                const Duration(seconds: 25),
-                onTimeout: () => const <MangaItem>[],
-              )
-              .catchError((_) => const <MangaItem>[]),
-      ]);
+      // B410: bounded + streaming — paint each source as
+      // it lands instead of waiting for the slowest of
+      // all sources (up to the 25 s timeout).
+      final partial = <int, List<MangaItem>>{};
+      final perSource = await runMangaBoundedStreaming<List<MangaItem>>(
+        [
+          for (final source in orderedSources)
+            () => source
+                .search(query, limit: _pageSize)
+                .timeout(
+                  const Duration(seconds: 25),
+                  onTimeout: () => const <MangaItem>[],
+                )
+                .catchError((_) => const <MangaItem>[]),
+        ],
+        concurrency: 4,
+        onPartial: (index, list) {
+          partial[index] = list;
+          if (!mounted || generation != _generation) return;
+          final soFar = dedupeMangaItems([
+            for (var i = 0; i < orderedSources.length; i++)
+              ...?partial[i],
+          ]);
+          _paintMangaResults(soFar, query, generation, loading: true);
+        },
+      );
       results = dedupeMangaItems([for (final list in perSource) ...list]);
     } else {
       // Batch 97: the picked source, not always the active
@@ -434,6 +501,15 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
           : await MangaApi.searchMangaFor(scope, query, limit: _pageSize);
       _mangaHasMore = results.length >= _pageSize;
     }
+    _paintMangaResults(results, query, generation, loading: false);
+  }
+
+  void _paintMangaResults(
+    List<MangaItem> results,
+    String query,
+    int generation, {
+    required bool loading,
+  }) {
     if (!mounted || generation != _generation) return;
     final withInfo = <MangaItem>[];
     setState(() {
@@ -464,9 +540,9 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
             );
       if (_allSources) ranked = dedupeMangaByTitle(ranked);
       _mangaResults = ranked;
-      _mangaLoading = false;
+      _mangaLoading = loading;
     });
-    _verifyAvailability(_mangaResults, generation);
+    if (!loading) _verifyAvailability(_mangaResults, generation);
   }
 
   /// Background pass: entries with no readable chapters from
@@ -643,7 +719,7 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
                   scrollDirection: Axis.horizontal,
                   child: CrossSearchModeSwitch(
                     mode: _mode,
-                    onChanged: (mode) => setState(() => _mode = mode),
+                    onChanged: _onModeChanged,
                   ),
                 );
                 if (_mode != CrossSearchMode.manga &&
@@ -806,10 +882,10 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
   }
 
   Widget _mangaPane() {
-    if (_mangaLoading) {
+    final visible = _visibleManga;
+    if (_mangaLoading && visible.isEmpty) {
       return _skeletonGrid();
     }
-    final visible = _visibleManga;
     if (visible.isEmpty) {
       return Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -839,7 +915,7 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
               ),
             ),
           ),
-          if (_loadingMore)
+          if (_loadingMore || _mangaLoading)
             const Padding(
               padding: EdgeInsets.all(10),
               child: CircularProgressIndicator(),

@@ -11,6 +11,9 @@ import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/manga/manga_category_utils.dart';
+import 'package:anikumo/services/manga/manga_perf_utils.dart';
+import 'package:anikumo/services/manga/manga_image_pipeline.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
@@ -294,6 +297,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
 
   // Batch 348a: refresh/load-more race guard (see _loadMore).
   int _loadGen = 0;
+  final Set<String> _warmedCovers = {};
 
   @override
   void initState() {
@@ -385,6 +389,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
         _hasMore = items.isNotEmpty;
       });
       widget.onAvailability?.call(widget.source.id, true);
+      _prefetchCovers();
     } catch (e) {
       if (!mounted || gen != _loadGen) return;
       setState(() {
@@ -416,6 +421,7 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
       );
       if (!mounted || gen != _loadGen) return;
       final additions = mergeMangaPageAdditions(_items, items);
+      _prefetchCovers(additions);
       setState(() {
         _items.addAll(shuffledMangaItems(additions));
         _hasMore = _endOfList.record(addedNew: additions.isNotEmpty);
@@ -427,6 +433,32 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
       if (mounted) setState(() => _loadMoreFailed = true);
     } finally {
       if (mounted) setState(() => _loadingMore = false);
+    }
+  }
+
+  /// B410: warm the next screenful of covers (bytes +
+  /// decode at grid width) while the user reads the
+  /// current one, so scrolling lands on painted covers.
+  void _prefetchCovers([List<MangaItem>? from]) {
+    if (!mounted) return;
+    final urls = mangaCoverPrefetchUrls(
+      (from ?? _items).map((e) => e.coverUrl),
+      alreadyWarmed: _warmedCovers,
+      limit: 12,
+    );
+    _warmedCovers.addAll(urls);
+    if (_warmedCovers.length > 400) {
+      _warmedCovers.removeAll(_warmedCovers.take(200).toList());
+    }
+    for (final url in urls) {
+      precacheImage(
+        CachedNetworkImageProvider(
+          url,
+          cacheManager: mangaCoverCacheManager,
+          maxWidth: 360,
+        ),
+        context,
+      ).ignore();
     }
   }
 
@@ -543,6 +575,10 @@ class _MangaSourceGridState extends State<MangaSourceGrid> {
           }
           final item = _items[index];
           return MangaRailCard(
+            // B409 perf: stable identity so scrolling /
+            // pagination reuses card elements (and their
+            // decoded covers) instead of rebuilding.
+            key: ValueKey(item.storageKey),
             item: item,
             width: double.infinity,
             onTap: () => context.pushNamed(

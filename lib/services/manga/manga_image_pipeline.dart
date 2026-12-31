@@ -28,7 +28,7 @@ final MangaImageGate mangaImageGate = MangaImageGate();
 /// (spec pages, covers via the file service, downloads)
 /// pass through here instead of the FIFO gate.
 final MangaPriorityGate mangaImagePriorityGate =
-    MangaPriorityGate(maxConcurrent: 8);
+    MangaPriorityGate(maxConcurrent: 12);
 
 /// B408: see manga_page_cache.dart — without the
 /// ImageCacheManager mixin memCacheWidth is ignored.
@@ -108,7 +108,12 @@ class MangaImageFileService extends FileService {
     String url,
     Map<String, String>? headers,
   ) async {
-    final response = await _inner.get(url, headers: headers);
+    // B409 perf: HttpFileService has no timeout — one
+    // wedged cover connection held a queue slot forever
+    // and the whole grid crawled behind it.
+    final response = await _inner
+        .get(url, headers: headers)
+        .timeout(const Duration(seconds: 25));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       return response;
     }

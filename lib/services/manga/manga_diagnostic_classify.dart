@@ -47,6 +47,13 @@ enum MangaDiagnosticCategory {
   /// waiting, not fixing, is the remedy.
   rateLimited,
 
+  /// B409: HTTP 400 — the server rejected the request's
+  /// spelling (headers / body / query encoding). The
+  /// transport already retried equivalent spellings;
+  /// still-400 usually means the source's parameters no
+  /// longer match the site's API.
+  badRequest,
+
   /// Anything else; the raw error in the report is the
   /// evidence to hand to a developer.
   unknown,
@@ -244,6 +251,20 @@ MangaDiagnosticFinding classifyMangaDiagnostic({
     return const MangaDiagnosticFinding(
       MangaDiagnosticCategory.engineIncompatible,
     );
+  }
+
+  // 4b. B409: HTTP 400 gets its own bucket (checked after
+  //     verification/parse/network/engine wording, which
+  //     can ride along in a 400's message).
+  if (_hasAny(text, const [
+    'http 400',
+    'status code 400',
+    'statuscode: 400',
+    'invalid status code: 400',
+    '400 bad request',
+    'bad request',
+  ])) {
+    return const MangaDiagnosticFinding(MangaDiagnosticCategory.badRequest);
   }
 
   // 5. A bare "not found" with no status code still reads
