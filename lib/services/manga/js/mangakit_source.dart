@@ -220,8 +220,12 @@ class MangaKitMangaSource extends JsBackedMangaSource {
         for (final entry in categories)
           if (entry is Map)
             MangaTag(
-              id: entry['id']?.toString() ?? '',
-              name: entry['name']?.toString() ?? '',
+              // B405: id aliases + name fallback, never ''.
+              id: (entry['id'] ?? entry['key'] ?? entry['param'] ??
+                      entry['value'] ?? entry['name'] ?? entry['title'] ?? '')
+                  .toString(),
+              name: (entry['name'] ?? entry['title'] ?? entry['id'] ?? '')
+                  .toString(),
               group: entry['group']?.toString() ?? '',
             ),
       ];
@@ -233,11 +237,15 @@ class MangaKitMangaSource extends JsBackedMangaSource {
   @override
   Future<List<MangaItem>> byTag(
     String tagId, {
+    String? tagName,
     int limit = 30,
     int page = 1,
   }) async {
+    // B405: category=name, param=id (never null param).
+    final name = (tagName == null || tagName.isEmpty) ? tagId : tagName;
     final result = await _call('category', {
-      'category': tagId,
+      'category': name,
+      'param': tagId,
       'page': page,
     });
     return mapMkComicList(result['items'], sourceId: id);

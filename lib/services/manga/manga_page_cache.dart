@@ -14,7 +14,7 @@ import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 /// pages kept for two weeks. Covers keep the default store.
 final CacheManager mangaPageCacheManager = CacheManager(
   Config(
-    'anikumoMangaPages',
+    'anikumoMangaPagesV2',
     // Batch 87: cap the on-disk page cache tighter (1500 -> 800
     // objects, 14 -> 10 days). 800 pages still covers several
     // chapters of resume-reading headroom, while the worst-case

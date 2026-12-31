@@ -125,7 +125,7 @@ class MangaImageFileService extends FileService {
 /// same 10 slots, and evictions crossed zones too.
 final CacheManager mangaCoverCacheManager = CacheManager(
   Config(
-    'anikumoMangaCovers',
+    'anikumoMangaCoversV2',
     // Batch 239: 10 days / 600 -> 7 days / 400 ("less
     // cache" pass; byte budget tightened alongside).
     stalePeriod: const Duration(days: 7),
@@ -236,13 +236,40 @@ bool looksLikeImageBytes(List<int> bytes) {
       at(const [0x57, 0x45, 0x42, 0x50], 8)) {
     return true;
   }
-  // AVIF: ....ftyp + avif/avis brand
-  if (at(const [0x66, 0x74, 0x79, 0x70], 4) &&
-      (at(const [0x61, 0x76, 0x69, 0x66], 8) ||
-          at(const [0x61, 0x76, 0x69, 0x73], 8))) {
-    return true;
+  // ISO-BMFF stills: ....ftyp + AVIF / HEIF / JPEG XL
+  // brand. B407: only avif/avis were accepted, so HEIC /
+  // mif1 / jxl pages from newer CDNs were rejected as
+  // "not image data" before the decoder ever saw them.
+  if (at(const [0x66, 0x74, 0x79, 0x70], 4)) {
+    final brand = String.fromCharCodes(bytes.sublist(8, 12));
+    if (const {
+      'avif', 'avis', 'heic', 'heix', 'hevc', 'heim', 'heis',
+      'hevm', 'hevs', 'mif1', 'mif2', 'msf1', 'jxl ',
+    }.contains(brand)) {
+      return true;
+    }
+  }
+  if (at(const [0xFF, 0x0A])) return true; // JPEG XL codestream
+  if (at(const [0x49, 0x49, 0x2A, 0x00]) ||
+      at(const [0x4D, 0x4D, 0x00, 0x2A])) {
+    return true; // TIFF
   }
   return false;
+}
+
+/// B407: decode a `data:` page URI (some sources inline
+/// pages as base64). Returns null when malformed. These
+/// used to fall into CachedNetworkImage and fail black.
+Uint8List? decodeMangaDataUri(String url) {
+  if (!url.toLowerCase().startsWith('data:')) return null;
+  final comma = url.indexOf(',');
+  if (comma < 0) return null;
+  try {
+    final bytes = UriData.parse(url).contentAsBytes();
+    return bytes.isEmpty ? null : Uint8List.fromList(bytes);
+  } catch (_) {
+    return null;
+  }
 }
 
 /// Loads the DISPLAYABLE bytes for a spec: the cache

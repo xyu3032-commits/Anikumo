@@ -352,7 +352,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
     final gen = ++_loadGen;
     try {
       final items = await widget.args.source
-          .byTag(widget.tag.id, limit: _pageSize)
+          .byTag(widget.tag.id, tagName: widget.tag.name, limit: _pageSize)
           .timeout(const Duration(seconds: 30));
       if (!mounted || gen != _loadGen) return;
       setState(() {
@@ -392,6 +392,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
       final items = await widget.args.source
           .byTag(
             widget.tag.id,
+            tagName: widget.tag.name,
             limit: _pageSize,
             page: _nextPage,
           )

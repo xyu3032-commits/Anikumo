@@ -1,11 +1,14 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/pages/manga/panel_narration_bar.dart';
 import 'package:anikumo/pages/manga/panel_narration_controller.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_page_cache.dart';
 import 'package:anikumo/services/manga/panel_detection.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
@@ -86,12 +89,19 @@ class _MangaPanelViewState extends State<MangaPanelView> {
   Future<void> _analyze() async {
     final url = widget.url;
     try {
-      final file = await mangaPageCacheManager.getSingleFile(
-        url,
-        headers: widget.headers,
-      );
-      _pageFile = file;
-      final bytes = await file.readAsBytes();
+      // B407: inline data: pages have no cache file.
+      final inline = decodeMangaDataUri(url);
+      final Uint8List bytes;
+      if (inline != null) {
+        bytes = inline;
+      } else {
+        final file = await mangaPageCacheManager.getSingleFile(
+          url,
+          headers: widget.headers,
+        );
+        _pageFile = file;
+        bytes = await file.readAsBytes();
+      }
       final grid = await luminanceGridFromBytes(bytes);
       if (!mounted || widget.url != url) return;
       if (grid == null || grid.isEmpty || grid.first.isEmpty) {
@@ -133,6 +143,45 @@ class _MangaPanelViewState extends State<MangaPanelView> {
     }
   }
 
+  Widget _panelImage(BoxFit fit) {
+    final inline = decodeMangaDataUri(widget.url);
+    if (inline != null) {
+      return Image.memory(
+        inline,
+        fit: fit,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => const Center(
+          child: Icon(
+            AnikumoIcons.broken_image_outlined,
+            color: Colors.white54,
+            size: 48,
+          ),
+        ),
+      );
+    }
+    return CachedNetworkImage(
+      imageUrl: widget.url,
+      httpHeaders: widget.headers,
+      cacheManager: mangaPageCacheManager,
+      fit: fit,
+      fadeInDuration: Duration.zero,
+      fadeOutDuration: Duration.zero,
+      useOldImageOnUrlChange: true,
+      placeholder: (_, _) => const Center(
+        child: CircularProgressIndicator(color: Colors.white54),
+      ),
+      // B407: was SizedBox.shrink — panel mode failed
+      // as a pure black screen with no reason shown.
+      errorWidget: (_, _, _) => const Center(
+        child: Icon(
+          AnikumoIcons.broken_image_outlined,
+          color: Colors.white54,
+          size: 48,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final detection = _detection;
@@ -142,18 +191,7 @@ class _MangaPanelViewState extends State<MangaPanelView> {
         final vh = constraints.maxHeight;
         Widget image;
         if (detection == null) {
-          image = Center(
-            child: CachedNetworkImage(
-              imageUrl: widget.url,
-              httpHeaders: widget.headers,
-              cacheManager: mangaPageCacheManager,
-              fit: BoxFit.contain,
-              fadeInDuration: Duration.zero,
-              placeholder: (_, _) =>
-                  const CircularProgressIndicator(color: Colors.white54),
-              errorWidget: (_, _, _) => const SizedBox.shrink(),
-            ),
-          );
+          image = Center(child: _panelImage(BoxFit.contain));
         } else {
           final panel =
               detection.panels[_panel.clamp(0, detection.panels.length - 1)];
@@ -175,17 +213,7 @@ class _MangaPanelViewState extends State<MangaPanelView> {
                 top: top,
                 width: imgW,
                 height: imgH,
-                child: CachedNetworkImage(
-                  imageUrl: widget.url,
-                  httpHeaders: widget.headers,
-                  cacheManager: mangaPageCacheManager,
-                  fit: BoxFit.fill,
-                  fadeInDuration: Duration.zero,
-                  fadeOutDuration: Duration.zero,
-                  useOldImageOnUrlChange: true,
-                  placeholder: (_, _) => const SizedBox.shrink(),
-                  errorWidget: (_, _, _) => const SizedBox.shrink(),
-                ),
+                child: _panelImage(BoxFit.fill),
               ),
             ],
           );

@@ -1363,7 +1363,7 @@ class _ForYouSectionState extends State<_ForYouSection> {
     if (matched.isEmpty) return;
     final candidates = <MangaItem>[];
     for (final tag in matched) {
-      candidates.addAll(await source.byTag(tag.id, limit: 14));
+      candidates.addAll(await source.byTag(tag.id, tagName: tag.name, limit: 14));
       if (!mounted) return;
     }
     final excludeKeys = <String>{

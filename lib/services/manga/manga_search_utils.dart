@@ -291,7 +291,7 @@ Future<List<MangaItem>> fetchMangaByTagName(
           }
           if (matched.isEmpty) return const <MangaItem>[];
           return await source
-              .byTag(matched.first.id, limit: limit)
+              .byTag(matched.first.id, tagName: matched.first.name, limit: limit)
               .timeout(const Duration(seconds: 25));
         } catch (_) {
           return const <MangaItem>[];

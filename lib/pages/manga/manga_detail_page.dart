@@ -193,7 +193,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
       final matched = matchTagsByName(base.tags, catalogue).take(2);
       for (final tag in matched) {
         try {
-          candidates.addAll(await source.byTag(tag.id, limit: 20));
+          candidates.addAll(await source.byTag(tag.id, tagName: tag.name, limit: 20));
         } catch (_) {
           // One bad tag must not sink the whole rail.
         }

@@ -81,8 +81,13 @@ abstract class MangaSource {
 
   Future<List<MangaTag>> tags() async => const [];
 
+  /// [tagName] is the display name paired with [tagId]:
+  /// Venera-style sources take load(category=name,
+  /// param=id) — sending only the id left param null and
+  /// sources died on e.g. GraphQL categoryId=null (B405).
   Future<List<MangaItem>> byTag(
     String tagId, {
+    String? tagName,
     int limit = 30,
     int page = 1,
   }) async =>

@@ -394,7 +394,11 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     _showPageNumber = GStorage.getSetting(SettingsKeys.mangaShowPageNumber);
     _autoPageSeconds = GStorage.getSetting(SettingsKeys.mangaAutoPageSeconds);
     _autoTrim = GStorage.getSetting(SettingsKeys.mangaAutoTrim);
-    _dim = GStorage.getSetting(SettingsKeys.mangaReaderDim);
+    // B407: clamp stored dim — a value >= 1 from an old
+    // build / imported backup paints an opaque black
+    // overlay over every page (and breaks the Slider).
+    final storedDim = GStorage.getSetting(SettingsKeys.mangaReaderDim);
+    _dim = storedDim.isFinite ? storedDim.clamp(0.0, 0.7) : 0;
     // Batch 234: the filter follows the pack + choice.
     _readerFilter = MangaFeatures.isInstalled(MangaFeatures.readerFiltersId)
         ? MangaReaderFilters.filterFor(
@@ -1207,6 +1211,13 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     if (page.url.startsWith('file://')) {
       return File(Uri.parse(page.url).toFilePath()).readAsBytes();
     }
+    if (page.url.toLowerCase().startsWith('data:')) {
+      final bytes = decodeMangaDataUri(page.url);
+      if (bytes == null) {
+        throw const FormatException('data page uri undecodable');
+      }
+      return bytes;
+    }
     if (spec != null) {
       return loadProcessedImageBytes(
         cacheManager: mangaPageCacheManager,
@@ -1251,6 +1262,20 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         errorWidget: _pageErrorWidget(page.url, null),
         errorBuilder: (error) => _pageErrorWidget(page.url, null, error: error),
       );
+    } else if (page.url.toLowerCase().startsWith('data:')) {
+      // B407: inline base64 page — CachedNetworkImage
+      // cannot load data: URIs and sat black.
+      final bytes = decodeMangaDataUri(page.url);
+      image = bytes == null
+          ? _pageErrorWidget(page.url, null)
+          : Image.memory(
+              bytes,
+              fit: BoxFit.contain,
+              cacheWidth: _decodeWidth,
+              gaplessPlayback: true,
+              errorBuilder: (context, error, _) =>
+                  _pageErrorWidget(page.url, null, error: error),
+            );
     } else if (page.url.startsWith('file://')) {
       // Downloaded chapter (M1): render from disk.
       image = Image.file(
@@ -1272,7 +1297,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         cacheManager: mangaPageCacheManager,
         spec: spec,
         priority: MangaImagePriority.visible,
-        memCacheWidth: _decodeWidth,
+        memCacheWidth: mangaDecodeWidthForAspect(
+          decodeWidth: _decodeWidth,
+          aspect: _pageAspects[page.url],
+        ),
         fit: BoxFit.contain,
         placeholder: _pageLoadingWidget(page.url),
         errorWidget: _pageErrorWidget(page.url, null),
@@ -1284,7 +1312,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         imageUrl: page.url,
         httpHeaders: page.headers,
         cacheManager: mangaPageCacheManager,
-        memCacheWidth: _decodeWidth,
+        memCacheWidth: mangaDecodeWidthForAspect(
+          decodeWidth: _decodeWidth,
+          aspect: _pageAspects[page.url],
+        ),
         fit: BoxFit.contain,
         // Batch 88: same anti-flash settings as the
         // continuous strip (no fade from black, keep the
@@ -2407,7 +2438,8 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
           final index = page.clamp(0, _pages.length - 1);
           final mangaPage = _pages[index];
           if (!mangaPage.url.startsWith('http') &&
-              !mangaPage.url.startsWith('file://')) {
+              !mangaPage.url.startsWith('file://') &&
+              !mangaPage.url.toLowerCase().startsWith('data:')) {
             return _pageErrorWidget(mangaPage.url, null);
           }
           return MangaPanelView(
@@ -2500,11 +2532,39 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                     // in the strip (file:// used to go into
                     // CachedNetworkImage and fail black).
                     (!stripPage.url.startsWith('http') &&
-                            !stripPage.url.startsWith('file://'))
+                            !stripPage.url.startsWith('file://') &&
+                            !stripPage.url.toLowerCase().startsWith('data:'))
                         ? SizedBox(
                             width: width,
                             height: stripHeight,
                             child: _pageErrorWidget(stripPage.url, stripHeight),
+                          )
+                        : stripPage.url.toLowerCase().startsWith('data:')
+                        ? Builder(
+                            builder: (context) {
+                              final bytes = decodeMangaDataUri(stripPage.url);
+                              return bytes == null
+                                  ? SizedBox(
+                                      width: width,
+                                      height: stripHeight,
+                                      child: _pageErrorWidget(
+                                        stripPage.url,
+                                        stripHeight,
+                                      ),
+                                    )
+                                  : Image.memory(
+                                      bytes,
+                                      width: width,
+                                      fit: BoxFit.fitWidth,
+                                      cacheWidth: _stripDecodeWidth,
+                                      errorBuilder: (context, error, _) =>
+                                          _pageErrorWidget(
+                                            stripPage.url,
+                                            stripHeight,
+                                            error: error,
+                                          ),
+                                    );
+                            },
                           )
                         : stripPage.url.startsWith('file://')
                         ? Image.file(
@@ -2532,7 +2592,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                             spec: stripSpec,
                             priority: MangaImagePriority.visible,
                             width: width,
-                            memCacheWidth: _stripDecodeWidth,
+                            memCacheWidth: mangaDecodeWidthForAspect(
+                              decodeWidth: _stripDecodeWidth,
+                              aspect: _pageAspects[stripPage.url],
+                            ),
                             fit: BoxFit.fitWidth,
                             placeholder: SizedBox(
                               width: width,
@@ -2560,7 +2623,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                             httpHeaders: _pages[index].headers,
                             cacheManager: mangaPageCacheManager,
                             width: width,
-                            memCacheWidth: _stripDecodeWidth,
+                            memCacheWidth: mangaDecodeWidthForAspect(
+                              decodeWidth: _stripDecodeWidth,
+                              aspect: _pageAspects[_pages[index].url],
+                            ),
                             fit: BoxFit.fitWidth,
                             // Batch 88: no fade-in here. The default 500ms
                             // fade cross-fades FROM the transparent

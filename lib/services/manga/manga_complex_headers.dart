@@ -207,7 +207,6 @@ Map<String, String> buildMangaComplexHeaders({
           ? 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
           : 'text/html,application/json,*/*;q=0.8',
       'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
-      'Accept-Encoding': 'gzip, deflate, br',
       if (referer != null && referer.isNotEmpty) 'Referer': referer,
       ...mangaClientHints(userAgent),
       ...mangaFetchMetadata(kind, crossSite: crossSite),
@@ -215,7 +214,13 @@ Map<String, String> buildMangaComplexHeaders({
     for (final layer in userLayers)
       {
         for (final e in layer.entries)
-          e.key: substituteMangaHeaderVars(e.value, url: url, referer: referer),
+          // B405: Accept-Encoding must stay transport-owned.
+          // Setting it manually disables Dart HttpClient
+          // auto-decompression, so gzip/br page bytes failed
+          // the image-magic check on EVERY source (black
+          // reader). Drop it from every layer.
+          if (e.key.toLowerCase() != 'accept-encoding')
+            e.key: substituteMangaHeaderVars(e.value, url: url, referer: referer),
       },
   ]);
   if (domainPolicies.isNotEmpty) {

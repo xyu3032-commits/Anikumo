@@ -1376,6 +1376,18 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B406: signed hotfix channel (data-layer only).
+  static const hotfixAutoCheck = SettingKey<bool>(
+    'hotfixAutoCheck',
+    true,
+    group: SettingGroup.misc,
+  );
+  static const hotfixManifestUrl = SettingKey<String>(
+    'hotfixManifestUrl',
+    '',
+    group: SettingGroup.misc,
+  );
+
   /// B399-B: last AI-assisted header adaptation result per
   /// source (JSON object of source id -> outcome/tried/at/
   /// via/header NAMES only — never header values, cookies
@@ -4915,6 +4927,8 @@ class SettingsKeys {
     mangaReaderModeByWorkJson,
     mangaSourceHealthJson,
     mangaCustomHeadersJson,
+    hotfixAutoCheck,
+    hotfixManifestUrl,
     mangaAiAdaptLastJson,
     mangaTapToTurn,
     mangaReverseTap,

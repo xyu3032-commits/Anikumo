@@ -230,18 +230,45 @@ class MangaSourceHeaders {
   static String normalizeUrl(String raw, {String? baseUrl}) {
     var url = raw.trim().replaceAll('&amp;', '&');
     if (url.isEmpty) return '';
-    if (url.startsWith('//')) return 'https:$url';
-    if (url.startsWith('http://') ||
-        url.startsWith('https://') ||
-        url.startsWith('file://') ||
-        url.startsWith('data:')) {
-      return url;
+    if (url.toLowerCase().startsWith('data:')) return url;
+    // B407: sources hand back Windows-style backslashes,
+    // raw spaces and unescaped CJK in page URLs; the image
+    // cache / HTTP layer then fails the request outright
+    // (black page). Encode only what must be encoded and
+    // preserve existing %XX escapes (signed URLs).
+    url = url.replaceAll('\\', '/');
+    final lower = url.toLowerCase();
+    String finish(String u) => _encodeUrlUnsafe(u);
+    if (url.startsWith('//')) return finish('https:$url');
+    if (lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('file://')) {
+      final schemeEnd = url.indexOf('://');
+      return finish(
+        '${lower.substring(0, schemeEnd)}${url.substring(schemeEnd)}',
+      );
     }
     final base = Uri.tryParse((baseUrl ?? '').trim());
     if (base != null && base.host.isNotEmpty) {
-      return base.resolve(url).toString();
+      return finish(base.resolve(url).toString());
     }
-    return url;
+    return finish(url);
+  }
+
+  /// Percent-encodes spaces, controls and non-ASCII in a
+  /// URL without touching existing escapes or structure.
+  static String _encodeUrlUnsafe(String url) {
+    final out = StringBuffer();
+    for (final rune in url.runes) {
+      if (rune <= 0x20 || rune == 0x7F || rune > 0x7E) {
+        for (final byte in utf8.encode(String.fromCharCode(rune))) {
+          out.write('%${byte.toRadixString(16).toUpperCase().padLeft(2, '0')}');
+        }
+      } else {
+        out.writeCharCode(rune);
+      }
+    }
+    return out.toString();
   }
 
   /// Field-name tolerance for page entries a source hands
@@ -373,6 +400,7 @@ MangaPageFailure classifyMangaPageError(String url, Object? error) {
   final text = '$error';
   final codeMatch = RegExp(
     r'(?:status ?code(?: of)?[:= ]+|HTTP[/ ]\d(?:\.\d)?\s+)(\d{3})',
+    caseSensitive: false,
   ).firstMatch(text);
   final code = codeMatch == null ? null : int.tryParse(codeMatch.group(1)!);
   final lower = text.toLowerCase();

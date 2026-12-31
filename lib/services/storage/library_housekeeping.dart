@@ -85,8 +85,8 @@ List<String> expiredHistoryKeys(
 /// same set the storage analysis page reports as the
 /// image cache.
 List<String> get cacheStoreKeys => [
-      'anikumoMangaPages',
-      'anikumoMangaCovers',
+      'anikumoMangaPagesV2',
+      'anikumoMangaCoversV2',
       DefaultCacheManager.key,
       'anikumoFilmCovers',
     ];

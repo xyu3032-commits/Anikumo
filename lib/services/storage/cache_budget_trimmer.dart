@@ -103,8 +103,13 @@ Future<void> _trimStore(String key, int budget) async {
 /// Startup pass over every image store. Fire-and-forget:
 /// pure IO, all failures swallowed per store.
 Future<void> trimImageCachesToBudgets() async {
-  await _trimStore('anikumoMangaPages', mangaPageCacheBudgetBytes);
-  await _trimStore('anikumoMangaCovers', mangaCoverCacheBudgetBytes);
+  // B407: pre-V2 stores may hold poisoned entries (gzip
+  // bytes / HTML cached as pages in the black-screen era);
+  // purge them outright, readers use the V2 stores now.
+  await _trimStore('anikumoMangaPages', 0);
+  await _trimStore('anikumoMangaCovers', 0);
+  await _trimStore('anikumoMangaPagesV2', mangaPageCacheBudgetBytes);
+  await _trimStore('anikumoMangaCoversV2', mangaCoverCacheBudgetBytes);
   await _trimStore(DefaultCacheManager.key, sharedImageCacheBudgetBytes);
   await _trimStore('anikumoFilmCovers', filmCoverCacheBudgetBytes);
 }
@@ -112,4 +117,4 @@ Future<void> trimImageCachesToBudgets() async {
 /// Called when leaving the manga reader — the moment a long
 /// session has just grown the page store the most.
 Future<void> trimMangaPageCache() =>
-    _trimStore('anikumoMangaPages', mangaPageCacheBudgetBytes);
+    _trimStore('anikumoMangaPagesV2', mangaPageCacheBudgetBytes);

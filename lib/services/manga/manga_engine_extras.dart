@@ -164,6 +164,25 @@ int mangaDecodeWidth({
   return physical > cap ? cap : physical;
 }
 
+/// B407: decode width capped so a very tall page's
+/// bitmap height stays bounded. Width-only capping let
+/// an 800x20000 strip page decode to ~1200x30000
+/// (~144MB) — OOM / black on mid-range phones. When the
+/// aspect (height/width) is known, shrink width so
+/// width*aspect <= [maxBitmapHeight].
+int mangaDecodeWidthForAspect({
+  required int decodeWidth,
+  double? aspect,
+  int maxBitmapHeight = 8192,
+}) {
+  if (aspect == null || !aspect.isFinite || aspect <= 0) {
+    return decodeWidth;
+  }
+  final byHeight = (maxBitmapHeight / aspect).floor();
+  if (byHeight >= decodeWidth) return decodeWidth;
+  return byHeight < 160 ? 160 : byHeight;
+}
+
 /// Prefetch window (pages ahead) from scroll velocity:
 /// still reading keeps a small window, fast flinging
 /// widens it, capped for memory.

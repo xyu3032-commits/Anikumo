@@ -87,10 +87,18 @@ class MangaPriorityGate {
     return (e.priority.index - boost).clamp(0, 3);
   }
 
+  static final Object _zoneKey = Object();
+
   Future<T> run<T>(
     Future<T> Function() task, {
     MangaImagePriority priority = MangaImagePriority.prefetch,
   }) async {
+    // B405: reentrancy — a gated task that itself loads
+    // through this gate (strip warm-up -> page-store file
+    // service) must not queue behind itself. Eight nested
+    // warm-ups held every slot waiting for inner slots
+    // that could never free: permanent black reader.
+    if (Zone.current[_zoneKey] == this) return task();
     if (_running >= maxConcurrent) {
       final waiter = Completer<void>();
       _queue.add((priority: priority, at: DateTime.now(), waiter: waiter));
@@ -99,7 +107,7 @@ class MangaPriorityGate {
       _running++;
     }
     try {
-      return await task();
+      return await runZoned(task, zoneValues: {_zoneKey: this});
     } finally {
       if (_queue.isNotEmpty) {
         var best = 0;

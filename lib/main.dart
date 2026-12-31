@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:anikumo/services/deep_links/app_deep_links.dart';
 import 'package:anikumo/services/platform/share_intent.dart';
 import 'package:anikumo/services/storage/cache_budget_trimmer.dart';
+import 'package:anikumo/services/hotfix/hotfix_service.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/profile/app_profiles.dart';
 import 'package:anikumo/services/download/download_directory_service.dart';
@@ -89,6 +90,11 @@ void main(List<String> args) async {
     // Hive boxes open (default profile = legacy names).
     await AppProfiles.load(defaultName: '默认档案');
     await GStorage.init();
+  // B406: signed hotfix — load applied pointer, then
+      // check in background (never blocks startup).
+      unawaited(HotfixService.loadApplied().then((_) {
+        return HotfixService.checkAndApply();
+      }).catchError((_) => ''));
   } catch (e) {
     debugPrint('Storage initialization failed: $e');
 

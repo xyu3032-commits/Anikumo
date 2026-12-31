@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_qjs/flutter_qjs.dart';
 
 import 'package:anikumo/bean/dialog/dialog.dart';
+import 'package:anikumo/services/hotfix/hotfix_service.dart';
 import 'package:anikumo/services/manga/js/manga_ui_gateway.dart';
 import 'package:anikumo/services/manga/js/mangakit_image_registry.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
@@ -97,7 +98,12 @@ class MangaKitRuntime {
   }
 
   Future<void> _start() async {
-    final bundle = await rootBundle.loadString('assets/mangakit/mangakit.js');
+    // B406: signed hotfix may replace the engine script;
+    // hash re-checked on read, bundled asset is fallback.
+    final bundle = await HotfixService.overrideText(
+          'assets/mangakit/mangakit.js',
+        ) ??
+        await rootBundle.loadString('assets/mangakit/mangakit.js');
     final receive = ReceivePort();
     _receive = receive;
     final ready = Completer<void>();

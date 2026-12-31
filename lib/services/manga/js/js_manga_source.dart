@@ -137,11 +137,14 @@ class JsMangaSource extends JsBackedMangaSource {
   @override
   Future<List<MangaItem>> byTag(
     String tagId, {
+    String? tagName,
     int limit = 30,
     int page = 1,
   }) async {
+    final name = (tagName == null || tagName.isEmpty) ? tagId : tagName;
     final result = await engine.call('categoryComics', {
-      'category': tagId,
+      'category': name,
+      'param': tagId,
       'page': page,
     });
     return _withThumbnailConfigs(mapJsComicList(result, sourceId: id));
