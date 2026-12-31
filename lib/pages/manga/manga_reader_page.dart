@@ -163,6 +163,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   bool _failed = false;
   bool _probingChapter = false;
   bool _overlayVisible = true;
+  bool _showDiag = false; // B408 reader self-diagnostic overlay
 
   // Batch 251: chrome auto-hide timer (see _armChromeTimer)
   // and the strip's measured page aspects (see
@@ -398,7 +399,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     // build / imported backup paints an opaque black
     // overlay over every page (and breaks the Slider).
     final storedDim = GStorage.getSetting(SettingsKeys.mangaReaderDim);
-    _dim = storedDim.isFinite ? storedDim.clamp(0.0, 0.7) : 0;
+    // B408: cap 0.5 — stacked with eye-care dim the
+    // page used to reach ~12% brightness (near black).
+    _dim = storedDim.isFinite ? storedDim.clamp(0.0, 0.5) : 0;
     // Batch 234: the filter follows the pack + choice.
     _readerFilter = MangaFeatures.isInstalled(MangaFeatures.readerFiltersId)
         ? MangaReaderFilters.filterFor(
@@ -537,7 +540,10 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     for (final offset in [for (var i = 1; i <= window; i++) i, -1]) {
       final index = realPage + offset;
       if (index < 0 || index >= _pages.length) continue;
-      if (_pages[index].url.startsWith('file://')) continue;
+      if (_pages[index].url.startsWith('file://') ||
+          _pages[index].url.toLowerCase().startsWith('data:')) {
+        continue;
+      }
       // Batch 102/103: pages with a load spec (transform,
       // modifyImage, fallback) warm their cache through the
       // pipeline instead of the image provider.
@@ -863,6 +869,11 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   void _armChromeTimer() {
     _chromeTimer?.cancel();
     if (!_overlayVisible) return;
+    // B408: chrome must never auto-hide while there is
+    // nothing readable on screen (loading / failed /
+    // empty) — that read as a dead black page with no UI
+    // and no way back.
+    if (_loading || _failed || _pages.isEmpty) return;
     _chromeTimer = Timer(readerChromeHideDelay(), () {
       if (!mounted || !_overlayVisible) return;
       setState(() => _overlayVisible = false);
@@ -1179,6 +1190,13 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
   }
 
   void _handlePagedTap(TapUpDetails details) {
+    // B408: hidden chrome + any tap = show chrome first;
+    // page turns only happen with chrome already visible
+    // or via the middle-third toggle below.
+    if (!_overlayVisible) {
+      _toggleOverlay();
+      return;
+    }
     if (!_tapToTurn) {
       _toggleOverlay();
       return;
@@ -1916,7 +1934,12 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
       data: immersiveHomeTheme(Theme.of(context)),
       child: Scaffold(
         backgroundColor: Colors.black,
+        // B408: fit expand — a non-positioned shrink
+        // child (EyeCareOverlay inactive) collapsed this
+        // Stack to 0x0, zero-sizing the whole reader
+        // content (black page, chrome auto-hid).
         body: Stack(
+          fit: StackFit.expand,
           children: [
             Positioned.fill(child: _buildContent()),
             if (_dim > 0)
@@ -2005,6 +2028,29 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                     ),
                   );
                 },
+              ),
+            if (_showDiag)
+              Positioned(
+                left: 12,
+                top: MediaQuery.paddingOf(context).top + 76,
+                child: IgnorePointer(
+                  child: Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: Colors.white24),
+                    ),
+                    child: Text(
+                      _diagText(),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        height: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
               ),
             // Batch 299 (#16): compare/close chip while a
             // translation overlay is on screen.
@@ -2201,6 +2247,18 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                           tooltip: S.t('亮度遮罩'),
                         ),
                         IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () =>
+                              setState(() => _showDiag = !_showDiag),
+                          icon: Icon(
+                            AnikumoIcons.bug_report_outlined,
+                            color: _showDiag
+                                ? const Color(0xFFDCBFA0)
+                                : Colors.white,
+                          ),
+                          tooltip: S.t('阅读诊断'),
+                        ),
+                        IconButton(
                           // B346: 7 default 48dp buttons left ~0dp for the title at 360dp.
                           visualDensity: VisualDensity.compact,
                           onPressed: _openSettings,
@@ -2237,7 +2295,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
                             child: Slider(
                               value: _dim,
                               min: 0,
-                              max: 0.7,
+                              max: 0.5,
                               onChanged: (value) =>
                                   setState(() => _dim = value),
                               onChangeEnd: (value) => GStorage.putSetting(
@@ -2365,6 +2423,32 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
     );
   }
 
+  String _diagText() {
+    final page = _pages.isEmpty
+        ? null
+        : _pages[_page.clamp(0, _pages.length - 1)];
+    final host = page == null
+        ? '-'
+        : (Uri.tryParse(page.url)?.host ?? page.url.split(':').first);
+    return [
+      S.f('模式 {} · 页 {}/{}', [_mode, _pages.isEmpty ? 0 : _page + 1, _pages.length]),
+      S.f('状态 {}', [
+        _loading
+            ? S.t('加载中')
+            : _failed
+            ? S.t('加载失败')
+            : S.t('已加载'),
+      ]),
+      S.f('页图域名 {}', [host]),
+      S.f('调光 {} · 分镜 {} · 裁边 {}', [
+        _dim.toStringAsFixed(2),
+        _panelMode ? S.t('开') : S.t('关'),
+        _autoTrim ? S.t('开') : S.t('关'),
+      ]),
+      S.f('源 {}', [_manga.source]),
+    ].join('\n');
+  }
+
   Widget _buildContent() {
     if (_loading) {
       // Batch 188: name the chapter being loaded. A bare
@@ -2392,7 +2476,7 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         ),
       );
     }
-    if (_failed) {
+    if (_failed || _pages.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -2467,7 +2551,9 @@ class _MangaReaderPageState extends State<MangaReaderPage> {
         // B323 (#8): while auto-scrolling (or paused) a tap
         // pauses/resumes instead of toggling the chrome.
         onTap: () {
-          if (_autoScrolling) {
+          if (!_overlayVisible && !_autoScrolling && !_autoScrollPaused) {
+            _toggleOverlay();
+          } else if (_autoScrolling) {
             _pauseAutoScroll();
           } else if (_autoScrollPaused) {
             _startAutoScroll();

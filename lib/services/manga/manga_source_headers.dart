@@ -11,6 +11,61 @@ import 'package:anikumo/services/storage/storage.dart';
 /// anti-leech CDNs 403'd and the reader discarded the
 /// error. Here user custom > source-declared > browser
 /// defaults, with the shared cookie jar riding along.
+
+/// B408: derive the source SITE url for web login /
+/// verification / Referer. A Venera source's `url` field
+/// is its UPDATE link (jsdelivr .../komiic.js), not the
+/// site — opening it as the login page showed raw JS.
+/// Never return a .js / code-host URL: prefer an explicit
+/// Referer, then settings defaults (baseUrl/domain/...),
+/// then the most frequent non-code host in the script
+/// (api. stripped for the human site).
+String? deriveMangaSiteUrl(String code, {String? referer}) {
+  bool bad(Uri u) {
+    final h = u.host.toLowerCase();
+    return u.path.toLowerCase().endsWith('.js') ||
+        h.contains('jsdelivr') ||
+        h.contains('github') ||
+        h.contains('unpkg') ||
+        h.contains('gitlab') ||
+        h.startsWith('cdn.') ||
+        h.contains('cloudflare') ||
+        h.isEmpty;
+  }
+
+  String? clean(String? raw) {
+    if (raw == null) return null;
+    final u = Uri.tryParse(raw.trim());
+    if (u == null || !u.scheme.startsWith('http') || bad(u)) return null;
+    var host = u.host;
+    if (host.startsWith('api.')) host = host.substring(4);
+    return '${u.scheme}://$host/';
+  }
+
+  final fromReferer = clean(referer);
+  if (fromReferer != null) return fromReferer;
+  // Settings defaults: baseUrl / apiUrl / domain / site...
+  for (final m in RegExp(
+    r"""(?:baseUrl|apiUrl|siteUrl|domain|host|website|homeUrl)\s*[:=]\s*['"](https?://[^'"]+)['"]""",
+  ).allMatches(code)) {
+    final v = clean(m.group(1));
+    if (v != null) return v;
+  }
+  final counts = <String, int>{};
+  final schemes = <String, String>{};
+  for (final m in RegExp(r'''https?://[^\s'"`)\]]+''').allMatches(code)) {
+    final u = Uri.tryParse(m.group(0)!);
+    if (u == null || bad(u)) continue;
+    var host = u.host.toLowerCase();
+    if (host.startsWith('api.')) host = host.substring(4);
+    counts[host] = (counts[host] ?? 0) + 1;
+    schemes[host] = u.scheme;
+  }
+  if (counts.isEmpty) return null;
+  final best = counts.entries.reduce((a, b) => b.value > a.value ? b : a);
+  return '${schemes[best.key]}://${best.key}/';
+}
+
 class MangaSourceHeaders {
   MangaSourceHeaders._();
 

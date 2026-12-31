@@ -7,6 +7,7 @@ import 'package:anikumo/services/manga/js/mangakit_host.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_source_shape.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 
 /// Batch 198: a downloaded Venera-format JS source running
 /// on the MangaKit framework engine (the zone's engine from
@@ -71,15 +72,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
 
   /// The source's own declared site URL, when known (the
   /// registration manifest's url, else the class field).
-  String? get declaredUrl {
-    final fromManifest = _manifest?['url']?.toString() ?? '';
-    if (fromManifest.isNotEmpty) return fromManifest;
-    final match = RegExp(
-      r'''^\s*url\s*=\s*["']([^"']+)["']''',
-      multiLine: true,
-    ).firstMatch(_code);
-    return match?.group(1)?.trim();
-  }
+  String? get declaredUrl => deriveMangaSiteUrl(_code);
 
   /// Registers the source with the framework (idempotent —
   /// the runtime dedupes and caches registrations).

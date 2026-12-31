@@ -30,6 +30,13 @@ final MangaImageGate mangaImageGate = MangaImageGate();
 final MangaPriorityGate mangaImagePriorityGate =
     MangaPriorityGate(maxConcurrent: 8);
 
+/// B408: see manga_page_cache.dart — without the
+/// ImageCacheManager mixin memCacheWidth is ignored.
+class _CoverImageCacheManager extends CacheManager
+    with ImageCacheManager {
+  _CoverImageCacheManager(super.config);
+}
+
 class _BufferedImageResponse implements FileServiceResponse {
   _BufferedImageResponse(this._inner, this._bytes);
 
@@ -123,7 +130,7 @@ class MangaImageFileService extends FileService {
 /// reason): one queue for the whole app meant a manga grid
 /// refresh fought anime covers and danmaku images for the
 /// same 10 slots, and evictions crossed zones too.
-final CacheManager mangaCoverCacheManager = CacheManager(
+final CacheManager mangaCoverCacheManager = _CoverImageCacheManager(
   Config(
     'anikumoMangaCoversV2',
     // Batch 239: 10 days / 600 -> 7 days / 400 ("less

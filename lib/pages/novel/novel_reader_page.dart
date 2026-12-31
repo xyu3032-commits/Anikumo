@@ -1307,7 +1307,12 @@ class _NovelReaderPageState extends State<NovelReaderPage> {
                 ],
               )
             : null,
+        // B408: fit expand — a non-positioned shrink
+        // child (EyeCareOverlay inactive) collapsed this
+        // Stack to 0x0, zero-sizing the whole reader
+        // content (black page, chrome auto-hid).
         body: Stack(
+          fit: StackFit.expand,
           children: [
             Positioned.fill(
               child: GestureDetector(

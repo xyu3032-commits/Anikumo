@@ -102,7 +102,7 @@ double clampEyeCareWarmth(double v) =>
     v.isNaN ? 0.5 : v.clamp(0.0, 1.0).toDouble();
 
 double clampEyeCareDim(double v) =>
-    v.isNaN ? 0.15 : v.clamp(0.0, 0.6).toDouble();
+    v.isNaN ? 0.15 : v.clamp(0.0, 0.4).toDouble();
 
 /// Pure schedule decision. Window is [start, end); wraps past
 /// midnight when start > end; start == end means all day.

@@ -12,6 +12,7 @@ import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
 import 'js/gbk_table.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 
 class MangaImageGate {
   MangaImageGate({this.maxConcurrent = 8}) : assert(maxConcurrent > 0);
@@ -159,6 +160,7 @@ class MangaHttp {
     bool retry = true,
   }) async {
     final verb = method.toUpperCase();
+    url = MangaSourceHeaders.normalizeUrl(url);
     final normalized = SplayTreeMap<String, dynamic>.from({
       for (final entry in {...client.options.headers, ...headers}.entries)
         entry.key.toLowerCase(): entry.value,

@@ -5,6 +5,7 @@ import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/manga/manga_source_headers.dart';
 
 /// Batch 199: the surface every JS-backed manga source
 /// exposes, whichever engine runs it — the engine is
@@ -244,13 +245,7 @@ class JsMangaSource extends JsBackedMangaSource {
 
   /// The source's own declared site URL, when its class
   /// declares one (`url = "..."`), for the info panel.
-  String? get declaredUrl {
-    final match = RegExp(
-      r'''^\s*url\s*=\s*["']([^"']+)["']''',
-      multiLine: true,
-    ).firstMatch(engine.code);
-    return match?.group(1)?.trim();
-  }
+  String? get declaredUrl => deriveMangaSiteUrl(engine.code);
 
   @override
   Future<MangaCommentsPage?> loadComments(

@@ -12,7 +12,16 @@ import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 /// re-download/re-decode churn every scroll hit. The reader
 /// now has a dedicated store sized for reading: up to 1500
 /// pages kept for two weeks. Covers keep the default store.
-final CacheManager mangaPageCacheManager = CacheManager(
+// B408: must mix in ImageCacheManager or
+// CachedNetworkImage ignores memCacheWidth entirely
+// (assertion in debug, silent in release) and every
+// page decodes at full original resolution.
+class _MangaImageCacheManager extends CacheManager
+    with ImageCacheManager {
+  _MangaImageCacheManager(super.config);
+}
+
+final CacheManager mangaPageCacheManager = _MangaImageCacheManager(
   Config(
     'anikumoMangaPagesV2',
     // Batch 87: cap the on-disk page cache tighter (1500 -> 800

@@ -1,3 +1,21 @@
+
+// B408: tolerant JSON parse — some CDNs prepend junk /
+// return HTML with 200; extract the first JSON value
+// instead of dying with "unexpected token".
+function __mkParseJson(text, status) {
+  const t = String(text == null ? '' : text).replace(/^\uFEFF/, '').trim();
+  try { return JSON.parse(t); } catch (_) {}
+  const start = Math.min(
+    ...['{', '['].map((c) => { const i = t.indexOf(c); return i < 0 ? 1e9 : i; }),
+  );
+  if (start < 1e9) {
+    for (let end = t.length; end > start; end--) {
+      try { return JSON.parse(t.slice(start, end)); } catch (_) {}
+    }
+  }
+  throw new Error('response is not JSON (status ' + (status || '?') + '): ' + t.slice(0, 80));
+}
+
 // mangakit — single-file bundle for QuickJS-class hosts.
 // Zero dependencies. No DOM. No Node APIs. The host injects
 // one bridge object (global __mangakitHost or createMangaKit
@@ -335,7 +353,7 @@ class VeneraCompat {
           },
         },
         text: async () => res.body,
-        json: async () => JSON.parse(res.body),
+        json: async () => __mkParseJson(res.body, res.status),
         arrayBuffer: async () => {
           const bytesRes = await compat._httpFor(h).request(opts.method || 'GET', String(url), {
             headers: opts.headers || {}, data: opts.body, bytes: true,
@@ -2120,7 +2138,7 @@ class HttpResponse {
 
   text() { return this._text; }
 
-  json() { return JSON.parse(this._text); }
+  json() { return __mkParseJson(this._text, this.status); }
 
   bytes() {
     if (this._bytes) return this._bytes;
@@ -3500,7 +3518,17 @@ function settingsSchemaOf(def) {
       title: s.title || key,
       type: s.type || 'input',
       options: Array.isArray(s.options) ? s.options : [],
-      default: s.default === undefined ? null : s.default,
+      default: (() => {
+        let d = s.default !== undefined ? s.default
+          : s.defaultValue !== undefined ? s.defaultValue
+          : s.value !== undefined ? s.value : null;
+        // Venera select settings: default is an option INDEX.
+        if (typeof d === 'number' && Array.isArray(s.options) && s.options[d]) {
+          const o = s.options[d];
+          d = (o && typeof o === 'object') ? (o.value !== undefined ? o.value : o.text) : o;
+        }
+        return d;
+      })(),
       validator: s.validator || null,
       buttonText: s.buttonText || null,
       hasCallback: typeof s.callback === 'function',
