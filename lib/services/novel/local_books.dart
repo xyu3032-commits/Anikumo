@@ -35,13 +35,13 @@ class LocalBook {
   final int addedAt;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'author': author,
-        'format': format,
-        'chapters': chapterCount,
-        'addedAt': addedAt,
-      };
+    'id': id,
+    'title': title,
+    'author': author,
+    'format': format,
+    'chapters': chapterCount,
+    'addedAt': addedAt,
+  };
 
   static LocalBook? fromJson(Map<String, dynamic> json) {
     final id = json['id']?.toString() ?? '';
@@ -64,7 +64,10 @@ typedef LocalChapter = ({String title, String text});
 /// (第X章/回/节/卷… or Chapter N). Text before the first
 /// heading becomes a leading chapter only when it is
 /// substantial; a book with no headings is one chapter.
-List<LocalChapter> splitTxtChapters(String text, {String fallbackTitle = '正文'}) {
+List<LocalChapter> splitTxtChapters(
+  String text, {
+  String fallbackTitle = '正文',
+}) {
   final headingPattern = RegExp(
     r'^\s*(第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章回节卷部篇][^\n]{0,40}|Chapter\s+\d+[^\n]{0,40})\s*$',
   );
@@ -84,7 +87,10 @@ List<LocalChapter> splitTxtChapters(String text, {String fallbackTitle = '正文
     return headingPattern.hasMatch(line);
   }
 
-  final lines = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+  final lines = text
+      .replaceAll('\r\n', '\n')
+      .replaceAll('\r', '\n')
+      .split('\n');
   final chapters = <LocalChapter>[];
   var title = '';
   final buf = StringBuffer();
@@ -99,10 +105,7 @@ List<LocalChapter> splitTxtChapters(String text, {String fallbackTitle = '正文
       // the first real chapter instead of standing alone.
       return;
     }
-    chapters.add((
-      title: title.isEmpty ? fallbackTitle : title,
-      text: body,
-    ));
+    chapters.add((title: title.isEmpty ? fallbackTitle : title, text: body));
     buf.clear();
   }
 
@@ -194,44 +197,96 @@ List<LocalChapter> parseEpubChapters(List<int> bytes) {
   for (final m in RegExp(r'<item\s+[^>]*>').allMatches(opf)) {
     final tag = m.group(0)!;
     String attr(String name) =>
-        RegExp('$name="([^"]*)"').firstMatch(tag)?.group(1) ?? '';
+        RegExp('$name="([^"]*)"').firstMatch(tag)?.group(1) ??
+        RegExp("$name='([^']*)'").firstMatch(tag)?.group(1) ??
+        '';
     final id = attr('id');
     if (id.isNotEmpty) {
       manifest[id] = (href: attr('href'), type: attr('media-type'));
     }
   }
   final spine = <String>[
-    for (final m in RegExp(r'<itemref\s+[^>]*idref="([^"]+)"').allMatches(opf))
-      m.group(1)!,
+    for (final m in RegExp(r'<itemref\s+[^>]*>').allMatches(opf))
+      if (!m.group(0)!.contains('linear="no"') &&
+          !m.group(0)!.contains("linear='no'"))
+        if (RegExp(
+              r'''idref=["']([^"']+)["']''',
+            ).firstMatch(m.group(0)!)?.group(1) !=
+            null)
+          RegExp(
+            r'''idref=["']([^"']+)["']''',
+          ).firstMatch(m.group(0)!)!.group(1)!,
   ];
 
   final chapters = <LocalChapter>[];
+  final seenPaths = <String>{};
   for (final idref in spine) {
     final item = manifest[idref];
     if (item == null) continue;
     if (!item.type.contains('xhtml') && !item.type.contains('html')) {
       continue;
     }
-    final path = Uri.decodeComponent('$opfDir${item.href}');
+    // B425: hrefs may carry #fragments and ../ segments;
+    // resolve against the OPF directory or findFile misses
+    // and the chapter silently vanishes.
+    final href = item.href.split('#').first;
+    final segments = <String>[];
+    for (final seg in '$opfDir$href'.split('/')) {
+      if (seg == '..') {
+        if (segments.isNotEmpty) segments.removeLast();
+      } else if (seg.isNotEmpty && seg != '.') {
+        segments.add(seg);
+      }
+    }
+    final path = Uri.decodeComponent(segments.join('/'));
+    // B425: anchor-split EPUBs repeat one XHTML in the
+    // spine; importing it per anchor duplicated the book.
+    if (!seenPaths.add(path)) continue;
+    if (path.toLowerCase().contains('nav') &&
+        href.toLowerCase().contains('nav')) {
+      continue;
+    }
     final xhtml = readText(path);
     if (xhtml == null) continue;
     final doc = html_parser.parse(xhtml);
     final body = doc.body;
     if (body == null) continue;
-    var title = doc.querySelector('h1')?.text.trim() ??
+    var title =
+        doc.querySelector('h1')?.text.trim() ??
         doc.querySelector('h2')?.text.trim() ??
         '';
     final lines = <String>[];
     void walk(dom.Node node) {
       if (node is! dom.Element) return;
       const leafTags = {
-        'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'li', 'blockquote',
+        'p',
+        'h1',
+        'h2',
+        'h3',
+        'h4',
+        'h5',
+        'h6',
+        'li',
+        'blockquote',
+        // B425: div/td/pre-laid-out EPUBs lost whole
+        // chapters when only p-like leaves were collected.
+        'div',
+        'td',
+        'pre',
+        'section',
+        'article',
       };
       final tag = node.localName ?? '';
+      if (tag == 'script' || tag == 'style') return;
       if (leafTags.contains(tag)) {
-        final t = node.text.trim();
-        if (t.isNotEmpty) lines.add(t);
-        return;
+        final hasBlockChild = node.children.any(
+          (c) => leafTags.contains(c.localName ?? ''),
+        );
+        if (!hasBlockChild) {
+          final t = node.text.trim();
+          if (t.isNotEmpty) lines.add(t);
+          return;
+        }
       }
       for (final child in node.nodes) {
         walk(child);
@@ -255,20 +310,93 @@ List<LocalChapter> parseEpubChapters(List<int> bytes) {
     final archive = ZipDecoder().decodeBytes(bytes);
     final containerFile = archive.findFile('META-INF/container.xml');
     if (containerFile == null) return (title: '', author: '');
-    final container =
-        utf8.decode(containerFile.content as List<int>, allowMalformed: true);
-    final opfPath =
-        RegExp(r'full-path="([^"]+)"').firstMatch(container)?.group(1);
+    final container = utf8.decode(
+      containerFile.content as List<int>,
+      allowMalformed: true,
+    );
+    final opfPath = RegExp(
+      r'full-path="([^"]+)"',
+    ).firstMatch(container)?.group(1);
     if (opfPath == null) return (title: '', author: '');
     final opfFile = archive.findFile(opfPath);
     if (opfFile == null) return (title: '', author: '');
     final opf = utf8.decode(opfFile.content as List<int>, allowMalformed: true);
     String tag(String name) =>
-        RegExp('<dc:$name[^>]*>([^<]*)</dc:$name>').firstMatch(opf)?.group(1)?.trim() ?? '';
+        RegExp(
+          '<dc:$name[^>]*>([^<]*)</dc:$name>',
+        ).firstMatch(opf)?.group(1)?.trim() ??
+        '';
     return (title: tag('title'), author: tag('creator'));
   } catch (_) {
     return (title: '', author: '');
   }
+}
+
+/// B425: decode a TXT file's bytes. Windows-exported
+/// novels are commonly UTF-16LE/BE with BOM — feeding
+/// those to utf8/GBK produced garbage or empty chapters
+/// ("本地导入看不了"). UTF-8 BOM is stripped too.
+Future<String> decodeTxtBytes(List<int> bytes) async {
+  if (bytes.length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE) {
+    return _decodeUtf16(bytes.sublist(2), littleEndian: true);
+  }
+  if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+    return _decodeUtf16(bytes.sublist(2), littleEndian: false);
+  }
+  final body =
+      bytes.length >= 3 &&
+          bytes[0] == 0xEF &&
+          bytes[1] == 0xBB &&
+          bytes[2] == 0xBF
+      ? bytes.sublist(3)
+      : bytes;
+  try {
+    final text = utf8.decode(body);
+    if (!text.contains('\u0000')) return text;
+  } catch (_) {}
+  // B425: CJK UTF-16 has few NULs, so score candidates:
+  // GBK vs UTF-16LE/BE by readable-CJK ratio.
+  var gbk = '';
+  try {
+    await Gb2312.ensureLoaded();
+    gbk = Gb2312.decode(body);
+  } catch (_) {}
+  final candidates = [
+    if (gbk.isNotEmpty) gbk,
+    _decodeUtf16(body, littleEndian: true),
+    _decodeUtf16(body, littleEndian: false),
+  ];
+  int score(String t) {
+    var good = 0, bad = 0;
+    for (final c in t.codeUnits) {
+      if (c >= 0x4E00 && c <= 0x9FFF) {
+        good += 2;
+      } else if (c == 0xFFFD || c < 0x20 && c != 0x0A && c != 0x0D) {
+        bad += 3;
+      } else if (c < 0x7F) {
+        good++;
+      }
+    }
+    return good - bad;
+  }
+
+  // Normalize by length: GBK yields twice the characters
+  // from the same bytes, all superficially CJK.
+  double density(String t) => t.isEmpty ? -1 : score(t) / t.length;
+  candidates.sort((a, b) => density(b).compareTo(density(a)));
+  return candidates.first;
+}
+
+String _decodeUtf16(List<int> bytes, {required bool littleEndian}) {
+  final units = <int>[];
+  for (var i = 0; i + 1 < bytes.length; i += 2) {
+    units.add(
+      littleEndian
+          ? bytes[i] | (bytes[i + 1] << 8)
+          : (bytes[i] << 8) | bytes[i + 1],
+    );
+  }
+  return String.fromCharCodes(units);
 }
 
 /// The local-books store: registry + on-disk files.
@@ -295,9 +423,9 @@ class LocalBookStore {
   }
 
   static Future<void> _save(List<LocalBook> books) => GStorage.putSetting(
-        SettingsKeys.novelLocalBooksJson,
-        jsonEncode([for (final b in books) b.toJson()]),
-      );
+    SettingsKeys.novelLocalBooksJson,
+    jsonEncode([for (final b in books) b.toJson()]),
+  );
 
   static Future<Directory> _root() async {
     final docs = await getApplicationDocumentsDirectory();
@@ -333,7 +461,10 @@ class LocalBookStore {
     if (existing.any((b) => b.id == id)) return null;
 
     final List<LocalChapter> chapters;
-    var title = fileName.replaceAll(RegExp(r'\.(epub|txt)$', caseSensitive: false), '');
+    var title = fileName.replaceAll(
+      RegExp(r'\.(epub|txt)$', caseSensitive: false),
+      '',
+    );
     var author = '';
     if (isEpub) {
       chapters = parseEpubChapters(bytes);
@@ -341,14 +472,10 @@ class LocalBookStore {
       if (meta.title.isNotEmpty) title = meta.title;
       author = meta.author;
     } else {
-      var text = '';
-      try {
-        text = utf8.decode(bytes);
-      } catch (_) {
-        await Gb2312.ensureLoaded();
-        text = Gb2312.decode(bytes);
-      }
-      chapters = splitTxtChapters(text, fallbackTitle: title);
+      chapters = splitTxtChapters(
+        await decodeTxtBytes(bytes),
+        fallbackTitle: title,
+      );
     }
     if (chapters.isEmpty) {
       throw const FormatException('文件里没有解析到正文');
@@ -356,7 +483,9 @@ class LocalBookStore {
     final root = await _root();
     final dir = Directory('${root.path}/$id');
     await dir.create(recursive: true);
-    await File('${dir.path}/book.${isEpub ? 'epub' : 'txt'}').writeAsBytes(bytes);
+    await File(
+      '${dir.path}/book.${isEpub ? 'epub' : 'txt'}',
+    ).writeAsBytes(bytes);
     await File('${dir.path}/chapters.json').writeAsString(
       jsonEncode([
         for (final c in chapters) {'t': c.title, 'x': c.text},
@@ -377,25 +506,52 @@ class LocalBookStore {
   static Future<List<LocalChapter>> chaptersOf(LocalBook book) async {
     final root = await _root();
     final file = File('${root.path}/${book.id}/chapters.json');
-    if (!await file.exists()) return const [];
     try {
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is List) {
-        return [
-          for (final e in decoded)
-            if (e is Map)
-              (
-                title: e['t']?.toString() ?? '',
-                text: e['x']?.toString() ?? '',
-              ),
-        ];
+      if (await file.exists()) {
+        final decoded = jsonDecode(await file.readAsString());
+        if (decoded is List && decoded.isNotEmpty) {
+          return [
+            for (final e in decoded)
+              if (e is Map)
+                (
+                  title: e['t']?.toString() ?? '',
+                  text: e['x']?.toString() ?? '',
+                ),
+          ];
+        }
       }
     } catch (_) {}
-    return const [];
+    // B425: chapters.json missing/corrupt used to make the
+    // book unopenable forever; reparse from the original
+    // file kept beside it and rewrite the cache.
+    try {
+      final original = File('${root.path}/${book.id}/book.${book.format}');
+      if (!await original.exists()) return const [];
+      final bytes = await original.readAsBytes();
+      final chapters = book.format == 'epub'
+          ? parseEpubChapters(bytes)
+          : splitTxtChapters(
+              await decodeTxtBytes(bytes),
+              fallbackTitle: book.title,
+            );
+      if (chapters.isNotEmpty) {
+        await file.writeAsString(
+          jsonEncode([
+            for (final c in chapters) {'t': c.title, 'x': c.text},
+          ]),
+        );
+      }
+      return chapters;
+    } catch (_) {
+      return const [];
+    }
   }
 
   static Future<void> remove(String id) async {
     await _save(books().where((b) => b.id != id).toList());
+    // B425: ids are b<hex>; anything else must never reach
+    // a recursive delete path.
+    if (!RegExp(r'^b[0-9a-f]+$').hasMatch(id)) return;
     final root = await _root();
     final dir = Directory('${root.path}/$id');
     if (await dir.exists()) await dir.delete(recursive: true);
@@ -431,16 +587,16 @@ class LocalNovelSource implements NovelSource {
   String get loginUrl => '';
 
   NovelItem _itemFor(LocalBook book) => NovelItem(
-        bookUrl: 'local://book/${book.id}',
-        title: book.title,
-        author: book.author,
-        coverUrl: '',
-        intro: '',
-        kind: book.format.toUpperCase(),
-        lastChapter: '',
-        source: sourceId,
-        sourceName: name,
-      );
+    bookUrl: 'local://book/${book.id}',
+    title: book.title,
+    author: book.author,
+    coverUrl: '',
+    intro: '',
+    kind: book.format.toUpperCase(),
+    lastChapter: '',
+    source: sourceId,
+    sourceName: name,
+  );
 
   LocalBook? _bookOf(NovelItem item) {
     final prefix = 'local://book/';
@@ -476,15 +632,14 @@ class LocalNovelSource implements NovelSource {
 
   @override
   List<NovelExploreCategory> get exploreCategories => const [
-        NovelExploreCategory(title: '本地书架', url: shelfUrl),
-      ];
+    NovelExploreCategory(title: '本地书架', url: shelfUrl),
+  ];
 
   @override
   Future<List<NovelItem>> explore(
     NovelExploreCategory category, {
     int page = 1,
-  }) async =>
-      [for (final b in LocalBookStore.books()) _itemFor(b)];
+  }) async => [for (final b in LocalBookStore.books()) _itemFor(b)];
 
   @override
   Future<NovelItem> bookInfo(NovelItem item) async {
@@ -511,10 +666,7 @@ class LocalNovelSource implements NovelSource {
   }
 
   @override
-  Future<List<NovelBlock>> content(
-    NovelItem item,
-    NovelChapter chapter,
-  ) async {
+  Future<List<NovelBlock>> content(NovelItem item, NovelChapter chapter) async {
     final book = _bookOf(item);
     if (book == null) return const [];
     final index = int.tryParse(chapter.url.split('/').last) ?? -1;

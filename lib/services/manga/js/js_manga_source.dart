@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:anikumo/services/wanshu/wanshu_engine.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
@@ -831,7 +832,8 @@ List<MangaItem> mapJsComicList(dynamic result, {required String sourceId}) {
   if (beforeFilter > 0 && items.isEmpty) {
     throw StateError('这一页的条目都缺少可用标识，无法打开');
   }
-  return items;
+  final kept = WanShuEngine.dedupeIndices([for (final i in items) i.id]);
+  return kept == null ? items : [for (final i in kept) items[i]];
 }
 
 /// Some sources wrap ComicDetails in a {comic: {...}}

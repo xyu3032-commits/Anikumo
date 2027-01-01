@@ -20,6 +20,7 @@ import 'package:anikumo/bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/ui/wide_layout.dart';
 import 'package:anikumo/services/ui/immersive_home.dart';
 import 'package:anikumo/services/ui/capsule_dock.dart';
+import 'package:anikumo/services/ui/feature_customization.dart';
 
 class ScaffoldMenu extends StatefulWidget {
   const ScaffoldMenu({super.key, required this.location});
@@ -36,15 +37,50 @@ class ScaffoldMenu extends StatefulWidget {
 /// cat-ear set (bean/widget/channel_glyphs.dart), drawn
 /// for this app — outline / filled pairs like the stock
 /// Material icons they replace.
-const _channels = <(String, String, String)>[
-  ('推荐', ChannelGlyphs.homeOutline, ChannelGlyphs.homeFilled),
-  ('精选', ChannelGlyphs.featuredOutline, ChannelGlyphs.featuredFilled),
-  ('发现', ChannelGlyphs.discoverOutline, ChannelGlyphs.discoverFilled),
-  ('时光', ChannelGlyphs.momentsOutline, ChannelGlyphs.momentsFilled),
-  ('时间表', ChannelGlyphs.scheduleOutline, ChannelGlyphs.scheduleFilled),
-  ('追番', ChannelGlyphs.followingOutline, ChannelGlyphs.followingFilled),
-  ('我的', ChannelGlyphs.mineOutline, ChannelGlyphs.mineFilled),
+// B425: (id, label, outline, filled) — id keys the
+// feature-customization layout; list position is the
+// real route index and never changes.
+const _channels = <(String, String, String, String)>[
+  ('recommend', '推荐', ChannelGlyphs.homeOutline, ChannelGlyphs.homeFilled),
+  (
+    'featured',
+    '精选',
+    ChannelGlyphs.featuredOutline,
+    ChannelGlyphs.featuredFilled,
+  ),
+  (
+    'discover',
+    '发现',
+    ChannelGlyphs.discoverOutline,
+    ChannelGlyphs.discoverFilled,
+  ),
+  ('moments', '时光', ChannelGlyphs.momentsOutline, ChannelGlyphs.momentsFilled),
+  (
+    'schedule',
+    '时间表',
+    ChannelGlyphs.scheduleOutline,
+    ChannelGlyphs.scheduleFilled,
+  ),
+  (
+    'following',
+    '追番',
+    ChannelGlyphs.followingOutline,
+    ChannelGlyphs.followingFilled,
+  ),
+  ('my', '我的', ChannelGlyphs.mineOutline, ChannelGlyphs.mineFilled),
 ];
+
+/// Real channel indices in the user's display order,
+/// hidden channels removed.
+List<int> _displayChannels() {
+  final def = featureSurfaceDef(FeatureSurface.nav);
+  final layout = FeatureLayouts.of(FeatureSurface.nav);
+  final visible = visibleIds(def, layout).toSet();
+  return [
+    for (final id in effectiveOrder(def, layout))
+      if (visible.contains(id)) _channels.indexWhere((c) => c.$1 == id),
+  ];
+}
 
 class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
   final _outletKey = GlobalKey<RouterOutletState>();
@@ -155,8 +191,9 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
       return;
     }
 
-    if (_selectedIndex != 0) {
-      _selectDestination(0);
+    final firstVisible = _displayChannels().first;
+    if (_selectedIndex != firstVisible) {
+      _selectDestination(firstVisible);
       return;
     }
 
@@ -186,32 +223,35 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
         },
         child: FocusTraversalGroup(
           policy: WidgetOrderTraversalPolicy(),
-          child: OrientationBuilder(
-            builder: (context, orientation) {
-              // Batch 284 (#30/#31): a wide window (tablet,
-              // desktop, TV) always takes the left rail —
-              // orientation alone would leave a portrait
-              // tablet on the phone masthead. The traversal
-              // group gives remote/keyboard focus a defined
-              // order through the shell's key entries.
-              final media = MediaQuery.of(context);
-              // Batch 306 (#26): an unfolded foldable
-              // (~690dp, below the wide breakpoint) takes
-              // the side rail too, so the capsule nav
-              // never stretches across the hinge.
-              if (shellUsesSideRail(
-                width: media.size.width,
-                portrait: orientation == Orientation.portrait,
-                hinge: verticalHingeBounds(media.displayFeatures, media.size),
-              )) {
-                return _sideMenu(
-                  context,
-                  _selectedIndex,
-                  wide: isWideLayout(media.size.width),
-                );
-              }
-              return _portraitMenu(context, _selectedIndex);
-            },
+          child: ValueListenableBuilder<int>(
+            valueListenable: FeatureLayouts.revision,
+            builder: (context, _, _) => OrientationBuilder(
+              builder: (context, orientation) {
+                // Batch 284 (#30/#31): a wide window (tablet,
+                // desktop, TV) always takes the left rail —
+                // orientation alone would leave a portrait
+                // tablet on the phone masthead. The traversal
+                // group gives remote/keyboard focus a defined
+                // order through the shell's key entries.
+                final media = MediaQuery.of(context);
+                // Batch 306 (#26): an unfolded foldable
+                // (~690dp, below the wide breakpoint) takes
+                // the side rail too, so the capsule nav
+                // never stretches across the hinge.
+                if (shellUsesSideRail(
+                  width: media.size.width,
+                  portrait: orientation == Orientation.portrait,
+                  hinge: verticalHingeBounds(media.displayFeatures, media.size),
+                )) {
+                  return _sideMenu(
+                    context,
+                    _selectedIndex,
+                    wide: isWideLayout(media.size.width),
+                  );
+                }
+                return _portraitMenu(context, _selectedIndex);
+              },
+            ),
           ),
         ),
       ),
@@ -258,24 +298,29 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
     // content space on the docked side, replacing the
     // B308 bottom-only reserve. The wide side-rail shell
     // above does not use the host, so no drag there.
+    final display = _displayChannels();
     return CapsuleDockHost(
       items: [
-        for (final (label, icon, selectedIcon) in _channels)
-          CapsuleDockItem(
-            label: label,
-            icon: (selected) => ChannelGlyph(
-              svg: selected ? selectedIcon : icon,
-              size: 20,
-              color: selected
-                  ? ImmersivePalette.accent
-                  : Colors.white.withValues(alpha: 0.62),
+        for (final real in display)
+          for (final (_, label, icon, selectedIcon) in [_channels[real]])
+            CapsuleDockItem(
+              label: label,
+              icon: (selected) => ChannelGlyph(
+                svg: selected ? selectedIcon : icon,
+                size: 20,
+                color: selected
+                    ? ImmersivePalette.accent
+                    : Colors.white.withValues(alpha: 0.62),
+              ),
             ),
-          ),
       ],
-      selectedIndex: selectedIndex,
-      onSelected: _selectDestination,
+      // B425: capsule indices are display positions;
+      // selection/taps map back to real channel indices.
+      // A hidden current channel yields -1 (none lit).
+      selectedIndex: display.indexOf(selectedIndex),
+      onSelected: (index) => _selectDestination(display[index]),
       itemBuilder: (context, index, selected, vertical) =>
-          _capsuleItem(context, index, selectedIndex),
+          _capsuleItem(context, display[index], selectedIndex),
       child: Scaffold(
         backgroundColor: ImmersivePalette.background,
         body: Column(
@@ -289,7 +334,7 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
   }
 
   Widget _capsuleItem(BuildContext context, int index, int selectedIndex) {
-    final (label, icon, selectedIcon) = _channels[index];
+    final (_, label, icon, selectedIcon) = _channels[index];
     final selected = index == selectedIndex;
     final focused = _focusedChannel == index;
     final color = selected
@@ -501,9 +546,10 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
                       const SizedBox(height: 10),
                       Expanded(
                         child: ListView.builder(
-                          itemCount: _channels.length,
-                          itemBuilder: (context, index) {
-                            final (label, icon, selectedIcon) =
+                          itemCount: _displayChannels().length,
+                          itemBuilder: (context, displayIndex) {
+                            final index = _displayChannels()[displayIndex];
+                            final (_, label, icon, selectedIcon) =
                                 _channels[index];
                             final selected = index == selectedIndex;
                             final focused = _focusedChannel == index;
@@ -536,7 +582,10 @@ class _ScaffoldMenu extends State<ScaffoldMenu> with RouteAware {
                                 child: Column(
                                   children: [
                                     Text(
-                                      (index + 1).toString().padLeft(2, '0'),
+                                      (displayIndex + 1).toString().padLeft(
+                                        2,
+                                        '0',
+                                      ),
                                       style: theme.textTheme.labelSmall
                                           ?.copyWith(
                                             color: selected

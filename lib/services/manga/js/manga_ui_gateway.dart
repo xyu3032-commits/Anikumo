@@ -29,6 +29,27 @@ class MangaUiGateway {
   MangaUiGateway._();
 
   static int _loadingSeq = 0;
+
+  // B422: background work (readable-edition auto-switch,
+  // companion rails, favorites update check) runs source
+  // searches the user never asked for; a source answering
+  // with UI.showInputDialog (e.g. a captcha prompt) must
+  // not pop a dialog over whatever the user is doing —
+  // that is how a local book's detail page got an online
+  // source's captcha. While suppressed, dialog calls
+  // resolve as cancelled instead of rendering.
+  static int _suppressDepth = 0;
+  static bool get dialogsSuppressed => _suppressDepth > 0;
+
+  static Future<T> runSuppressed<T>(Future<T> Function() body) async {
+    _suppressDepth++;
+    try {
+      return await body();
+    } finally {
+      _suppressDepth--;
+    }
+  }
+
   static final Map<int, AnikumoDialogHandle<void>> _loadingHandles = {};
 
   /// Handles one UI payload (the JSON the source sent);
@@ -41,6 +62,22 @@ class MangaUiGateway {
       message = decoded.cast<String, dynamic>();
     } catch (_) {
       return jsonEncode({'error': 'bad UI message json'});
+    }
+    if (dialogsSuppressed) {
+      switch (message['function']) {
+        case 'showInputDialog':
+          return jsonEncode({'value': null});
+        case 'showDialog':
+          return jsonEncode({'action': -1});
+        case 'showSelectDialog':
+          return jsonEncode({'error': 'background: dialog suppressed'});
+        case 'showLoading':
+          return jsonEncode(0);
+        case 'cancelLoading':
+          return 'null';
+        case 'launchUrl':
+          return jsonEncode({'error': 'background: launch suppressed'});
+      }
     }
     final context = rootNavigatorKey.currentContext;
     if (context == null || !context.mounted) {
@@ -113,8 +150,9 @@ class MangaUiGateway {
                 onPressed: () => Navigator.pop(dialogContext, i),
                 style: actions[i]['style'] == 'danger'
                     ? TextButton.styleFrom(
-                        foregroundColor:
-                            Theme.of(dialogContext).colorScheme.error,
+                        foregroundColor: Theme.of(
+                          dialogContext,
+                        ).colorScheme.error,
                       )
                     : null,
                 child: Text(actions[i]['text']?.toString() ?? ''),
@@ -185,15 +223,14 @@ class MangaUiGateway {
                   fit: BoxFit.contain,
                   // B347: reserve the 96px slot while loading
                   // so the dialog doesn't jump/collapse.
-                  loadingBuilder: (context, child, progress) =>
-                      progress == null
-                          ? child
-                          : Container(
-                              height: 96,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .surfaceContainerHighest,
-                            ),
+                  loadingBuilder: (context, child, progress) => progress == null
+                      ? child
+                      : Container(
+                          height: 96,
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.surfaceContainerHighest,
+                        ),
                   errorBuilder: (_, _, _) => const SizedBox.shrink(),
                 ),
               ),

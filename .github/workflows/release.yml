@@ -270,11 +270,22 @@ jobs:
           merge-multiple: true
       - name: List artifacts
         run: ls -la artifacts
+      - name: Detect test (prerelease) build
+        id: channel
+        run: |
+          if head -5 RELEASE_NOTES.md | grep -q '测试版'; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "suffix=（测试版）" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "suffix=" >> "$GITHUB_OUTPUT"
+          fi
       - name: Create or update the GitHub release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.VERSION }}
-          name: Anikumo ${{ env.VERSION }}
+          name: Anikumo ${{ env.VERSION }}${{ steps.channel.outputs.suffix }}
+          prerelease: ${{ steps.channel.outputs.prerelease }}
           body_path: RELEASE_NOTES.md
           files: artifacts/*
           fail_on_unmatched_files: true

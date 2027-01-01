@@ -77,9 +77,13 @@ int compareNaturalNames(String a, String b) {
           lb.codeUnitAt(endB) <= 0x39) {
         endB++;
       }
-      final numA = int.parse(la.substring(i, endA));
-      final numB = int.parse(lb.substring(j, endB));
-      if (numA != numB) return numA.compareTo(numB);
+      // B425: hash/timestamp names carry >int64 digit runs;
+      // int.parse threw and killed the whole list load.
+      final sa = la.substring(i, endA).replaceFirst(RegExp(r'^0+'), '');
+      final sb = lb.substring(j, endB).replaceFirst(RegExp(r'^0+'), '');
+      if (sa.length != sb.length) return sa.length.compareTo(sb.length);
+      final cmp = sa.compareTo(sb);
+      if (cmp != 0) return cmp;
       i = endA;
       j = endB;
       continue;
@@ -335,10 +339,7 @@ Future<List<String>> scanLocalVideoFolder(String folderPath) async {
   try {
     final dir = Directory(folderPath);
     if (!await dir.exists()) return found;
-    await for (final entity in dir.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
       if (entity is File && isLocalVideoFile(entity.path)) {
         found.add(entity.path);
       }
@@ -352,9 +353,11 @@ Future<List<String>> scanLocalVideoFolder(String folderPath) async {
 /// Reads/writes the library state. Storage is injectable
 /// for tests; the default rides the settings box.
 class LocalVideoLibraryStore {
-  LocalVideoLibraryStore({String Function()? read, void Function(String)? write})
-    : _read = read ?? _readSetting,
-      _write = write ?? _writeSetting;
+  LocalVideoLibraryStore({
+    String Function()? read,
+    void Function(String)? write,
+  }) : _read = read ?? _readSetting,
+       _write = write ?? _writeSetting;
 
   final String Function() _read;
   final void Function(String) _write;
@@ -387,22 +390,48 @@ class LocalVideoLibraryStore {
     _write(state.encode());
   }
 
-  void addImported(Iterable<String> paths) {
+  /// Returns how many paths were actually added (B425:
+  /// the page toasts 新增/跳过 instead of silent no-op).
+  /// Duplicate detection also matches by file name+size
+  /// for picker cache copies, whose directory changes on
+  /// every import of the same file.
+  int addImported(Iterable<String> paths) {
     final state = load();
     final merged = [...state.importedPaths];
-    for (final path in paths) {
-      if (isLocalVideoFile(path) && !merged.contains(path)) {
-        merged.add(path);
+    var added = 0;
+    String nameSize(String path) {
+      try {
+        return '${p.basename(path)}:${File(path).lengthSync()}';
+      } catch (_) {
+        return path;
       }
     }
-    if (merged.length != state.importedPaths.length) {
+
+    final known = {for (final e in merged) nameSize(e)};
+    for (final path in paths) {
+      if (!isLocalVideoFile(path) || merged.contains(path)) continue;
+      if (path.contains('/cache/file_picker/') && !known.add(nameSize(path))) {
+        continue;
+      }
+      merged.add(path);
+      added++;
+    }
+    if (added > 0) {
       _save(state.copyWith(importedPaths: merged));
     }
+    return added;
   }
 
   void removeImported(String path) {
     final state = load();
     if (!state.importedPaths.contains(path)) return;
+    // B425: picker cache copies are ours to clean up;
+    // real user files are never deleted.
+    if (path.contains('/cache/file_picker/')) {
+      try {
+        File(path).deleteSync();
+      } catch (_) {}
+    }
     _save(
       state.copyWith(
         importedPaths: state.importedPaths.where((e) => e != path).toList(),
@@ -448,9 +477,7 @@ class LocalVideoLibraryStore {
           : (previous?.durationSeconds ?? 0),
       lastPlayedMs: now,
     );
-    final updated = state.copyWith(
-      progress: {...state.progress, path: next},
-    );
+    final updated = state.copyWith(progress: {...state.progress, path: next});
     _cache = updated;
     final durationLearned =
         next.durationSeconds > 0 &&

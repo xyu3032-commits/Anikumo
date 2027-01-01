@@ -408,36 +408,46 @@ class GStorage {
       String backupFilePath) async {
     final backupFile = File(backupFilePath);
     final backupContent = await backupFile.readAsBytes();
-    final tempBox =
-        await Hive.openBox('tempCollectiblesBox', bytes: backupContent);
-    final tempBoxItems = tempBox.toMap().entries;
-    AnikumoLogger().i(
-        'WebDav: get collectibles from file. tempCollectiblesBox length ${tempBoxItems.length}');
-
-    final List<CollectedBangumi> collectibles = [];
-    for (var tempBoxItem in tempBoxItems) {
-      collectibles.add(tempBoxItem.value);
+    // B424: unique name + try-finally + type filter. A
+    // leaked same-name box made Hive return the OLD backup
+    // on retry; a wrong-typed row crashed the cast.
+    final name =
+        'tempCollectiblesBox_${DateTime.now().microsecondsSinceEpoch}';
+    final tempBox = await Hive.openBox(name, bytes: backupContent);
+    try {
+      final tempBoxItems = tempBox.toMap().entries;
+      AnikumoLogger().i(
+          'WebDav: get collectibles from file. tempCollectiblesBox length ${tempBoxItems.length}');
+      return [
+        for (final item in tempBoxItems)
+          if (item.value is CollectedBangumi) item.value as CollectedBangumi,
+      ];
+    } finally {
+      await tempBox.close();
+      await Hive.deleteBoxFromDisk(name);
     }
-    await tempBox.close();
-    return collectibles;
   }
 
   static Future<List<CollectedBangumiChange>> getCollectChangesFromFile(
       String backupFilePath) async {
     final backupFile = File(backupFilePath);
     final backupContent = await backupFile.readAsBytes();
-    final tempBox =
-        await Hive.openBox('tempCollectChangesBox', bytes: backupContent);
-    final tempBoxItems = tempBox.toMap().entries;
-    AnikumoLogger().i(
-        'WebDav: get collectChanges from file. tempCollectChangesBox length ${tempBoxItems.length}');
-
-    final List<CollectedBangumiChange> collectChanges = [];
-    for (var tempBoxItem in tempBoxItems) {
-      collectChanges.add(tempBoxItem.value);
+    final name =
+        'tempCollectChangesBox_${DateTime.now().microsecondsSinceEpoch}';
+    final tempBox = await Hive.openBox(name, bytes: backupContent);
+    try {
+      final tempBoxItems = tempBox.toMap().entries;
+      AnikumoLogger().i(
+          'WebDav: get collectChanges from file. tempCollectChangesBox length ${tempBoxItems.length}');
+      return [
+        for (final item in tempBoxItems)
+          if (item.value is CollectedBangumiChange)
+            item.value as CollectedBangumiChange,
+      ];
+    } finally {
+      await tempBox.close();
+      await Hive.deleteBoxFromDisk(name);
     }
-    await tempBox.close();
-    return collectChanges;
   }
 
   static Future<void> patchCollectibles(

@@ -7,9 +7,9 @@
 /// the ninth because of exactly that. The diagnostics pages
 /// show this stamp; when a user reports a bug, the stamp in
 /// their report pins the build down.
-const String kAnikumoBuildStamp = 'B421';
+const String kAnikumoBuildStamp = 'B426';
 
 /// Release version this build belongs to (pubspec
 /// versionName without build number). Hotfix display
 /// appends .<seq>f, e.g. 1.6.1.1f. Update at release.
-const String kAnikumoBaseVersion = '1.6.6';
+const String kAnikumoBaseVersion = '1.7.0';

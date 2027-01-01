@@ -499,6 +499,11 @@ class MangaKitRuntime {
           } catch (_) {}
           return 'null';
         case 'ui.solveVerification':
+          // B422: background searches must not open the
+          // verification WebView over the user's page.
+          if (MangaUiGateway.dialogsSuppressed) {
+            return jsonEncode({'solved': false});
+          }
           final solver = onSolveVerification;
           if (solver == null) return jsonEncode({'solved': false});
           final solved = await solver(

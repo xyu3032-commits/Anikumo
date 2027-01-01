@@ -8,6 +8,7 @@ import 'package:anikumo/bean/settings/settings_list.dart';
 import 'package:anikumo/bean/widget/content_section.dart';
 import 'package:anikumo/pages/settings/player_settings.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/feature_customization.dart';
 import 'package:anikumo/utils/constants.dart';
 import 'package:anikumo/bean/widget/anikumo_icons.dart';
 
@@ -108,6 +109,13 @@ const List<_SettingsGroup> _settingsGroups = [
         description: '启动、窗口行为与展示信息',
         icon: AnikumoIcons.pages_rounded,
         path: '/settings/interface',
+      ),
+      _SettingsCategory(
+        label: '功能自定义',
+        description: '隐藏不用入口、拖动排序、一键恢复',
+        icon: AnikumoIcons.tune_rounded,
+        path: '/settings/customize',
+        keywords: '隐藏 排序 拖动 恢复 自定义 入口 导航',
       ),
       _SettingsCategory(
         label: '同步设置',
@@ -226,9 +234,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void _replaceCategory(String path) {
     final outlet = _outletKey.currentState!;
     // Nested pushes leave _location unchanged, so check the stack as well.
-    if (!outlet.canPop &&
-        !_isSecondaryRoute &&
-        _selectedCategoryPath == path) {
+    if (!outlet.canPop && !_isSecondaryRoute && _selectedCategoryPath == path) {
       return;
     }
     _categoryNavigation = null;
@@ -271,59 +277,61 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(builder: (context, constraints) {
-      final wide = constraints.maxWidth > LayoutBreakpoint.compact['width']!;
-      return NavigatorPopHandler<Object?>(
-        onPopWithResult: (_) => _goBack(),
-        child: Scaffold(
-          appBar: wide
-              ? SysAppBar(
-                  title: Text(S.t('设置')),
-                  leading: BackButton(onPressed: _exitSettings),
-                )
-              : null,
-          body: SafeArea(
-            top: false,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // Keep the outlet at the same tree position on resize.
-                SizedBox(
-                  width: wide ? 280 : 0,
-                  child: Offstage(
-                    offstage: !wide,
-                    child: _SettingsMenu(
-                      wide: true,
-                      selectedPath: _selectedCategoryPath,
-                      onSelect: _replaceCategory,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: SettingsPaneScope(
-                    embedded: wide,
-                    showBackButton: _isSecondaryRoute,
-                    onBack: _goBack,
-                    child: NotificationListener<_SettingsCategorySelected>(
-                      onNotification: (notification) {
-                        _pushCategory(notification.path);
-                        return true;
-                      },
-                      child: Theme(
-                        data: Theme.of(context).copyWith(
-                          pageTransitionsTheme: settingsPageTransitionsTheme,
-                        ),
-                        child: RouterOutlet(key: _outletKey),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth > LayoutBreakpoint.compact['width']!;
+        return NavigatorPopHandler<Object?>(
+          onPopWithResult: (_) => _goBack(),
+          child: Scaffold(
+            appBar: wide
+                ? SysAppBar(
+                    title: Text(S.t('设置')),
+                    leading: BackButton(onPressed: _exitSettings),
+                  )
+                : null,
+            body: SafeArea(
+              top: false,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Keep the outlet at the same tree position on resize.
+                  SizedBox(
+                    width: wide ? 280 : 0,
+                    child: Offstage(
+                      offstage: !wide,
+                      child: _SettingsMenu(
+                        wide: true,
+                        selectedPath: _selectedCategoryPath,
+                        onSelect: _replaceCategory,
                       ),
                     ),
                   ),
-                ),
-              ],
+                  Expanded(
+                    child: SettingsPaneScope(
+                      embedded: wide,
+                      showBackButton: _isSecondaryRoute,
+                      onBack: _goBack,
+                      child: NotificationListener<_SettingsCategorySelected>(
+                        onNotification: (notification) {
+                          _pushCategory(notification.path);
+                          return true;
+                        },
+                        child: Theme(
+                          data: Theme.of(context).copyWith(
+                            pageTransitionsTheme: settingsPageTransitionsTheme,
+                          ),
+                          child: RouterOutlet(key: _outletKey),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-      );
-    });
+        );
+      },
+    );
   }
 }
 
@@ -338,9 +346,11 @@ class SettingsIndexPage extends StatelessWidget {
     return Scaffold(
       appBar: SysAppBar(
         title: Text(S.t('设置')),
-        leading: BackButton(onPressed: () {
-          if (!context.maybePop()) context.navigate('/tab/my');
-        }),
+        leading: BackButton(
+          onPressed: () {
+            if (!context.maybePop()) context.navigate('/tab/my');
+          },
+        ),
       ),
       body: _SettingsMenu(
         wide: false,
@@ -385,18 +395,43 @@ class _SettingsMenuState extends State<_SettingsMenu> {
       S.t(group.title).toLowerCase().contains(q) ||
       group.title.contains(q);
 
+  // B425: apply the user's hide/order layout. Order is
+  // global across groups (applied within each group);
+  // searching bypasses hiding so a hidden category is
+  // always findable again, never lost.
   List<_SettingsGroup> get _visibleGroups {
+    final def = featureSurfaceDef(FeatureSurface.settings);
+    final layout = FeatureLayouts.of(FeatureSurface.settings);
+    final rank = {
+      for (final (i, id) in effectiveOrder(def, layout).indexed) id: i,
+    };
+    List<_SettingsCategory> ordered(List<_SettingsCategory> cats) => [...cats]
+      ..sort(
+        (a, b) => (rank[a.path] ?? 1 << 20).compareTo(rank[b.path] ?? 1 << 20),
+      );
     final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return _settingsGroups;
+    if (q.isEmpty) {
+      return [
+        for (final group in _settingsGroups)
+          if (group.categories.any((c) => !isHidden(def, layout, c.path)))
+            _SettingsGroup(
+              title: group.title,
+              categories: ordered([
+                for (final c in group.categories)
+                  if (!isHidden(def, layout, c.path)) c,
+              ]),
+            ),
+      ];
+    }
     return [
       for (final group in _settingsGroups)
         if (group.categories.any((c) => _matches(group, c, q)))
           _SettingsGroup(
             title: group.title,
-            categories: [
+            categories: ordered([
               for (final c in group.categories)
                 if (_matches(group, c, q)) c,
-            ],
+            ]),
           ),
     ];
   }
@@ -409,6 +444,15 @@ class _SettingsMenuState extends State<_SettingsMenu> {
 
   @override
   Widget build(BuildContext context) {
+    // B425: rebuild live when the customize page changes
+    // the layout (wide rail sits next to the editor).
+    return ValueListenableBuilder<int>(
+      valueListenable: FeatureLayouts.revision,
+      builder: (context, _, _) => _buildMenu(context),
+    );
+  }
+
+  Widget _buildMenu(BuildContext context) {
     final groups = _visibleGroups;
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
@@ -459,10 +503,20 @@ class _SettingsMenuState extends State<_SettingsMenu> {
                   onTap: () => onSelect(category.path),
                 ),
             ] else
+              // B425 UI slimming: settings groups collapse
+              // into layers (first group open, search opens
+              // all) — nothing removed, one tap to expand.
               Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: ContentSection.group(
-                  title: S.t(group.title),
+                padding: const EdgeInsets.only(top: 8),
+                child: ExpansionTile(
+                  key: ValueKey(
+                    'settings-group:${group.title}:${_query.isNotEmpty}',
+                  ),
+                  initiallyExpanded: _query.isNotEmpty || group == groups.first,
+                  title: Text(S.t(group.title)),
+                  subtitle: Text(S.f('{} 项', [group.categories.length])),
+                  shape: const Border(),
+                  collapsedShape: const Border(),
                   children: [
                     for (final category in group.categories)
                       SettingsCategoryTile(

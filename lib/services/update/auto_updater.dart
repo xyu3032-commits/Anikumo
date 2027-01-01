@@ -217,6 +217,12 @@ class AutoUpdater {
     required String localVersion,
     required List<InstallationType> types,
   }) {
+    // Test/prerelease builds are never pushed in-app:
+    // releases/latest already excludes them, this guard
+    // keeps it true even if the feed ever changes.
+    if (json['prerelease'] == true || json['draft'] == true) {
+      return null;
+    }
     var tag = (json['tag_name'] as String? ?? '').trim();
     if (tag.startsWith('v') || tag.startsWith('V')) {
       tag = tag.substring(1);

@@ -8,6 +8,8 @@ import 'package:anikumo/services/manga/manga_source_health.dart';
 import 'package:anikumo/services/storage/safe_settings.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
+import 'package:anikumo/services/manga/js/manga_ui_gateway.dart';
+import 'package:anikumo/services/manga/local_manga_source.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
 import 'package:anikumo/utils/transient_retry.dart';
 
@@ -153,9 +155,7 @@ class MangaApi {
   /// remainder quietly. Section streaming and snapshot
   /// reads keep the plain [filterSuggestive] (a section
   /// or a stale snapshot must not fail the whole load).
-  static List<MangaItem> filterSuggestiveOrExplain(
-    List<MangaItem> items,
-  ) {
+  static List<MangaItem> filterSuggestiveOrExplain(List<MangaItem> items) {
     final filtered = filterSuggestive(items);
     if (items.isNotEmpty && filtered.isEmpty) {
       throw StateError(
@@ -174,7 +174,12 @@ class MangaApi {
   /// generic half of saver mode.
   static String saverPageUrl(String url) {
     final uri = Uri.tryParse(url);
-    if (uri == null) return url;
+    // B425: local page files live under /data/user/0/... —
+    // rewriting that segment blacked out whole local books
+    // in saver quality. Only web URLs get the rendition.
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return url;
+    }
     final segments = uri.pathSegments;
     final index = segments.indexOf('data');
     if (index < 0 || index + 2 >= segments.length) return url;
@@ -433,7 +438,11 @@ class MangaApi {
     // missed the snapshot the home section had just written.
     // One fetch now serves every caller. (Old limit-keyed
     // snapshots simply age out of the store.)
-    final key = '${source.id}|P|$page|$_allowSuggestive';
+    // B425: the local source truly slices by limit, so
+    // its cache key must carry it or explore skips books.
+    final key = source.id == 'local'
+        ? '${source.id}|P|$page|$limit|$_allowSuggestive'
+        : '${source.id}|P|$page|$_allowSuggestive';
     // Batch 90: [fresh] (manual pull-refresh) bypasses the
     // memo — a refresh that silently returns the 10-minute
     // cache reads as "refresh does nothing / is broken".
@@ -466,8 +475,7 @@ class MangaApi {
               // they need the same filter as the result.
               onSection: onSectionItems == null
                   ? null
-                  : (items) =>
-                        onSectionItems(filterSuggestive(items)),
+                  : (items) => onSectionItems(filterSuggestive(items)),
             )
           : source.popular(limit: limit, page: page),
     ).timeout(const Duration(seconds: 30));
@@ -557,7 +565,7 @@ class MangaApi {
       // no longer fragments the store.
       final entry =
           _snapshotStore()['${source.id}|P|$page|$_allowSuggestive'] ??
-              _snapshotStore()['${source.id}|P|$page'];
+          _snapshotStore()['${source.id}|P|$page'];
       if (entry is! Map) return null;
       final ts = entry['ts'] as int? ?? 0;
       final age = DateTime.now().millisecondsSinceEpoch - ts;
@@ -714,6 +722,21 @@ class MangaApi {
   static Future<MangaItem?> findReadableEdition(
     MangaItem manga, {
     int maxSources = 4,
+  }) {
+    // B422: a local book is never swapped for an online
+    // edition, and this background search must not pop
+    // source dialogs (captcha prompts) over the user.
+    if (manga.source == LocalMangaSource.sourceId) {
+      return Future.value(null);
+    }
+    return MangaUiGateway.runSuppressed(
+      () => _findReadableEdition(manga, maxSources: maxSources),
+    );
+  }
+
+  static Future<MangaItem?> _findReadableEdition(
+    MangaItem manga, {
+    int maxSources = 4,
   }) async {
     final title = manga.title.trim();
     if (title.isEmpty) return null;
@@ -742,6 +765,17 @@ class MangaApi {
   /// source's ranked matches that include at least one
   /// readable comic. Empty when nothing readable exists.
   static Future<List<MangaItem>> searchReadableCompanions(
+    String title, {
+    int limit = 8,
+  }) {
+    // B422: companion rails are background work — no
+    // source dialogs over the detail page.
+    return MangaUiGateway.runSuppressed(
+      () => _searchReadableCompanions(title, limit: limit),
+    );
+  }
+
+  static Future<List<MangaItem>> _searchReadableCompanions(
     String title, {
     int limit = 8,
   }) async {
@@ -781,8 +815,7 @@ class MangaApi {
   ) async {
     final source = MangaSources.byId(manga.source);
     if (source == null) return const [];
-    final key =
-        '${manga.source}|${manga.id}|${chapter.id}|$_saverQuality';
+    final key = '${manga.source}|${manga.id}|${chapter.id}|$_saverQuality';
     final cached = _pagesCache.get(key);
     if (cached != null) return cached;
     // Batch 40: same aggregate timeout as chapters — a

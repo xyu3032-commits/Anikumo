@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
+import 'package:anikumo/services/wanshu/wanshu_engine.dart';
 import 'package:anikumo/models/novel_item.dart';
 import 'package:anikumo/modules/collect/collect_module.dart';
 import 'package:anikumo/modules/download/download_module.dart';
@@ -494,8 +495,30 @@ class LocalBackup {
   /// older backup used to roll every episode back with it.
   static History mergeHistoryForRestore(History? local, History incoming) {
     if (local == null) return incoming;
-    final base =
-        incoming.lastWatchTime.isAfter(local.lastWatchTime) ? incoming : local;
+    // B426: WanShu history.merge picks the newer record;
+    // failure keeps the Dart comparison.
+    final merged = WanShuEngine.mergeHistory(
+      [
+        {'id': local.key, 'updatedAt': local.lastWatchTime.millisecondsSinceEpoch}
+      ],
+      [
+        {
+          'id': incoming.key,
+          'updatedAt': incoming.lastWatchTime.millisecondsSinceEpoch
+        }
+      ],
+    )?['items'];
+    final wanshuNewer = merged is List && merged.isNotEmpty
+        ? (merged.first as Map)['updatedAt']
+        : null;
+    final base = wanshuNewer is num
+        ? (wanshuNewer >= incoming.lastWatchTime.millisecondsSinceEpoch &&
+                incoming.lastWatchTime.isAfter(local.lastWatchTime)
+            ? incoming
+            : local)
+        : (incoming.lastWatchTime.isAfter(local.lastWatchTime)
+            ? incoming
+            : local);
     final other = identical(base, incoming) ? local : incoming;
     for (final entry in other.progresses.entries) {
       final kept = base.progresses[entry.key];

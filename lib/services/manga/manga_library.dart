@@ -14,6 +14,8 @@ class MangaFavorite {
     required this.title,
     required this.coverUrl,
     this.source = 'mangadex',
+    this.headers = const {},
+    this.coverTransformOf,
   });
 
   final String id;
@@ -21,14 +23,22 @@ class MangaFavorite {
   final String coverUrl;
   final String source;
 
+  /// B425: cover headers/transform were dropped on
+  /// favorite, so Referer/transform covers broke in the
+  /// favorites grid and detail until refetch succeeded.
+  final Map<String, String> headers;
+  final String? coverTransformOf;
+
   String get key => '$source:$id';
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'coverUrl': coverUrl,
-        'source': source,
-      };
+    'id': id,
+    'title': title,
+    'coverUrl': coverUrl,
+    'source': source,
+    if (headers.isNotEmpty) 'headers': headers,
+    if (coverTransformOf != null) 'coverTransformOf': coverTransformOf,
+  };
 
   static MangaFavorite? fromJson(Map<dynamic, dynamic> json) {
     final id = json['id']?.toString() ?? '';
@@ -38,6 +48,12 @@ class MangaFavorite {
       title: json['title']?.toString() ?? '',
       coverUrl: json['coverUrl']?.toString() ?? '',
       source: json['source']?.toString() ?? 'mangadex',
+      headers:
+          (json['headers'] as Map?)?.map(
+            (k, v) => MapEntry(k.toString(), v.toString()),
+          ) ??
+          const {},
+      coverTransformOf: json['coverTransformOf']?.toString(),
     );
   }
 }
@@ -71,16 +87,16 @@ class MangaProgress {
   String get key => '$mangaSource:$mangaId';
 
   Map<String, dynamic> toJson() => {
-        'mangaId': mangaId,
-        'mangaTitle': mangaTitle,
-        'coverUrl': coverUrl,
-        'chapterId': chapterId,
-        'chapterLabel': chapterLabel,
-        'page': page,
-        'totalPages': totalPages,
-        'updatedAtMs': updatedAtMs,
-        'mangaSource': mangaSource,
-      };
+    'mangaId': mangaId,
+    'mangaTitle': mangaTitle,
+    'coverUrl': coverUrl,
+    'chapterId': chapterId,
+    'chapterLabel': chapterLabel,
+    'page': page,
+    'totalPages': totalPages,
+    'updatedAtMs': updatedAtMs,
+    'mangaSource': mangaSource,
+  };
 
   static MangaProgress? fromJson(Map<dynamic, dynamic> json) {
     final mangaId = json['mangaId']?.toString() ?? '';
@@ -174,10 +190,8 @@ class MangaLibraryCodec {
 
   /// Parses an export document back; returns null when the text is
   /// not an Anikumo manga export.
-  static ({
-    List<MangaFavorite> favorites,
-    Map<String, MangaProgress> progress
-  })? parseExport(String raw) {
+  static ({List<MangaFavorite> favorites, Map<String, MangaProgress> progress})?
+  parseExport(String raw) {
     try {
       final decoded = jsonDecode(raw);
       if (decoded is! Map ||
@@ -255,8 +269,7 @@ class MangaLibraryStore {
     if (GuestTempFavorites.guestActive) {
       return GuestTempFavorites.has('manga:$source:$mangaId');
     }
-    return loadFavorites()
-        .any((f) => f.source == source && f.id == mangaId);
+    return loadFavorites().any((f) => f.source == source && f.id == mangaId);
   }
 
   /// Returns true when the manga is a favorite after the toggle.
@@ -485,4 +498,23 @@ class MangaLibraryStore {
     _bump();
     return (favorites: addedFavorites, progress: parsed.progress.length);
   }
+}
+
+/// B423 (Mihon/Kotatsu unread badge, reimplemented):
+/// chapters after the progress chapter are unread; the
+/// progress chapter itself counts unread until its last
+/// page. Unknown progress chapter -> all unread (never
+/// hides new chapters); no progress -> all unread.
+int unreadChapterCount({
+  required List<String> chapterIds,
+  String? progressChapterId,
+  int progressPage = 0,
+  int progressTotalPages = 0,
+}) {
+  if (chapterIds.isEmpty) return 0;
+  final index = chapterIds.indexOf(progressChapterId ?? '');
+  if (index < 0) return chapterIds.length;
+  final finishedCurrent =
+      progressTotalPages > 0 && progressPage >= progressTotalPages - 1;
+  return chapterIds.length - index - (finishedCurrent ? 1 : 0);
 }

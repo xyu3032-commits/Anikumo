@@ -165,7 +165,15 @@ class _FilmFavoritesTabState extends State<FilmFavoritesTab> {
     );
     final file = picked?.files.singleOrNull;
     if (file?.bytes == null) return;
-    final parsed = parseFilmFavoritesImport(utf8.decode(file!.bytes!));
+    // B424: GBK-encoded lists (common on Chinese Windows)
+    // threw uncaught; cap size and decode lossily.
+    if (file!.bytes!.length > 5 * 1024 * 1024) {
+      _toast(S.t('这个文件里没有可导入的内容'));
+      return;
+    }
+    final parsed = parseFilmFavoritesImport(
+      utf8.decode(file.bytes!, allowMalformed: true),
+    );
     if (parsed == null) {
       _toast(S.t('这个文件里没有可导入的内容'));
       return;

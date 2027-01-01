@@ -128,9 +128,11 @@ class NovelSources {
     for (final source in imported()) {
       if (seen.add(source.id)) out.add(source);
     }
-    // Batch 158: the local-books source exists only while
-    // its feature is installed in the feature repository.
-    if (NovelFeatures.isInstalled(NovelFeatures.localBooksId) &&
+    // B425: imported books must stay readable even if the
+    // feature is uninstalled (feature gates the import
+    // entry, not existing books/favorites).
+    if ((NovelFeatures.isInstalled(NovelFeatures.localBooksId) ||
+            LocalBookStore.books().isNotEmpty) &&
         seen.add(LocalNovelSource.sourceId)) {
       out.add(const LocalNovelSource());
     }

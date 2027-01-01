@@ -27,6 +27,8 @@ class AnikumoMcpServer {
   AnikumoMcpServer._();
 
   static HttpServer? _server;
+  static int _generation = 0;
+  static Future<bool>? _starting;
   static final ValueNotifier<bool> running = ValueNotifier<bool>(false);
   static String lastError = '';
   static int _inFlight = 0;
@@ -127,8 +129,17 @@ class AnikumoMcpServer {
     return diff == 0;
   }
 
-  static Future<bool> start() async {
-    if (_server != null) return true;
+  static Future<bool> start() {
+    if (_server != null) return Future.value(true);
+    // B424: concurrent starts share one bind; a stop()
+    // during bind bumps the generation so the late bind
+    // closes itself instead of listening while "off".
+    return _starting ??= _start(++_generation).whenComplete(() {
+      _starting = null;
+    });
+  }
+
+  static Future<bool> _start(int generation) async {
     await ensureToken();
     try {
       final server = await HttpServer.bind(
@@ -136,6 +147,10 @@ class AnikumoMcpServer {
         port,
         shared: false,
       );
+      if (generation != _generation) {
+        await server.close(force: true);
+        return false;
+      }
       _server = server;
       lastError = '';
       running.value = true;
@@ -149,6 +164,7 @@ class AnikumoMcpServer {
   }
 
   static Future<void> stop() async {
+    _generation++;
     final server = _server;
     _server = null;
     running.value = false;

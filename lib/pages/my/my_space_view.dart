@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:anikumo/bean/widget/editorial_kit.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
+import 'package:anikumo/services/ui/feature_customization.dart';
 import 'package:anikumo/pages/discover/guest_temp_favorites_page.dart';
 import 'package:anikumo/pages/profile/profile_quick_switch.dart';
 import 'package:anikumo/services/privacy/app_lock.dart';
@@ -190,8 +191,7 @@ class MySpaceView extends StatelessWidget {
                           TextButton(
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute<void>(
-                                builder: (_) =>
-                                    const GuestTempFavoritesPage(),
+                                builder: (_) => const GuestTempFavoritesPage(),
                               ),
                             ),
                             child: Text(S.t('临时收藏')),
@@ -830,19 +830,45 @@ List<_MyGroup> _myGroups(WatchStats stats, int notificationUnread) {
       ),
     ]),
   ];
-  if (!PrivacyGate.guestMode) return groups;
+  final guestFiltered = !PrivacyGate.guestMode
+      ? groups
+      : [
+          for (final group in groups)
+            _MyGroup(group.index, group.label, group.title, [
+              for (final entry in group.entries)
+                if (!entry.guestHidden) entry,
+            ]),
+        ];
+  // B425: user hide/order layout, applied within each
+  // group; empty groups drop out. Guest hiding above
+  // always wins over the user's layout.
+  final def = featureSurfaceDef(FeatureSurface.my);
+  final layout = FeatureLayouts.of(FeatureSurface.my);
+  final rank = {
+    for (final (i, id) in effectiveOrder(def, layout).indexed) id: i,
+  };
   return [
-    for (final group in groups)
-      _MyGroup(group.index, group.label, group.title, [
-        for (final entry in group.entries)
-          if (!entry.guestHidden) entry,
-      ]),
+    for (final group in guestFiltered)
+      if (group.entries.any((e) => !isHidden(def, layout, e.destination.name)))
+        _MyGroup(group.index, group.label, group.title, [
+          for (final entry
+              in [...group.entries]..sort(
+                (a, b) => (rank[a.destination.name] ?? 1 << 20).compareTo(
+                  rank[b.destination.name] ?? 1 << 20,
+                ),
+              ))
+            if (!isHidden(def, layout, entry.destination.name)) entry,
+        ]),
   ];
 }
 
 /// Shared renderer: compact stacks entries, wide pairs
 /// feature rows two-across. Same table, same order.
-class _MyGroupsView extends StatelessWidget {
+/// B425 UI slimming: groups collapse into layers — only
+/// the first group starts expanded on compact layouts,
+/// the rest are one tap away (nothing removed). The
+/// collapsed set is static so it survives tab switches.
+class _MyGroupsView extends StatefulWidget {
   const _MyGroupsView({
     required this.stats,
     required this.onOpen,
@@ -854,6 +880,18 @@ class _MyGroupsView extends StatelessWidget {
   final ValueChanged<MyDestination> onOpen;
   final int notificationUnread;
   final bool wide;
+
+  @override
+  State<_MyGroupsView> createState() => _MyGroupsViewState();
+}
+
+class _MyGroupsViewState extends State<_MyGroupsView> {
+  static final Set<String> _collapsed = {'数据', '工具', '设置'};
+
+  WatchStats get stats => widget.stats;
+  ValueChanged<MyDestination> get onOpen => widget.onOpen;
+  int get notificationUnread => widget.notificationUnread;
+  bool get wide => widget.wide;
 
   Widget _feature(_MyEntry entry) => Builder(
     builder: (context) {
@@ -888,13 +926,28 @@ class _MyGroupsView extends StatelessWidget {
   );
 
   List<Widget> _groupChildren(_MyGroup group) {
+    final collapsed = !wide && _collapsed.contains(group.title);
     final children = <Widget>[
       EditorialSectionHeader(
         index: group.index,
         label: group.label,
         title: S.t(group.title),
+        subtitle: collapsed
+            ? S.f('{} 个入口，点展开查看', [group.entries.length])
+            : null,
+        actionLabel: wide ? null : S.t(collapsed ? '展开' : '收起'),
+        onAction: wide
+            ? null
+            : () => setState(() {
+                if (collapsed) {
+                  _collapsed.remove(group.title);
+                } else {
+                  _collapsed.add(group.title);
+                }
+              }),
       ),
     ];
+    if (collapsed) return children;
     final features = [
       for (final e in group.entries)
         if (!e.editorial) e,
@@ -968,12 +1021,16 @@ class _MyGroupsView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final group in _myGroups(stats, notificationUnread))
-          ..._groupChildren(group),
-      ],
+    // B425: live-apply layout edits from the customize page.
+    return ValueListenableBuilder<int>(
+      valueListenable: FeatureLayouts.revision,
+      builder: (context, _, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final group in _myGroups(stats, notificationUnread))
+            ..._groupChildren(group),
+        ],
+      ),
     );
   }
 }

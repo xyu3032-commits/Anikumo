@@ -55,3 +55,11 @@ android/build/reports/problems/
 **/macos/Pods/
 **/ios/Podfile.lock
 **/macos/Podfile.lock
+
+# B426: WanShu closed-source SDK — binary + header only,
+# never enters the public repository. Release sync must
+# exclude android/app/src/main/jniLibs/**/libwanshu.so and
+# lib/services/wanshu/wanshu.h (CI fetches the SDK via
+# private artifact; see sdk/ci/anikumo-fetch-sdk.yml).
+android/app/src/main/jniLibs/**/libwanshu.so
+lib/services/wanshu/wanshu.h

@@ -879,7 +879,9 @@ abstract class _VideoPageController with Store implements Disposable {
 
   Future<void> _maybeOfflinePrefetch(EpisodeRef next) async {
     try {
-      final episodeNumber = next.sortNumber ?? next.listIndex + 1;
+      // B424: listIndex is already the 1-based next-episode
+      // number; +1 prefetched the episode after next.
+      final episodeNumber = next.sortNumber ?? next.listIndex;
       final existing = downloadRepository.getEpisode(
         bangumiItem.id,
         currentPlugin.name,

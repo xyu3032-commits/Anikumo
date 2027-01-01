@@ -18,6 +18,7 @@ import 'package:anikumo/pages/settings/renderer_settings.dart';
 import 'package:anikumo/pages/settings/settings_page.dart';
 import 'package:anikumo/pages/settings/extras_settings_page.dart';
 import 'package:anikumo/pages/settings/mcp_settings_page.dart';
+import 'package:anikumo/pages/settings/feature_customize_page.dart';
 import 'package:anikumo/pages/settings/anime_feature_repo_page.dart';
 import 'package:anikumo/pages/settings/anime_stats_page.dart';
 import 'package:anikumo/pages/settings/storage_settings.dart';
@@ -96,9 +97,10 @@ final settingsModule = createModule(
             '/extras',
             child: (context, state) => const ExtrasSettingsPage(),
           )
+          ..route('/mcp', child: (context, state) => const McpSettingsPage())
           ..route(
-            '/mcp',
-            child: (context, state) => const McpSettingsPage(),
+            '/customize',
+            child: (context, state) => const FeatureCustomizePage(),
           )
           ..route(
             '/anime-features',
@@ -202,7 +204,9 @@ final settingsModule = createModule(
             // Batch 284 (#33): the scanner can hand over a
             // LAN transfer endpoint to start receiving.
             child: (context, state) => BackupPage(
-              lanEndpoint: state.arguments as LanTransferEndpoint?,
+              lanEndpoint: state.arguments is LanTransferEndpoint
+                  ? state.arguments as LanTransferEndpoint
+                  : null,
             ),
           );
       },

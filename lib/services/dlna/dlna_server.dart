@@ -186,24 +186,24 @@ class DlnaServer {
     try {
       final path = request.uri.path;
       if (path == '/rootDesc.xml') {
-        return _text(
+        return await _text(
           request,
           buildRootDeviceDescription(baseUrl: baseUrl),
           'text/xml; charset="utf-8"',
         );
       }
       if (path == '/ContentDirectory/scpd.xml') {
-        return _text(
+        return await _text(
           request,
           buildContentDirectoryScpd(),
           'text/xml; charset="utf-8"',
         );
       }
       if (path == '/ContentDirectory/control') {
-        return _handleSoap(request);
+        return await _handleSoap(request);
       }
       if (path.startsWith('/media/')) {
-        return _handleMedia(request, path.substring('/media/'.length));
+        return await _handleMedia(request, path.substring('/media/'.length));
       }
       request.response.statusCode = HttpStatus.notFound;
       await request.response.close();

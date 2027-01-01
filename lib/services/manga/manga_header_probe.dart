@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:anikumo/services/manga/manga_engine_extras.dart';
 import 'package:anikumo/services/manga/manga_header_library.dart';
 import 'package:anikumo/services/manga/manga_header_strategies.dart';
+import 'package:anikumo/services/wanshu/wanshu_engine.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_source_headers.dart';
 
@@ -95,10 +96,37 @@ class MangaHeaderProbe {
     }..removeWhere((r) => r.isNotEmpty && !r.startsWith('http'));
     // B419: staged library (B401 tiers + extra UAs /
     // groups / app shapes), capped at 48 real tries.
-    return stagedHeaderCandidates(
+    final staged = stagedHeaderCandidates(
       keep: keep,
       referers: referers.toList(),
     );
+    // B426: WanShu headers.discover candidates go first
+    // (deduped, keep-headers merged); failure = staged only.
+    final discovered = WanShuEngine.discoverHeaders(
+      targetUrl,
+      baseUrl: _rootOf(sourceRoot),
+    )?['candidates'];
+    if (discovered is! List) return staged;
+    final seen = <String>{};
+    final out = <Map<String, String>>[];
+    void add(Map<String, String> combo) {
+      final key = (combo.entries.map((e) => '${e.key}=${e.value}').toList()
+            ..sort())
+          .join('&');
+      if (seen.add(key)) out.add(combo);
+    }
+
+    for (final c in discovered) {
+      if (c is Map && c['headers'] is Map) {
+        add({
+          ...keep,
+          for (final e in (c['headers'] as Map).entries)
+            '${e.key}': '${e.value}',
+        });
+      }
+    }
+    staged.forEach(add);
+    return out.take(48).toList();
   }
 
   /// Probes [targetUrls] in order (first usable image URL

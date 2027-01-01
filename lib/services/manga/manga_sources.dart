@@ -26,7 +26,7 @@ typedef VeneraIndexEntry = ({
   String name,
   String key,
   String version,
-  String fileName
+  String fileName,
 });
 
 /// The source registry. Batch 59: the app ships with NO
@@ -103,8 +103,7 @@ class MangaSources {
   static void _dropHandle(JsBackedMangaSource handle) {
     if (handle is MangaKitMangaSource) {
       unawaited(
-        MangaKitRuntime.instance
-            .removeSource(handle.jsKey, handle.manifestKey),
+        MangaKitRuntime.instance.removeSource(handle.jsKey, handle.manifestKey),
       );
     } else if (handle is JsMangaSource) {
       handle.engine.dispose();
@@ -291,8 +290,7 @@ class MangaSources {
     _allCache = null;
     _bump();
     MangaApi.clearCaches();
-    if (disabled &&
-        GStorage.getSetting(SettingsKeys.mangaActiveSource) == id) {
+    if (disabled && GStorage.getSetting(SettingsKeys.mangaActiveSource) == id) {
       final rest = all();
       await setActive(rest.isEmpty ? '' : rest.first.id);
     }
@@ -337,7 +335,22 @@ class MangaSources {
   }
 
   static MangaSource? byId(String id) {
-    for (final source in all()) {
+    // B422: resolving an EXISTING item's source (detail /
+    // favorites / reader / progress) must not depend on
+    // browse visibility. The local library only joins
+    // all() once its book cache has loaded, so a local
+    // book opened from favorites/history before that
+    // resolved to null -> zero chapters -> the detail
+    // page auto-switched to an online edition and its
+    // captcha dialog popped over the local book. Local
+    // methods ensureLoaded() themselves, so always
+    // resolve it. Disabled (B420) sources likewise stay
+    // resolvable so their favorites still open; browse
+    // surfaces use all(), which still excludes them.
+    if (id == LocalMangaSource.sourceId) {
+      return LocalMangaSource.instance;
+    }
+    for (final source in allIncludingDisabled()) {
       if (source.id == id) return source;
     }
     return null;
@@ -349,7 +362,14 @@ class MangaSources {
   /// instead of crashing).
   static MangaSource? activeOrNull() {
     final found = byId(GStorage.getSetting(SettingsKeys.mangaActiveSource));
-    if (found != null) return found;
+    // B422: byId resolves disabled sources for opening
+    // existing items; the ACTIVE browse source must not
+    // be a disabled one (or the local library).
+    if (found != null &&
+        found.id != LocalMangaSource.sourceId &&
+        !isDisabled(found.id)) {
+      return found;
+    }
     final sources = all();
     return sources.isEmpty ? null : sources.first;
   }
@@ -363,6 +383,9 @@ class MangaSources {
   }
 
   static Future<void> setActive(String id) async {
+    // B425: local/disabled can never be the browse source;
+    // storing them silently overwrote the real active one.
+    if (id == LocalMangaSource.sourceId || isDisabled(id)) return;
     await GStorage.putSetting(SettingsKeys.mangaActiveSource, id);
     _bump();
   }
@@ -463,8 +486,7 @@ class MangaSources {
   /// same validation and storage as a source-store install;
   /// the metadata comes from the code itself. Returns the
   /// extracted metadata so the caller can confirm by name.
-  static Future<({String key, String name, String version})>
-      installCustomJs(
+  static Future<({String key, String name, String version})> installCustomJs(
     String code, {
     String fileName = '',
     String? origin,

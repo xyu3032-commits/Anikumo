@@ -23,6 +23,7 @@ import 'package:anikumo/request/apis/bangumi_api.dart';
 import 'package:anikumo/services/manga/cross_media.dart';
 import 'package:anikumo/services/manga/cross_source_resume.dart';
 import 'package:anikumo/services/manga/local_manga_source.dart';
+import 'package:anikumo/services/manga/js/manga_ui_gateway.dart';
 import 'package:anikumo/services/manga/manga_download_queue.dart';
 import 'package:anikumo/services/manga/manga_downloads.dart';
 import 'package:anikumo/services/manga/manga_search_utils.dart';
@@ -134,6 +135,10 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
       if (!mounted) return;
       Future<void>.delayed(const Duration(milliseconds: 350), () {
         if (!mounted) return;
+        // B422: no online companion rails for a local
+        // book — background source searches (and their
+        // captcha dialogs) have no business on this page.
+        if (_current.source == LocalMangaSource.sourceId) return;
         _loadCrossMedia();
         _loadPairedNovels();
         _loadAuthorWorks();
@@ -164,7 +169,10 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
     });
   }
 
-  Future<void> _loadAuthorWorks() async {
+  Future<void> _loadAuthorWorks() =>
+      MangaUiGateway.runSuppressed(_loadAuthorWorksInner);
+
+  Future<void> _loadAuthorWorksInner() async {
     final author = _current.author.trim();
     if (author.isEmpty) return;
     final source = MangaSources.byId(_current.source);
@@ -188,7 +196,10 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   /// back to searching the first tag name. Best-effort like
   /// the other companion rails: any failure leaves the
   /// section hidden.
-  Future<void> _loadTagRecommendations() async {
+  Future<void> _loadTagRecommendations() =>
+      MangaUiGateway.runSuppressed(_loadTagRecommendationsInner);
+
+  Future<void> _loadTagRecommendationsInner() async {
     if (_tagRecsDone) return;
     final source = MangaSources.byId(_current.source);
     if (source == null) return;
@@ -206,7 +217,9 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
       final matched = matchTagsByName(base.tags, catalogue).take(2);
       for (final tag in matched) {
         try {
-          candidates.addAll(await source.byTag(tag.id, tagName: tag.name, limit: 20));
+          candidates.addAll(
+            await source.byTag(tag.id, tagName: tag.name, limit: 20),
+          );
         } catch (_) {
           // One bad tag must not sink the whole rail.
         }
@@ -377,6 +390,10 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
   /// so a universally-unreadable comic still lands in the
   /// normal empty/error states.
   Future<bool> _tryAutoSwitch() async {
+    // B422: local books never auto-switch to an online
+    // edition (that search popped an online source's
+    // captcha dialog over the local detail page).
+    if (_current.source == LocalMangaSource.sourceId) return false;
     if (_autoSwitchTried) return false;
     _autoSwitchTried = true;
     if (mounted) setState(() => _switchingSource = true);
@@ -466,6 +483,8 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
         title: _current.title,
         coverUrl: _current.coverUrl,
         source: _current.source,
+        headers: _current.headers,
+        coverTransformOf: _current.coverTransformOf,
       ),
     );
     if (!mounted) return;
@@ -1109,8 +1128,7 @@ class _MangaDetailPageState extends State<MangaDetailPage> {
                         style: TextStyle(color: theme.colorScheme.primary),
                       ),
                       trailing: const Icon(AnikumoIcons.expand_more),
-                      onTap: () =>
-                          setState(() => _chapterExpandSteps++),
+                      onTap: () => setState(() => _chapterExpandSteps++),
                     ),
                   if (_pairedAnime.isNotEmpty) ...[
                     const SizedBox(height: 22),

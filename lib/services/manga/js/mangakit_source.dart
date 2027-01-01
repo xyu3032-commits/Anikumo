@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:anikumo/services/wanshu/wanshu_engine.dart';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart'
     show JsBackedMangaSource, MangaAccountSessions, MangaSettingDef;
@@ -837,7 +838,8 @@ List<MangaItem> mapMkComicList(dynamic raw, {required String sourceId}) {
       }
     }
   }
-  return out;
+  final kept = WanShuEngine.dedupeIndices([for (final i in out) i.id]);
+  return kept == null ? out : [for (final i in kept) out[i]];
 }
 
 /// Maps one framework-normalized chapter to a [MangaChapter]

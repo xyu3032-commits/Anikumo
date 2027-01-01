@@ -7,6 +7,7 @@ import '../../bean/widget/anikumo_icons.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import '../../models/novel_item.dart';
 import '../../services/novel/local_books.dart';
+import '../../services/novel/novel_library.dart';
 
 /// Batch 158: the local bookshelf (feature repository's
 /// 本地书籍）. Import EPUB / TXT files, open them through
@@ -53,7 +54,7 @@ class _NovelLocalPageState extends State<NovelLocalPage> {
       allowMultiple: true,
       withData: true,
     );
-    if (result == null || result.files.isEmpty) return;
+    if (result == null || result.files.isEmpty || !mounted) return;
     setState(() => _importing = true);
     var added = 0;
     var duplicates = 0;
@@ -124,6 +125,9 @@ class _NovelLocalPageState extends State<NovelLocalPage> {
     );
     if (ok != true) return;
     await LocalBookStore.remove(book.id);
+    await NovelLibraryStore.removeBookRecords(
+      'local_books::local://book/${book.id}',
+    );
     await _reload();
   }
 
@@ -152,13 +156,16 @@ class _NovelLocalPageState extends State<NovelLocalPage> {
                   Text(
                     S.t('导入 EPUB / TXT 文件后，就能离线阅读'),
                     style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.outline,
-                        ),
+                      color: Theme.of(context).colorScheme.outline,
+                    ),
                   ),
                   const SizedBox(height: 16),
                   FilledButton.icon(
                     onPressed: _importing ? null : _import,
-                    icon: const Icon(AnikumoIcons.upload_file_outlined, size: 18),
+                    icon: const Icon(
+                      AnikumoIcons.upload_file_outlined,
+                      size: 18,
+                    ),
                     label: Text(S.t('导入书籍')),
                   ),
                 ],
@@ -190,10 +197,8 @@ class _NovelLocalPageState extends State<NovelLocalPage> {
                   ),
                   onTap: item == null
                       ? null
-                      : () => context.pushNamed(
-                            '/novel/detail',
-                            arguments: item,
-                          ),
+                      : () =>
+                            context.pushNamed('/novel/detail', arguments: item),
                 );
               },
             ),

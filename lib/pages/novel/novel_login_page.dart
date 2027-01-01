@@ -47,6 +47,7 @@ class _NovelLoginPageState extends State<NovelLoginPage> {
   PlatformInAppWebViewWidget? _webView;
   String? _webViewUrl;
   bool _saving = false;
+  bool _cookieClearFailed = false;
 
   /// Batch 169: the declared form rows, the values in
   /// force, and a browse target a button action asked for.
@@ -230,6 +231,7 @@ class _NovelLoginPageState extends State<NovelLoginPage> {
   }
 
   Future<void> _clearLogin() async {
+    _cookieClearFailed = false;
     final source = NovelSources.byId(widget.sourceId);
     if (source == null) return;
     await NovelLoginInfo.clear(widget.sourceId);
@@ -240,11 +242,18 @@ class _NovelLoginPageState extends State<NovelLoginPage> {
         if (url.isEmpty) continue;
         await manager.deleteCookies(url: WebUri(url));
       }
-    } catch (_) {}
+    } catch (_) {
+      _cookieClearFailed = true;
+    }
     await MoyuanHost.instance
         .clearSourceLogin(widget.sourceId, _jarHosts);
     if (mounted) {
-      AnikumoDialog.showToast(message: S.t('已清除这个源的登录状态'));
+      // B424: do not claim success when cookie deletion failed.
+      AnikumoDialog.showToast(
+        message: S.t(
+          _cookieClearFailed ? '操作失败' : '已清除这个源的登录状态',
+        ),
+      );
     }
   }
 

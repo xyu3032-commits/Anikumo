@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../models/novel_item.dart';
+import '../../utils/path_guard.dart';
 import 'novel_api.dart';
 
 /// One downloaded novel chapter (batch 31: the novel zone
@@ -102,24 +103,81 @@ class NovelDownloadStore {
     return File('${base.path}/index.json');
   }
 
-  static Future<List<NovelDownloadEntry>> loadIndex() async {
+  // B424: serialized index read-modify-write + atomic save +
+  // corrupt-index refusal (manga side B367 pattern). Before:
+  // concurrent chapter downloads overwrote each other, a
+  // corrupt index was swallowed as [] then overwritten
+  // (wiping every record), and the first-ever download
+  // crashed adding to the const [] loadIndex returned.
+  static Future<void> _indexChain = Future.value();
+  static bool _indexUnreadable = false;
+
+  static Future<T> _serializedIndex<T>(Future<T> Function() op) {
+    final result = _indexChain.then((_) => op());
+    _indexChain = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  static Future<List<NovelDownloadEntry>> loadIndex() =>
+      _serializedIndex(_loadIndexUnlocked);
+
+  static Future<List<NovelDownloadEntry>> _loadIndexUnlocked() async {
+    final file = await _indexFile();
+    if (!await file.exists()) return [];
     try {
-      final file = await _indexFile();
-      if (!await file.exists()) return const [];
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! List) return const [];
+      if (decoded is! List) throw const FormatException('index not list');
+      _indexUnreadable = false;
       return [
         for (final entry in decoded)
           if (entry is Map) ?NovelDownloadEntry.fromJson(entry),
       ];
     } catch (_) {
-      return const [];
+      // Try the last-known-good backup before giving up.
+      try {
+        final bak = File('${file.path}.bak');
+        final decoded = jsonDecode(await bak.readAsString());
+        if (decoded is List) {
+          _indexUnreadable = false;
+          return [
+            for (final entry in decoded)
+              if (entry is Map) ?NovelDownloadEntry.fromJson(entry),
+          ];
+        }
+      } catch (_) {}
+      _indexUnreadable = true;
+      return [];
     }
   }
 
-  static Future<void> _saveIndex(List<NovelDownloadEntry> entries) async {
+  static Future<void> _saveIndexUnlocked(
+    List<NovelDownloadEntry> entries,
+  ) async {
+    if (_indexUnreadable) {
+      throw StateError(
+        'novel download index is unreadable; refusing to overwrite it',
+      );
+    }
     final file = await _indexFile();
-    await file.writeAsString(jsonEncode([for (final e in entries) e.toJson()]));
+    final encoded = jsonEncode([for (final e in entries) e.toJson()]);
+    await atomicWriteString(file, encoded);
+    try {
+      await atomicWriteString(File('${file.path}.bak'), encoded);
+    } catch (_) {}
+  }
+
+  static Future<void> _upsertIndexEntry(
+    String key,
+    NovelDownloadEntry? entry,
+  ) {
+    return _serializedIndex(() async {
+      final current = await _loadIndexUnlocked();
+      await _saveIndexUnlocked([
+        for (final e in current)
+          if (e.key != key) e,
+        ?entry,
+      ]);
+    });
   }
 
   static String keyFor(NovelItem item, NovelChapter chapter) =>
@@ -231,10 +289,7 @@ class NovelDownloadStore {
     } catch (_) {
       return null;
     }
-    final entries = await loadIndex();
-    entries.removeWhere((e) => e.key == entry.key);
-    entries.add(entry);
-    await _saveIndex(entries);
+    await _upsertIndexEntry(entry.key, entry);
     return entry;
   }
 
@@ -277,9 +332,7 @@ class NovelDownloadStore {
   static Future<void> remove(NovelDownloadEntry entry) async {
     final dir = await chapterDir(entry);
     if (await dir.exists()) await dir.delete(recursive: true);
-    final entries = await loadIndex();
-    entries.removeWhere((e) => e.key == entry.key);
-    await _saveIndex(entries);
+    await _upsertIndexEntry(entry.key, null);
   }
 
   static Future<void> clearAll() async {

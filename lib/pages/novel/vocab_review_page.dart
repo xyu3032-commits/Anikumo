@@ -36,7 +36,15 @@ class _VocabReviewPageState extends State<VocabReviewPage> {
     setState(() => _busy = true);
     try {
       await VocabSrs.grade(_queue.first.dedupeKey, grade);
-    } catch (_) {}
+    } catch (_) {
+      // B424: do not advance/count a grade that never saved.
+      if (!mounted) return;
+      setState(() => _busy = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(S.t('操作失败'))));
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _queue = _queue.sublist(1);

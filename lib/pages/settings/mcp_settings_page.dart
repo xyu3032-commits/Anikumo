@@ -7,6 +7,7 @@ import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/mcp/mcp_server.dart';
 import 'package:anikumo/services/mcp/mcp_tools.dart';
 import 'package:anikumo/services/storage/storage.dart';
+import 'package:anikumo/services/wanshu/wanshu_engine.dart';
 
 /// B420: MCP server settings — switch (default off),
 /// connection info (LAN address + port + token) for an
@@ -79,6 +80,18 @@ class _McpSettingsPageState extends State<McpSettingsPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          SwitchListTile(
+            title: Text(S.t('万枢引擎')),
+            subtitle: Text(S.f(
+              '数据归一、弹幕、请求头寻找、诊断与历史合并走万枢闭源 SDK（{}）；关闭或库缺失时回退内置实现。',
+              [WanShuEngine.available ? WanShuEngine.version : S.t('未加载')],
+            )),
+            value: GStorage.getSetting(SettingsKeys.wanshuEnabled),
+            onChanged: (v) async {
+              await GStorage.putSetting(SettingsKeys.wanshuEnabled, v);
+              if (mounted) setState(() {});
+            },
+          ),
           SwitchListTile(
             title: Text(S.t('启用 MCP 服务')),
             subtitle: Text(

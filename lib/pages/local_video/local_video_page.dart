@@ -58,7 +58,10 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
   Future<void> _toggleWall() async {
     setState(() => _posterWall = !_posterWall);
     try {
-      await GStorage.putSetting(SettingsKeys.localPosterWallEnabled, _posterWall);
+      await GStorage.putSetting(
+        SettingsKeys.localPosterWallEnabled,
+        _posterWall,
+      );
     } catch (_) {
       /* Keep the in-session selection. */
     }
@@ -73,7 +76,6 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     if (mounted) setState(() {});
   }
 
-
   /// B391 (#11): fill/clear the custom scrape source.
   Future<void> _editScrapeSource() async {
     final controller = TextEditingController(text: CustomPosterSource.url);
@@ -87,33 +89,35 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
         child: Builder(
           builder: (dialogContext) => AlertDialog(
             backgroundColor: ImmersivePalette.background,
-        title: Text(S.t('自填刮削源')),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: controller,
-              decoration: InputDecoration(
-                hintText: 'https://example.com/search?q={query}',
+            title: Text(S.t('自填刮削源')),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: controller,
+                  decoration: InputDecoration(
+                    hintText: 'https://example.com/search?q={query}',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  S.t(
+                    '地址返回 JSON 列表（title/poster/year/summary），{query} 会替换为作品名；不接受带账号密码的地址，留空清除。',
+                  ),
+                  style: Theme.of(dialogContext).textTheme.bodySmall,
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: Text(S.t('取消')),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              S.t('地址返回 JSON 列表（title/poster/year/summary），{query} 会替换为作品名；不接受带账号密码的地址，留空清除。'),
-              style: Theme.of(dialogContext).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(S.t('取消')),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text),
-            child: Text(S.t('保存')),
-          ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.of(dialogContext).pop(controller.text),
+                child: Text(S.t('保存')),
+              ),
             ],
           ),
         ),
@@ -123,9 +127,7 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     if (result == null || !mounted) return;
     final ok = await CustomPosterSource.saveUrl(result);
     if (!mounted) return;
-    AnikumoDialog.showToast(
-      message: ok ? S.t('刮削源已保存') : S.t('地址无效，未保存'),
-    );
+    AnikumoDialog.showToast(message: ok ? S.t('刮削源已保存') : S.t('地址无效，未保存'));
     if (ok) setState(() {});
   }
 
@@ -202,9 +204,7 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     }
     if (!mounted) return;
     if (proposals.isEmpty) {
-      AnikumoDialog.showToast(
-        message: S.f('未找到可确认的匹配（{} 组未匹配）', [failed]),
-      );
+      AnikumoDialog.showToast(message: S.f('未找到可确认的匹配（{} 组未匹配）', [failed]));
       return;
     }
     final selected = {for (final p in proposals) p.$1.key};
@@ -300,8 +300,19 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
         AnikumoDialog.showToast(message: S.t('未能获取文件路径，无法导入'));
         return;
       }
-      _store.addImported(paths);
+      final added = _store.addImported(paths);
       await _reload();
+      // B425: silent no-op imports (duplicate / non-video)
+      // and picker cache copies are called out, not hidden.
+      if (added == 0) {
+        AnikumoDialog.showToast(message: S.t('没有新增视频，可能已导入或格式不支持'));
+      } else if (paths.any((e) => e.contains('/cache/file_picker/'))) {
+        AnikumoDialog.showToast(
+          message: S.f('已导入 {} 个视频（系统副本，清理缓存后可能失效）', [added]),
+        );
+      } else {
+        AnikumoDialog.showToast(message: S.f('已导入 {} 个视频', [added]));
+      }
     } catch (e) {
       AnikumoLogger().w('LocalVideo: import failed', error: e);
       AnikumoDialog.showToast(message: S.t('导入失败，请重试'));
@@ -314,6 +325,14 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
       if (folder == null) return;
       _store.addFolder(folder);
       await _reload();
+      // B425: a folder that scans to zero is usually a
+      // permission problem, not an empty folder — say so.
+      final fromFolder = _entries
+          .where((e) => e.path.startsWith(folder))
+          .length;
+      if (fromFolder == 0) {
+        AnikumoDialog.showToast(message: S.t('该文件夹未扫到视频，可能无读取权限或没有支持的格式'));
+      }
     } catch (e) {
       AnikumoLogger().w('LocalVideo: add folder failed', error: e);
       AnikumoDialog.showToast(message: S.t('添加文件夹失败，请重试'));
@@ -330,7 +349,7 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     await _reload();
   }
 
-  void _play(LocalVideoEntry entry) {
+  Future<void> _play(LocalVideoEntry entry) async {
     if (entry.missing) {
       AnikumoDialog.showToast(message: S.t('文件已失效，可能已被删除或移动'));
       return;
@@ -338,7 +357,7 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
     final playable = _entries.where((e) => !e.missing).toList();
     final startIndex = playable.indexWhere((e) => e.path == entry.path);
     if (startIndex < 0) return;
-    context.pushNamed(
+    await context.pushNamed(
       '/video/',
       arguments: buildLocalVideoArgs(
         entries: playable,
@@ -347,6 +366,8 @@ class _LocalVideoPageState extends State<LocalVideoPage> {
         libraryTitle: S.t('本地视频'),
       ),
     );
+    // B425: progress/duration snapshot refresh on return.
+    if (mounted) await _reload();
   }
 
   @override

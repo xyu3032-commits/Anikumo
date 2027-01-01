@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:anikumo/services/wanshu/wanshu_engine.dart';
 import 'package:anikumo/utils/danmaku.dart';
 
 class DanmakuEntry {
@@ -58,9 +59,33 @@ class DanmakuEntry {
   /// Parses a raw comment list, skipping malformed entries.
   static List<DanmakuEntry> listFromJson(Object? raw) {
     if (raw is! List) return const [];
-    return [
+    final parsed = [
       for (final item in raw) ?tryFromJson(item),
     ];
+    // B426: WanShu danmaku.normalize sorts/dedupes; any
+    // failure keeps the Dart-parsed order untouched.
+    final normalized = WanShuEngine.normalizeDanmaku([
+      for (final e in parsed)
+        {'time': e.time, 'text': e.message, 'type': e.type},
+    ]);
+    final items = normalized?['items'];
+    if (items is List && items.length == parsed.length) {
+      final byKey = <String, List<DanmakuEntry>>{};
+      for (final e in parsed) {
+        byKey.putIfAbsent('${e.time}|${e.message}', () => []).add(e);
+      }
+      final out = <DanmakuEntry>[];
+      for (final item in items) {
+        if (item is! Map) return parsed;
+        final ms = (item['timeMs'] as num?)?.toDouble();
+        if (ms == null) return parsed;
+        final bucket = byKey['${ms / 1000}|${item['text']}'];
+        if (bucket == null || bucket.isEmpty) return parsed;
+        out.add(bucket.removeAt(0));
+      }
+      return out;
+    }
+    return parsed;
   }
 
   /// 序列化为 JSON 格式 (与 fromJson 格式一致)

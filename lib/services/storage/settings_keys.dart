@@ -1439,6 +1439,24 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B425: feature customization layout JSON (per-surface
+  /// order + hidden ids for nav / settings / My entries).
+  static const featureLayoutJson = SettingKey<String>(
+    'featureLayoutJson',
+    '',
+    group: SettingGroup.interface,
+  );
+
+  /// B426: WanShu （万枢） data-layer engine switch. On =
+  /// normalization/merge/diagnosis go through the closed
+  /// SDK when present; off or missing library = original
+  /// Dart implementation.
+  static const wanshuEnabled = SettingKey<bool>(
+    'wanshuEnabled',
+    true,
+    group: SettingGroup.misc,
+  );
+
   /// B420: plugin-style source enable/disable (JSON list of
   /// disabled source ids; disabled sources stay installed).
   static const mangaDisabledSourceIds = SettingKey<String>(
@@ -4997,6 +5015,8 @@ class SettingsKeys {
     mcpEnabled,
     mcpToken,
     mcpPort,
+    featureLayoutJson,
+    wanshuEnabled,
     mangaDisabledSourceIds,
     mangaAiAdaptLastJson,
     mangaTapToTurn,

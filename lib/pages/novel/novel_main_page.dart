@@ -328,13 +328,13 @@ class _NovelHomeTabState extends State<NovelHomeTab> {
     final progress = PrivacyGate.guestMode
         ? const <NovelProgress>[]
         : NovelLibraryStore.loadProgressList()
-            .where((e) => !hidden('novel:${e.item.storageKey}'))
-            .toList();
+              .where((e) => !hidden('novel:${e.item.storageKey}'))
+              .toList();
     final favorites = PrivacyGate.guestMode
         ? const <NovelItem>[]
         : NovelLibraryStore.loadFavorites()
-            .where((n) => !hidden('novel:${n.storageKey}'))
-            .toList();
+              .where((n) => !hidden('novel:${n.storageKey}'))
+              .toList();
     final sources = NovelSources.all();
     return SafeArea(
       bottom: false,
@@ -960,12 +960,15 @@ class _NovelFavoritesTabState extends State<NovelFavoritesTab> {
     super.initState();
     PrivacySpace.revision.addListener(_refresh);
     PrivacyGate.guestRevision.addListener(_refresh);
+    // B425: favorite toggles in detail must reflect here.
+    NovelLibraryStore.revision.addListener(_refresh);
   }
 
   @override
   void dispose() {
     PrivacySpace.revision.removeListener(_refresh);
     PrivacyGate.guestRevision.removeListener(_refresh);
+    NovelLibraryStore.revision.removeListener(_refresh);
     super.dispose();
   }
 
@@ -1027,9 +1030,7 @@ class _NovelFavoritesTabState extends State<NovelFavoritesTab> {
     // B375: hidden novels out of both shelf and history;
     // guest mode hides the whole tab content.
     if (PrivacyGate.guestMode) {
-      return SafeArea(
-        child: Center(child: Text(S.t('访客模式下收藏已隐藏'))),
-      );
+      return SafeArea(child: Center(child: Text(S.t('访客模式下收藏已隐藏'))));
     }
     final hidden = PrivacySpace.hiddenChecker();
     final favorites = NovelLibraryStore.loadFavorites()
@@ -1148,9 +1149,7 @@ class _NovelSettingsTabState extends State<NovelSettingsTab> {
               S.t('收藏小说有新章节时写入通知中心'),
               style: theme.textTheme.bodySmall,
             ),
-            value: GStorage.getSetting(
-              SettingsKeys.novelUpdateAlertEnabled,
-            ),
+            value: GStorage.getSetting(SettingsKeys.novelUpdateAlertEnabled),
             onChanged: (value) async {
               await GStorage.putSetting(
                 SettingsKeys.novelUpdateAlertEnabled,

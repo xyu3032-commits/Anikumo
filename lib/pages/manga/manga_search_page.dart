@@ -360,6 +360,7 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
         _showHidden = false;
         _mangaPage = 1;
         _mangaHasMore = false;
+        _loadingMore = false;
       }
       if (wantAnime && !_fetchedZones.contains(CrossSearchMode.anime)) {
         _animeLoading = true;
@@ -609,14 +610,21 @@ class _MangaSearchPageState extends State<MangaSearchPage> with RouteAware {
         page: nextPage,
       );
     } catch (_) {
-      if (!mounted || generation != _generation) return;
+      if (!mounted) return;
+      // B424: a newer search superseded this page fetch;
+      // still release the flag or pagination dies for the
+      // page's lifetime.
       setState(() {
         _loadingMore = false;
-        _mangaHasMore = false;
+        if (generation == _generation) _mangaHasMore = false;
       });
       return;
     }
-    if (!mounted || generation != _generation) return;
+    if (!mounted) return;
+    if (generation != _generation) {
+      setState(() => _loadingMore = false);
+      return;
+    }
     setState(() {
       _mangaPage = nextPage;
       _mangaHasMore = results.length >= _pageSize;

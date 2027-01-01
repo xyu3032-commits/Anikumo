@@ -14,6 +14,7 @@ import 'package:anikumo/pages/manga/manga_source_update_prompt.dart';
 import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/local_manga_source.dart';
+import 'package:anikumo/services/manga/manga_api.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/manga/manga_engine_extras.dart';
 import 'package:anikumo/utils/constants.dart';
@@ -64,12 +65,15 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       allowedExtensions: const ['cbz', 'zip'],
     );
     final path = result?.files.single.path;
-    if (path == null) return;
+    if (path == null || !mounted) return;
     setState(() => _importing = true);
     try {
       final book = await LocalMangaLibrary.importArchive(path);
+      MangaApi.clearCaches();
       MangaSources.notifyRegistryChanged();
-      AnikumoDialog.showToast(message: S.f('已导入《{}》（{} 页）', [book.title, book.pages]));
+      AnikumoDialog.showToast(
+        message: S.f('已导入《{}》（{} 页）', [book.title, book.pages]),
+      );
     } on FormatException catch (e) {
       AnikumoDialog.showToast(message: e.message);
     } catch (_) {
@@ -84,7 +88,9 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(S.t('删除本地漫画')),
-        content: Text(S.f('确定要删除《{}》吗？本地文件会被删掉；收藏与进度会保留，但无法再打开这本书。', [book.title])),
+        content: Text(
+          S.f('确定要删除《{}》吗？本地文件会被删掉；收藏与进度会保留，但无法再打开这本书。', [book.title]),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -99,6 +105,7 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
     );
     if (confirmed != true) return;
     await LocalMangaLibrary.deleteBook(book.id);
+    MangaApi.clearCaches();
     MangaSources.notifyRegistryChanged();
     AnikumoDialog.showToast(message: S.f('已删除《{}》', [book.title]));
     if (mounted) setState(() {});
@@ -121,9 +128,7 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
           final count = gapLoadPluginManifest(code);
           if (count > 0) {
             if (!mounted) return;
-            AnikumoDialog.showToast(
-              message: S.f('已加载 {} 个引擎插件', [count]),
-            );
+            AnikumoDialog.showToast(message: S.f('已加载 {} 个引擎插件', [count]));
             setState(() {});
             return;
           }
@@ -134,9 +139,7 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       // only be imported by URL. Say so instead of failing
       // with the single-source parser's error.
       if (MangaSources.parseVeneraIndex(code) != null) {
-        throw FormatException(
-          S.t('这是源索引文件（内含多个源的链接），请改用「从 URL 导入」粘贴它的链接导入'),
-        );
+        throw FormatException(S.t('这是源索引文件（内含多个源的链接），请改用「从 URL 导入」粘贴它的链接导入'));
       }
       // Batch 67: the payload may be a Legado book-source
       // pack (its manga entries are type-2 sources) rather
@@ -148,9 +151,9 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
         AnikumoDialog.showToast(
           message: pack.added > 0
               ? S.f('已导入 {} 个书源', [pack.added]) +
-                  (pack.mangaCount > 0
-                      ? S.t('，已可在本区使用')
-                      : S.t('（不含漫画类，可在小说区使用）'))
+                    (pack.mangaCount > 0
+                        ? S.t('，已可在本区使用')
+                        : S.t('（不含漫画类，可在小说区使用）'))
               : S.t('没有新的书源（都已存在）'),
         );
         setState(() {});
@@ -162,7 +165,9 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
         origin: origin,
       );
       if (!mounted) return;
-      AnikumoDialog.showToast(message: S.f('已导入源「{}」v{}', [meta.name, meta.version]));
+      AnikumoDialog.showToast(
+        message: S.f('已导入源「{}」v{}', [meta.name, meta.version]),
+      );
       setState(() {});
     } on FormatException catch (e) {
       if (!mounted) return;
@@ -174,7 +179,6 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       if (mounted) setState(() => _importing = false);
     }
   }
-
 
   /// B402: export installed JS sources as JSON (cookies /
   /// tokens stripped by the logic layer), copyable text.
@@ -358,36 +362,39 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
     var failed = 0;
     for (var start = 0; start < entries.length; start += 4) {
       final chunk = entries.skip(start).take(4).toList();
-      await Future.wait(chunk.map((entry) async {
-        try {
-          final fileUrl = base.resolve(entry.fileName).toString();
-          final response = await Dio().get<String>(
-            fileUrl,
-            options: Options(
-              responseType: ResponseType.plain,
-              connectTimeout: const Duration(seconds: 15),
-              receiveTimeout: const Duration(seconds: 30),
-            ),
-          );
-          final code = response.data ?? '';
-          if (code.trim().isEmpty) {
-            throw FormatException(S.t('下载到的文件是空的'));
+      await Future.wait(
+        chunk.map((entry) async {
+          try {
+            final fileUrl = base.resolve(entry.fileName).toString();
+            final response = await Dio().get<String>(
+              fileUrl,
+              options: Options(
+                responseType: ResponseType.plain,
+                connectTimeout: const Duration(seconds: 15),
+                receiveTimeout: const Duration(seconds: 30),
+              ),
+            );
+            final code = response.data ?? '';
+            if (code.trim().isEmpty) {
+              throw FormatException(S.t('下载到的文件是空的'));
+            }
+            await MangaSources.installCustomJs(
+              code,
+              fileName: entry.fileName.split('/').last,
+              origin: fileUrl,
+            );
+            installed++;
+          } catch (_) {
+            failed++;
           }
-          await MangaSources.installCustomJs(
-            code,
-            fileName: entry.fileName.split('/').last,
-            origin: fileUrl,
-          );
-          installed++;
-        } catch (_) {
-          failed++;
-        }
-      }));
+        }),
+      );
     }
     if (!mounted) return;
     setState(() {});
     AnikumoDialog.showToast(
-      message: S.f('已从索引导入 {} 个漫画源', [installed]) +
+      message:
+          S.f('已从索引导入 {} 个漫画源', [installed]) +
           (failed > 0 ? S.f('，{} 个导入失败', [failed]) : ''),
     );
   }
@@ -405,9 +412,7 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       if (!mounted) return;
       setState(() => _importing = false);
       if (candidates.isEmpty) {
-        AnikumoDialog.showToast(
-          message: S.t('这个仓库目录里没有 .js 漫画源文件'),
-        );
+        AnikumoDialog.showToast(message: S.t('这个仓库目录里没有 .js 漫画源文件'));
         return;
       }
       final picked = await showGithubFilePicker(
@@ -446,7 +451,8 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       if (!mounted) return;
       setState(() {});
       AnikumoDialog.showToast(
-        message: S.f('已导入 {} 个漫画源', [installed]) +
+        message:
+            S.f('已导入 {} 个漫画源', [installed]) +
             (failed > 0 ? S.f('，{} 个文件导入失败', [failed]) : ''),
       );
     } catch (e) {
@@ -480,8 +486,7 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
             child: Text(S.t('取消')),
           ),
           FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text),
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
             child: Text(S.t('导入')),
           ),
         ],
@@ -564,7 +569,9 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(S.t('删除来源')),
-        content: Text(S.f('确定要删除选中的 {} 个源吗？收藏与进度会保留，但无法再打开这些源的内容。', [ids.length])),
+        content: Text(
+          S.f('确定要删除选中的 {} 个源吗？收藏与进度会保留，但无法再打开这些源的内容。', [ids.length]),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -592,7 +599,9 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(S.t('全部删除')),
-        content: Text(S.f('确定要删除全部 {} 个已导入源吗？收藏与进度会保留，但无法再打开这些源的内容。', [ids.length])),
+        content: Text(
+          S.f('确定要删除全部 {} 个已导入源吗？收藏与进度会保留，但无法再打开这些源的内容。', [ids.length]),
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
@@ -645,8 +654,9 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
     // B420 plugin-style management: disabled sources stay
     // listed here (with an enable switch) even though they
     // leave every browse surface.
-    final sources =
-        MangaSources.sortForDisplay(MangaSources.allIncludingDisabled());
+    final sources = MangaSources.sortForDisplay(
+      MangaSources.allIncludingDisabled(),
+    );
     // Batch 62: was MangaSources.active() — with zero
     // sources installed that throws inside build(), which
     // in release mode is the pure-grey screen users hit on
@@ -662,12 +672,15 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
     final effectiveSelected = _selected.intersection(deletableIds);
     return Scaffold(
       appBar: AppBar(
-        title: Text(_selecting ? S.f('已选 {} 个', [effectiveSelected.length]) : S.t('漫画源管理')),
+        title: Text(
+          _selecting
+              ? S.f('已选 {} 个', [effectiveSelected.length])
+              : S.t('漫画源管理'),
+        ),
         actions: [
           if (_selecting) ...[
             TextButton(
-              onPressed: () =>
-                  setState(() => _selected.addAll(deletableIds)),
+              onPressed: () => setState(() => _selected.addAll(deletableIds)),
               child: Text(S.t('全选')),
             ),
             TextButton(
@@ -732,8 +745,7 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
           ),
           for (final source in sources) ...[
             ListTile(
-              leading: _selecting &&
-                      source.id != LocalMangaSource.sourceId
+              leading: _selecting && source.id != LocalMangaSource.sourceId
                   ? Checkbox(
                       value: _selected.contains(source.id),
                       onChanged: (_) => _toggleSelected(source.id),
@@ -779,72 +791,77 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
               trailing: _selecting
                   ? null
                   : Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (source.id != LocalMangaSource.sourceId)
-                    Switch(
-                      value: !MangaSources.isDisabled(source.id),
-                      onChanged: (enabled) async {
-                        await MangaSources.setDisabled(source.id, !enabled);
-                        if (mounted) setState(() {});
-                      },
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (source.id != LocalMangaSource.sourceId)
+                          Switch(
+                            value: !MangaSources.isDisabled(source.id),
+                            onChanged: (enabled) async {
+                              await MangaSources.setDisabled(
+                                source.id,
+                                !enabled,
+                              );
+                              if (mounted) setState(() {});
+                            },
+                          ),
+                        if (source is JsBackedMangaSource)
+                          IconButton(
+                            tooltip: S.t('源账号登录'),
+                            icon: const Icon(
+                              AnikumoIcons.account_circle_outlined,
+                            ),
+                            onPressed: () => context.pushNamed(
+                              '/manga/login',
+                              arguments: source.id,
+                            ),
+                          ),
+                        if (source is JsBackedMangaSource)
+                          IconButton(
+                            tooltip: S.t('源站网页登录'),
+                            icon: const Icon(AnikumoIcons.language_rounded),
+                            onPressed: () => context.pushNamed(
+                              '/manga/web-login',
+                              arguments: source.id,
+                            ),
+                          ),
+                        IconButton(
+                          tooltip: MangaSources.isPinned(source.id)
+                              ? S.t('取消置顶')
+                              : S.t('置顶这个源'),
+                          icon: Icon(
+                            MangaSources.isPinned(source.id)
+                                ? AnikumoIcons.push_pin
+                                : AnikumoIcons.push_pin_outlined,
+                            color: MangaSources.isPinned(source.id)
+                                ? theme.colorScheme.primary
+                                : null,
+                          ),
+                          onPressed: () async {
+                            await MangaSources.togglePin(source.id);
+                            if (mounted) setState(() {});
+                          },
+                        ),
+                        if (source.id == activeId)
+                          Chip(label: Text(S.t('使用中')))
+                        else if (source.id != LocalMangaSource.sourceId)
+                          IconButton(
+                            icon: const Icon(AnikumoIcons.delete_outline),
+                            tooltip: S.t('删除'),
+                            onPressed: () => _remove(source.id, source.name),
+                          ),
+                        if (source is JsBackedMangaSource)
+                          Icon(
+                            _expandedId == source.id
+                                ? AnikumoIcons.expand_less_rounded
+                                : AnikumoIcons.expand_more,
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                      ],
                     ),
-                  if (source is JsBackedMangaSource)
-                    IconButton(
-                      tooltip: S.t('源账号登录'),
-                      icon: const Icon(AnikumoIcons.account_circle_outlined),
-                      onPressed: () => context.pushNamed(
-                        '/manga/login',
-                        arguments: source.id,
-                      ),
-                    ),
-                  if (source is JsBackedMangaSource)
-                    IconButton(
-                      tooltip: S.t('源站网页登录'),
-                      icon: const Icon(AnikumoIcons.language_rounded),
-                      onPressed: () => context.pushNamed(
-                        '/manga/web-login',
-                        arguments: source.id,
-                      ),
-                    ),
-                  IconButton(
-                    tooltip: MangaSources.isPinned(source.id)
-                        ? S.t('取消置顶')
-                        : S.t('置顶这个源'),
-                    icon: Icon(
-                      MangaSources.isPinned(source.id)
-                          ? AnikumoIcons.push_pin
-                          : AnikumoIcons.push_pin_outlined,
-                      color: MangaSources.isPinned(source.id)
-                          ? theme.colorScheme.primary
-                          : null,
-                    ),
-                    onPressed: () async {
-                      await MangaSources.togglePin(source.id);
-                      if (mounted) setState(() {});
-                    },
-                  ),
-                  if (source.id == activeId)
-                    Chip(label: Text(S.t('使用中')))
-                  else if (source.id != LocalMangaSource.sourceId)
-                    IconButton(
-                      icon: const Icon(AnikumoIcons.delete_outline),
-                      tooltip: S.t('删除'),
-                      onPressed: () => _remove(source.id, source.name),
-                    ),
-                  if (source is JsBackedMangaSource)
-                    Icon(
-                      _expandedId == source.id
-                          ? AnikumoIcons.expand_less_rounded
-                          : AnikumoIcons.expand_more,
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                ],
-              ),
               onTap: _selecting
                   ? (source.id == LocalMangaSource.sourceId
-                      ? null
-                      : () => _toggleSelected(source.id))
+                        ? null
+                        : () => _toggleSelected(source.id))
                   : () {
                       // Batch 191: tapping a JS source
                       // expands its settings panel in
@@ -929,7 +946,11 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
                 height: 56,
                 radius: 6,
               ),
-              title: Text(book.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: Text(
+                book.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
               subtitle: Text(S.f('{} 页', [book.pages])),
               trailing: IconButton(
                 icon: const Icon(AnikumoIcons.delete_outline),

@@ -22,6 +22,10 @@ class VideoFullscreenController {
   void attach(ModalRoute<dynamic> route) {
     assert(_route == null || identical(_route, route));
     _route = route;
+    // B424: re-attach after mini-player restore must revive
+    // fullscreen; close() left _closeFuture set forever and
+    // every later setFullscreen returned the stale future.
+    _closeFuture = null;
   }
 
   Future<void> toggle() => setFullscreen(!isFullscreen);

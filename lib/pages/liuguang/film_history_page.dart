@@ -68,7 +68,6 @@ class FilmHistoryList extends StatefulWidget {
 }
 
 class FilmHistoryListState extends State<FilmHistoryList> {
-  List<PlaybackHistory> _allRows = [];
   List<PlaybackHistory> _titles = [];
   bool _loading = true;
   String? _error;
@@ -106,7 +105,6 @@ class FilmHistoryListState extends State<FilmHistoryList> {
           ? const <PlaybackHistory>[]
           : rows.where((r) => !hidden('film:${r.mediaId}')).toList();
       setState(() {
-        _allRows = visible;
         _titles = groupFilmHistory(visible);
         _loading = false;
       });
@@ -121,7 +119,10 @@ class FilmHistoryListState extends State<FilmHistoryList> {
 
   Future<void> _deleteTitle(PlaybackHistory row) async {
     final engine = await VideoEngineService.instance.engine();
-    for (final r in _allRows.where((r) => r.mediaId == row.mediaId)) {
+    // B424: _allRows is capped at 300; delete from the full
+    // table or older episode rows resurrect the title.
+    final all = await engine.history.list(limit: 1 << 30);
+    for (final r in all.where((r) => r.mediaId == row.mediaId)) {
       await engine.history.remove(r.mediaId, episodeId: r.episodeId);
     }
     if (mounted) _load();

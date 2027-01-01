@@ -76,6 +76,11 @@ class _NovelDetailPageState extends State<NovelDetailPage> {
   }
 
   Future<bool> _tryAutoSwitch() async {
+    // B425: a local book must never silently become a
+    // same-title network edition.
+    if (_item.source == 'local_books' || _item.bookUrl.startsWith('local://')) {
+      return false;
+    }
     if (_autoSwitchTried) return false;
     _autoSwitchTried = true;
     if (mounted) setState(() => _switchingSource = true);

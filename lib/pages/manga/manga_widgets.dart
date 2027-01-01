@@ -98,6 +98,21 @@ class MangaCover extends StatelessWidget {
                 color: theme.colorScheme.surfaceContainerHighest,
                 child: const Icon(AnikumoIcons.menu_book_outlined),
               )
+            : effectiveUrl.toLowerCase().startsWith('data:')
+            ? Builder(
+                builder: (context) {
+                  final bytes = decodeMangaDataUri(effectiveUrl);
+                  if (bytes == null) return error;
+                  return Image.memory(
+                    bytes,
+                    width: width,
+                    height: height,
+                    fit: BoxFit.cover,
+                    cacheWidth: (width * 2).round(),
+                    errorBuilder: (context, _, _) => error,
+                  );
+                },
+              )
             : effectiveUrl.startsWith('file://')
             // Batch 102: local (imported) books carry their
             // cover as an extracted page file.
@@ -204,6 +219,14 @@ class MangaTransformedImage extends StatefulWidget {
   State<MangaTransformedImage> createState() => _MangaTransformedImageState();
 }
 
+bool _sameHeaders(Map<String, String> a, Map<String, String> b) {
+  if (a.length != b.length) return false;
+  for (final e in a.entries) {
+    if (b[e.key] != e.value) return false;
+  }
+  return true;
+}
+
 class _MangaTransformedImageState extends State<MangaTransformedImage> {
   late Future<Uint8List> _bytes;
 
@@ -216,7 +239,16 @@ class _MangaTransformedImageState extends State<MangaTransformedImage> {
   @override
   void didUpdateWidget(MangaTransformedImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
+    // B424: same URL with new headers/spec (cookie refresh,
+    // modifyImage change) must reload, not reuse the old
+    // Future incl. its error.
+    if (oldWidget.url != widget.url ||
+        oldWidget.spec?.cacheKey != widget.spec?.cacheKey ||
+        !_sameHeaders(oldWidget.headers, widget.headers) ||
+        !_sameHeaders(
+          oldWidget.spec?.headers ?? const {},
+          widget.spec?.headers ?? const {},
+        )) {
       _bytes = _load();
     }
   }
@@ -398,9 +430,13 @@ class MangaRailCard extends StatelessWidget {
                                       ),
                                     ),
                                   )
-                                : coverUrl.startsWith('data:')
+                                : coverUrl.toLowerCase().startsWith('data:')
                                 ? Image.memory(
-                                    Uri.parse(coverUrl).data!.contentAsBytes(),
+                                    // B424: malformed base64 used to
+                                    // throw in build (errorBuilder
+                                    // cannot catch it) -> red card.
+                                    decodeMangaDataUri(coverUrl) ??
+                                        Uint8List(0),
                                     width: cardWidth,
                                     fit: BoxFit.cover,
                                     cacheWidth: (cardWidth *

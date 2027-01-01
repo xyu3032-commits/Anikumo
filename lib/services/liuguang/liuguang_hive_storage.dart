@@ -68,10 +68,27 @@ class AnikumoLiuguangStorage implements StorageAdapter {
     await box.clear();
   }
 
+  /// B424: every table the engine packages own. Export
+  /// used to walk only already-opened boxes, so exporting
+  /// before entering the film zone silently omitted
+  /// favorites/history from the backup.
+  static const knownTables = [
+    'favorites',
+    'collections',
+    'history',
+    'downloads',
+    'download_segments',
+    'audio_delays',
+    'sync_records',
+    'sync_outbox',
+    'sync_state',
+  ];
+
   @override
   Future<Map<String, dynamic>> exportAll() async {
-    // The engine's repositories only ever touch the tables
-    // they own; export walks the boxes this adapter opened.
+    for (final table in knownTables) {
+      await _box(table);
+    }
     final tables = <String, dynamic>{};
     for (final entry in _boxes.entries) {
       final rows = <String, dynamic>{};
@@ -90,22 +107,33 @@ class AnikumoLiuguangStorage implements StorageAdapter {
       throw FormatException('unsupported export version ${data['version']}');
     }
     final tables = data['tables'];
-    if (tables is Map) {
-      for (final t in tables.entries) {
-        final rows = t.value;
-        if (rows is Map) {
-          final box = await _box(t.key.toString());
-          await box.clear();
-          for (final r in rows.entries) {
-            if (r.value is Map) {
-              await box.put(
-                r.key.toString(),
-                jsonEncode(Map<String, dynamic>.from(r.value as Map)),
-              );
-            }
-          }
-        }
+    if (tables is! Map) {
+      throw const FormatException('export has no tables map');
+    }
+    // B424: validate/encode every row BEFORE clearing any
+    // box; a corrupt backup used to clear first and then
+    // silently write back only the rows that parsed.
+    final prepared = <String, Map<String, String>>{};
+    for (final t in tables.entries) {
+      final rows = t.value;
+      if (rows is! Map) {
+        throw FormatException('table ${t.key} is not a map');
       }
+      final encoded = <String, String>{};
+      for (final r in rows.entries) {
+        if (r.value is! Map) {
+          throw FormatException('row ${t.key}/${r.key} is not a map');
+        }
+        encoded[r.key.toString()] = jsonEncode(
+          Map<String, dynamic>.from(r.value as Map),
+        );
+      }
+      prepared[t.key.toString()] = encoded;
+    }
+    for (final t in prepared.entries) {
+      final box = await _box(t.key);
+      await box.clear();
+      await box.putAll(t.value);
     }
   }
 }

@@ -16,6 +16,15 @@ export 'package:anikumo/services/plugin/rule_engine_models.dart'
 
 String pluginNameKey(String name) => name.toLowerCase();
 
+/// B424: user-imported rule JSON often carries booleans as
+/// "true"/1; a hard cast rejected the whole rule.
+bool _bool(Object? v, bool fallback) => switch (v) {
+      final bool b => b,
+      final num n => n != 0,
+      final String s => s.toLowerCase() == 'true' || s == '1',
+      _ => fallback,
+    };
+
 class Plugin {
   static final RuleEngine _ruleEngine = RuleEngine();
 
@@ -80,24 +89,24 @@ class Plugin {
   factory Plugin.fromJson(Map<String, dynamic> json) {
     return Plugin(
       api: json['api']?.toString() ?? '1',
-      type: json['type'] as String? ?? 'anime',
-      name: json['name'] as String? ?? '',
+      type: json['type']?.toString() ?? 'anime',
+      name: json['name']?.toString() ?? '',
       version: json['version']?.toString() ?? '',
-      muliSources: json['muliSources'] as bool? ?? true,
-      useWebview: json['useWebview'] as bool? ?? true,
-      useNativePlayer: json['useNativePlayer'] as bool? ?? true,
-      usePost: json['usePost'] ?? false,
-      useLegacyParser: json['useLegacyParser'] ?? false,
-      adBlocker: json['adBlocker'] ?? false,
-      userAgent: json['userAgent'] as String? ?? '',
-      baseUrl: json['baseURL'] as String? ?? '',
-      searchURL: json['searchURL'] as String? ?? '',
-      searchList: json['searchList'] as String? ?? '',
-      searchName: json['searchName'] as String? ?? '',
-      searchResult: json['searchResult'] as String? ?? '',
-      chapterRoads: json['chapterRoads'] as String? ?? '',
-      chapterResult: json['chapterResult'] as String? ?? '',
-      referer: json['referer'] ?? '',
+      muliSources: _bool(json['muliSources'], true),
+      useWebview: _bool(json['useWebview'], true),
+      useNativePlayer: _bool(json['useNativePlayer'], true),
+      usePost: _bool(json['usePost'], false),
+      useLegacyParser: _bool(json['useLegacyParser'], false),
+      adBlocker: _bool(json['adBlocker'], false),
+      userAgent: json['userAgent']?.toString() ?? '',
+      baseUrl: json['baseURL']?.toString() ?? '',
+      searchURL: json['searchURL']?.toString() ?? '',
+      searchList: json['searchList']?.toString() ?? '',
+      searchName: json['searchName']?.toString() ?? '',
+      searchResult: json['searchResult']?.toString() ?? '',
+      chapterRoads: json['chapterRoads']?.toString() ?? '',
+      chapterResult: json['chapterResult']?.toString() ?? '',
+      referer: json['referer']?.toString() ?? '',
       searchMode: RuleMode.normalize(json['searchMode']),
       chapterMode: RuleMode.normalize(json['chapterMode']),
       searchApiConfig: json['searchApiConfig'] is Map
@@ -110,7 +119,7 @@ class Plugin {
               Map<String, dynamic>.from(json['chapterApiConfig']),
             )
           : ApiChapterConfig(),
-      antiCrawlerConfig: json['antiCrawlerConfig'] != null
+      antiCrawlerConfig: json['antiCrawlerConfig'] is Map
           ? AntiCrawlerConfig.fromJson(
               Map<String, dynamic>.from(json['antiCrawlerConfig']),
             )
@@ -183,7 +192,9 @@ class Plugin {
 
   bool get usesApiSearch => searchMode == RuleMode.api;
 
-  bool get requiresNewerClient => int.parse(api) > ApiEndpoints.apiLevel;
+  bool get requiresNewerClient =>
+      (int.tryParse(api.trim().split('.').first) ?? 1) >
+      ApiEndpoints.apiLevel;
 
   RuleExecutionConfig get _executionConfig => RuleExecutionConfig(
         pluginName: name,

@@ -115,8 +115,7 @@ class NovelLibraryStore {
       return true;
     }
     final favorites = loadFavorites();
-    final index =
-        favorites.indexWhere((f) => f.storageKey == item.storageKey);
+    final index = favorites.indexWhere((f) => f.storageKey == item.storageKey);
     if (index >= 0) {
       favorites.removeAt(index);
       await saveFavorites(favorites);
@@ -165,9 +164,7 @@ class NovelLibraryStore {
     map[progress.item.storageKey] = progress;
     await GStorage.putSetting(
       SettingsKeys.novelProgressJson,
-      jsonEncode({
-        for (final e in map.entries) e.key: e.value.toJson(),
-      }),
+      jsonEncode({for (final e in map.entries) e.key: e.value.toJson()}),
     );
     _bump();
   }
@@ -179,10 +176,18 @@ class NovelLibraryStore {
     if (map.remove(key) == null) return;
     await GStorage.putSetting(
       SettingsKeys.novelProgressJson,
-      jsonEncode({
-        for (final e in map.entries) e.key: e.value.toJson(),
-      }),
+      jsonEncode({for (final e in map.entries) e.key: e.value.toJson()}),
     );
+    _bump();
+  }
+
+  /// B425: cascade-delete one book's favorite + progress
+  /// (local-book deletion promised records go too).
+  static Future<void> removeBookRecords(String storageKey) async {
+    final favorites = loadFavorites()
+      ..removeWhere((f) => f.storageKey == storageKey);
+    await saveFavorites(favorites);
+    await removeProgress(storageKey);
     _bump();
   }
 
@@ -224,9 +229,7 @@ class NovelLibraryStore {
       }
       await GStorage.putSetting(
         SettingsKeys.novelProgressJson,
-        jsonEncode({
-          for (final e in map.entries) e.key: e.value.toJson(),
-        }),
+        jsonEncode({for (final e in map.entries) e.key: e.value.toJson()}),
       );
       _bump();
     }
@@ -248,20 +251,20 @@ class NovelProgress {
   final int updatedAt; // epoch millis
 
   Map<String, dynamic> toJson() => {
-        'item': item.toJson(),
-        'chapterIndex': chapterIndex,
-        'chapterTitle': chapterTitle,
-        'updatedAt': updatedAt,
-      };
+    'item': item.toJson(),
+    'chapterIndex': chapterIndex,
+    'chapterTitle': chapterTitle,
+    'updatedAt': updatedAt,
+  };
 
   static NovelProgress fromJson(Map<String, dynamic> json) {
     return NovelProgress(
-      item: NovelItem.fromJson(
+      item:
+          NovelItem.fromJson(
             (json['item'] as Map?)?.cast<dynamic, dynamic>() ?? const {},
           ) ??
           const NovelItem(bookUrl: '', title: ''),
-      chapterIndex:
-          int.tryParse(json['chapterIndex']?.toString() ?? '') ?? 0,
+      chapterIndex: int.tryParse(json['chapterIndex']?.toString() ?? '') ?? 0,
       chapterTitle: json['chapterTitle']?.toString() ?? '',
       updatedAt: int.tryParse(json['updatedAt']?.toString() ?? '') ?? 0,
     );

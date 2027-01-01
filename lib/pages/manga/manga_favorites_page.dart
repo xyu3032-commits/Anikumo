@@ -11,6 +11,9 @@ import 'package:anikumo/bean/widget/motion_kit.dart';
 import 'package:anikumo/pages/manga/manga_title_import_sheet.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
+import 'package:anikumo/services/manga/js/manga_ui_gateway.dart';
+import 'package:anikumo/services/manga/local_manga_source.dart';
+import 'package:anikumo/services/manga/manga_sources.dart';
 import 'package:anikumo/services/manga/manga_extras.dart';
 import 'package:anikumo/bean/widget/offline_mode_banner.dart';
 import 'package:anikumo/services/download/offline_mode.dart';
@@ -87,7 +90,20 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
     final favorites = MangaLibraryStore.loadFavorites();
     if (favorites.isEmpty) return;
     setState(() => _checking = true);
-    final targets = favorites.take(24).toList();
+    // B422: local books have no updates to check and a
+    // disabled source stays quiet; this background check
+    // also runs dialog-suppressed so a source captcha
+    // prompt cannot pop over the favorites grid.
+    final targets = [
+      for (final f in favorites)
+        if (f.source != LocalMangaSource.sourceId &&
+            !MangaSources.isDisabled(f.source))
+          f,
+    ].take(24).toList();
+    if (targets.isEmpty) {
+      if (mounted) setState(() => _checking = false);
+      return;
+    }
     final current = <String, int>{};
     // Small concurrency: chunks of 3 chapter-list fetches.
     for (var i = 0; i < targets.length; i += 3) {
@@ -96,19 +112,21 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
         for (final favorite in chunk)
           () async {
             try {
-              final chapters = await MangaApi.fetchChapters(
-                MangaItem(
-                  id: favorite.id,
-                  title: favorite.title,
-                  description: '',
-                  coverUrl: favorite.coverUrl,
-                  author: '',
-                  status: '',
-                  year: null,
-                  tags: const [],
-                  source: favorite.source,
+              final chapters = await MangaUiGateway.runSuppressed(
+                () => MangaApi.fetchChapters(
+                  MangaItem(
+                    id: favorite.id,
+                    title: favorite.title,
+                    description: '',
+                    coverUrl: favorite.coverUrl,
+                    author: '',
+                    status: '',
+                    year: null,
+                    tags: const [],
+                    source: favorite.source,
+                  ),
+                  fresh: true,
                 ),
-                fresh: true,
               );
               if (chapters.isNotEmpty) {
                 current[favorite.key] = chapters.length;
@@ -186,7 +204,7 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
         if (!PrivacySpace.isHiddenKey('manga:${f.key}') &&
             OfflineMode.visible(
               offline: OfflineMode.enabled,
-              downloaded: _downloadedKeys.contains(f.key),
+              downloaded: f.source == 'local' || _downloadedKeys.contains(f.key),
             ))
           f,
     ];
@@ -362,6 +380,8 @@ class _MangaFavoritesTabState extends State<MangaFavoritesTab> {
                         year: null,
                         tags: const [],
                         source: favorite.source,
+                        headers: favorite.headers,
+                        coverTransformOf: favorite.coverTransformOf,
                       );
                       final selected =
                           _selection?.contains(favorite.key) ?? false;

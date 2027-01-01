@@ -127,8 +127,17 @@ Future<bool> enqueueFilmDownload({
   final id = encodeFilmDownloadId(ref);
   if (manager.task(id) != null) return false;
   final dir = await service.downloadsDirectory();
+  // B424: title-only names collided across sources/lines
+  // (and empty episode titles all became 剧名_.mp4),
+  // overwriting each other; suffix the stable task hash.
+  var hash = 0x811c9dc5;
+  for (final unit in id.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
   final fileName =
-      '${_sanitizeFilePart(item.title)}_${_sanitizeFilePart(episode.title)}.mp4';
+      '${_sanitizeFilePart(item.title)}_${_sanitizeFilePart(episode.title)}'
+      '_${hash.toRadixString(16)}.mp4';
   await manager.enqueue(
     url: downloadUrl,
     targetPath: '${dir.path}/$fileName',

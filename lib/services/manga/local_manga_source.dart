@@ -16,15 +16,7 @@ import 'package:anikumo/services/manga/manga_source.dart';
 /// files, so the reader, favorites and progress all work
 /// offline through the existing flows.
 
-const _imageExtensions = {
-  'jpg',
-  'jpeg',
-  'png',
-  'webp',
-  'gif',
-  'avif',
-  'bmp',
-};
+const _imageExtensions = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'bmp'};
 
 bool isLocalMangaImageName(String name) {
   if (name.endsWith('/')) return false;
@@ -56,9 +48,13 @@ int naturalCompare(String a, String b) {
       while (j2 < y.length && digit(y.codeUnitAt(j2))) {
         j2++;
       }
-      final na = int.parse(x.substring(i, i2));
-      final nb = int.parse(y.substring(j, j2));
-      if (na != nb) return na.compareTo(nb);
+      // B424: hash-named pages can carry >int64 digit runs;
+      // int.parse threw and killed the whole import.
+      final sa = x.substring(i, i2).replaceFirst(RegExp(r'^0+'), '');
+      final sb = y.substring(j, j2).replaceFirst(RegExp(r'^0+'), '');
+      if (sa.length != sb.length) return sa.length.compareTo(sb.length);
+      final cmp = sa.compareTo(sb);
+      if (cmp != 0) return cmp;
       final la = i2 - i;
       final lb = j2 - j;
       if (la != lb) return la.compareTo(lb);
@@ -73,28 +69,159 @@ int naturalCompare(String a, String b) {
   return (x.length - i).compareTo(y.length - j);
 }
 
+/// B423: group archive image paths into chapters by their
+/// top-level folder (Mihon/Kotatsu local convention,
+/// reimplemented). Root images form one unnamed chapter;
+/// a root cover.jpg/png/webp is the cover, not a page.
+/// Returns ordered (chapterTitle, paths) groups.
+List<(String, List<String>)> groupLocalChapters(List<String> rawPaths) {
+  // B425: common CBZ layout wraps everything in one root
+  // folder (书名/Ch01/...); strip a shared top folder so
+  // chapters/cover are detected at the real level.
+  var paths = rawPaths;
+  if (paths.isNotEmpty &&
+      paths.every((e) => e.contains('/')) &&
+      paths.map((e) => e.split('/').first).toSet().length == 1) {
+    final prefix = '${paths.first.split('/').first}/';
+    paths = [for (final e in paths) e.substring(prefix.length)];
+  }
+  final groups = <String, List<String>>{};
+  for (final path in paths) {
+    final parts = path.split('/');
+    final base = parts.last.toLowerCase();
+    if (parts.length == 1 &&
+        (base == 'cover.jpg' ||
+            base == 'cover.png' ||
+            base == 'cover.webp' ||
+            base == 'cover.jpeg')) {
+      continue;
+    }
+    final chapter = parts.length > 1 ? parts.first : '';
+    groups.putIfAbsent(chapter, () => []).add(path);
+  }
+  final keys = groups.keys.toList()..sort(naturalCompare);
+  return [for (final key in keys) (key, groups[key]!..sort(naturalCompare))];
+}
+
+bool isLocalCoverName(String name) {
+  final base = name.split('/').last.toLowerCase();
+  return !name.contains('/') &&
+      (base == 'cover.jpg' ||
+          base == 'cover.png' ||
+          base == 'cover.webp' ||
+          base == 'cover.jpeg');
+}
+
 /// Extraction runs in a worker isolate (compute): ZIP
 /// inflate of a few hundred pages is real CPU work and must
-/// not stall the UI. Returns the number of pages written, 0
-/// when the archive holds no images.
-int _extractArchiveToDir(List<String> args) {
+/// not stall the UI. Returns JSON {pages, coverFile,
+/// chapters:[{title, files}]}; pages 0 = no images.
+String _extractArchiveToDir(List<String> args) {
   final sourcePath = args[0];
   final destDir = args[1];
   final archive = ZipDecoder().decodeBytes(File(sourcePath).readAsBytesSync());
-  final images = [
-    for (final file in archive.files)
-      if (file.isFile && isLocalMangaImageName(file.name)) file,
-  ]..sort((a, b) => naturalCompare(a.name, b.name));
-  var n = 0;
-  for (final file in images) {
-    n++;
-    final ext = file.name.split('.').last.toLowerCase();
-    final out = File(
-      '$destDir/${n.toString().padLeft(4, '0')}.$ext',
-    );
-    out.writeAsBytesSync(file.content);
+  final byName = <String, ArchiveFile>{};
+  for (final file in archive.files) {
+    // B425: Windows-made archives use backslash separators
+    // and ./ prefixes; without normalizing, chapter
+    // grouping and cover detection silently miss.
+    final name = file.name
+        .replaceAll('\\', '/')
+        .replaceFirst(RegExp(r'^(\./)+'), '');
+    if (file.isFile && isLocalMangaImageName(name)) {
+      byName[name] = file;
+    }
   }
-  return n;
+  for (final file in archive.files) {
+    if (file.isFile &&
+        file.name.split('/').last.toLowerCase() == 'comicinfo.xml') {
+      File('$destDir/comicinfo.xml').writeAsBytesSync(file.content);
+      break;
+    }
+  }
+  // Strip a shared root folder from keys (see
+  // groupLocalChapters) so cover/chapter detection align.
+  if (byName.isNotEmpty &&
+      byName.keys.every((e) => e.contains('/')) &&
+      byName.keys.map((e) => e.split('/').first).toSet().length == 1) {
+    final prefix = '${byName.keys.first.split('/').first}/';
+    final stripped = <String, ArchiveFile>{
+      for (final e in byName.entries) e.key.substring(prefix.length): e.value,
+    };
+    byName
+      ..clear()
+      ..addAll(stripped);
+  }
+  var coverFile = '';
+  for (final name in byName.keys) {
+    if (isLocalCoverName(name)) {
+      final ext = name.split('.').last.toLowerCase();
+      coverFile = 'cover.$ext';
+      File('$destDir/$coverFile').writeAsBytesSync(byName[name]!.content);
+      break;
+    }
+  }
+  final groups = groupLocalChapters(byName.keys.toList());
+  final chapters = <Map<String, dynamic>>[];
+  var total = 0;
+  for (var ci = 0; ci < groups.length; ci++) {
+    final files = <String>[];
+    for (var pi = 0; pi < groups[ci].$2.length; pi++) {
+      final name = groups[ci].$2[pi];
+      final ext = name.split('.').last.toLowerCase();
+      final outName =
+          'c${(ci + 1).toString().padLeft(3, '0')}_'
+          '${(pi + 1).toString().padLeft(4, '0')}.$ext';
+      File('$destDir/$outName').writeAsBytesSync(byName[name]!.content);
+      files.add(outName);
+      total++;
+    }
+    chapters.add({'title': groups[ci].$1, 'files': files});
+  }
+  if (coverFile.isEmpty && chapters.isNotEmpty) {
+    final first = (chapters.first['files'] as List).firstOrNull;
+    if (first is String) coverFile = first;
+  }
+  return jsonEncode({
+    'pages': total,
+    'coverFile': coverFile,
+    'chapters': chapters.length > 1 ? chapters : const [],
+  });
+}
+
+/// B422: minimal ComicInfo.xml reader (the metadata file
+/// CBZ producers embed; Mihon's local source honours it).
+/// Regex-based on purpose — no XML dependency for a few
+/// flat text fields. Unknown/missing fields stay empty.
+Map<String, String> parseComicInfo(String xml) {
+  String field(String name) {
+    final match = RegExp(
+      '<$name>([\\s\\S]*?)</$name>',
+      caseSensitive: false,
+    ).firstMatch(xml);
+    if (match == null) return '';
+    return match
+        .group(1)!
+        .replaceAll('<![CDATA[', '')
+        .replaceAll(']]>', '')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll('&apos;', "'")
+        .trim();
+  }
+
+  return {
+    'series': field('Series'),
+    'title': field('Title'),
+    'writer': field('Writer'),
+    'summary': field('Summary'),
+    'genre': field('Genre'),
+    'tags': field('Tags'),
+    'year': field('Year'),
+    'manga': field('Manga'),
+  };
 }
 
 /// One imported book's stored metadata (book.json in its
@@ -107,6 +234,11 @@ class LocalBook {
     required this.pages,
     required this.coverFile,
     required this.importedAt,
+    this.author = '',
+    this.summary = '',
+    this.tags = const [],
+    this.year,
+    this.chapters = const [],
   });
 
   final String id;
@@ -118,15 +250,32 @@ class LocalBook {
   final String coverFile;
   final DateTime importedAt;
 
+  /// B422: ComicInfo.xml metadata when the archive had it.
+  final String author;
+  final String summary;
+  final List<String> tags;
+  final int? year;
+
+  /// B423: multi-chapter import (folder per chapter).
+  /// Empty for single-chapter books (incl. pre-B423).
+  final List<({String title, List<String> files})> chapters;
+
   String get coverPath => '$dirPath/$coverFile';
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'pages': pages,
-        'coverFile': coverFile,
-        'importedAt': importedAt.toIso8601String(),
-      };
+    'id': id,
+    'title': title,
+    'pages': pages,
+    'coverFile': coverFile,
+    'importedAt': importedAt.toIso8601String(),
+    'author': author,
+    'summary': summary,
+    'tags': tags,
+    'year': year,
+    'chapters': [
+      for (final c in chapters) {'title': c.title, 'files': c.files},
+    ],
+  };
 
   factory LocalBook.fromJson(Map<String, dynamic> json, String dirPath) {
     return LocalBook(
@@ -137,7 +286,21 @@ class LocalBook {
       coverFile: json['coverFile'] as String? ?? '',
       importedAt:
           DateTime.tryParse(json['importedAt'] as String? ?? '') ??
-              DateTime.fromMillisecondsSinceEpoch(0),
+          DateTime.fromMillisecondsSinceEpoch(0),
+      author: json['author'] as String? ?? '',
+      summary: json['summary'] as String? ?? '',
+      tags: [for (final e in (json['tags'] as List? ?? const [])) e.toString()],
+      year: (json['year'] as num?)?.toInt(),
+      chapters: [
+        for (final e in (json['chapters'] as List? ?? const []))
+          if (e is Map)
+            (
+              title: e['title']?.toString() ?? '',
+              files: [
+                for (final f in (e['files'] as List? ?? const [])) f.toString(),
+              ],
+            ),
+      ],
     );
   }
 
@@ -145,12 +308,12 @@ class LocalBook {
     return MangaItem(
       id: id,
       title: title,
-      description: '本地导入 · $pages 页',
+      description: summary.isNotEmpty ? summary : '本地导入 · $pages 页',
       coverUrl: Uri.file(coverPath).toString(),
-      author: '',
+      author: author,
       status: '',
-      year: null,
-      tags: const ['本地'],
+      year: year,
+      tags: ['本地', ...tags],
       source: LocalMangaSource.sourceId,
     );
   }
@@ -187,9 +350,10 @@ class LocalMangaLibrary {
     return _loading ??= _load().whenComplete(() => _loading = null);
   }
 
-  static Future<bool> reload() async {
-    _loaded = false;
-    return _load();
+  static Future<bool> reload() {
+    // B425: serialize with ensureLoaded; concurrent loads
+    // could resurrect deleted / drop imported books.
+    return _loading ??= _load().whenComplete(() => _loading = null);
   }
 
   static Future<bool> _load() async {
@@ -259,37 +423,65 @@ class LocalMangaLibrary {
     if (title.isEmpty) title = '未命名漫画';
     var id = _bookId(title, fileName);
     var dir = Directory('${root.path}/$id');
-    if (await dir.exists()) {
-      id = '${id}_2';
+    // B425: only _2 was tried — a third same-title import
+    // reused the directory and stale pages from the old
+    // book leaked into the new one's page list.
+    var suffix = 2;
+    while (await dir.exists()) {
+      id = '${_bookId(title, fileName)}_${suffix++}';
       dir = Directory('${root.path}/$id');
     }
     await dir.create(recursive: true);
     try {
-      final count = await compute(
-        _extractArchiveToDir,
-        [sourcePath, dir.path],
-      );
+      final extracted =
+          jsonDecode(
+                await compute(_extractArchiveToDir, [sourcePath, dir.path]),
+              )
+              as Map<String, dynamic>;
+      final count = (extracted['pages'] as num?)?.toInt() ?? 0;
       if (count == 0) {
         throw const FormatException('压缩包里没有图片页');
       }
-      final entries = await dir
-          .list()
-          .where((e) => e is File)
-          .cast<File>()
-          .toList();
-      entries.sort((a, b) => naturalCompare(a.path, b.path));
+      var meta = const <String, String>{};
+      final infoFile = File('${dir.path}/comicinfo.xml');
+      if (await infoFile.exists()) {
+        try {
+          meta = parseComicInfo(await infoFile.readAsString());
+        } catch (_) {}
+      }
+      final seriesTitle = (meta['series'] ?? '').isNotEmpty
+          ? meta['series']!
+          : title;
       final book = LocalBook(
         id: id,
-        title: title,
+        title: seriesTitle,
+        author: meta['writer'] ?? '',
+        summary: meta['summary'] ?? '',
+        tags: [
+          for (final raw in [meta['genre'] ?? '', meta['tags'] ?? ''])
+            for (final part in raw.split(RegExp(r'[,;，；]')))
+              if (part.trim().isNotEmpty) part.trim(),
+        ],
+        year: int.tryParse(meta['year'] ?? ''),
         dirPath: dir.path,
         pages: count,
-        coverFile: entries.isEmpty
-            ? ''
-            : entries.first.path.split(Platform.pathSeparator).last,
+        chapters: [
+          for (final e in (extracted['chapters'] as List? ?? const []))
+            if (e is Map)
+              (
+                title: e['title']?.toString() ?? '',
+                files: [
+                  for (final f in (e['files'] as List? ?? const []))
+                    f.toString(),
+                ],
+              ),
+        ],
+        coverFile: extracted['coverFile']?.toString() ?? '',
         importedAt: DateTime.now(),
       );
-      await File('${dir.path}/book.json')
-          .writeAsString(jsonEncode(book.toJson()));
+      await File(
+        '${dir.path}/book.json',
+      ).writeAsString(jsonEncode(book.toJson()));
       await reload();
       return book;
     } catch (_) {
@@ -311,7 +503,10 @@ class LocalMangaLibrary {
     final dir = Directory(book.dirPath);
     final rootPath = root.absolute.path;
     final dirPath = dir.absolute.path;
-    if (dirPath == rootPath || !dirPath.startsWith('$rootPath/')) return;
+    if (dirPath == rootPath ||
+        !dirPath.startsWith('$rootPath${Platform.pathSeparator}')) {
+      return;
+    }
     if (await dir.exists()) await dir.delete(recursive: true);
     await reload();
   }
@@ -321,10 +516,10 @@ class LocalMangaLibrary {
     final dir = Directory(book.dirPath);
     final files = <File>[];
     await for (final entity in dir.list()) {
+      final base = entity.path.split(Platform.pathSeparator).last;
       if (entity is File &&
-          isLocalMangaImageName(
-            entity.path.split(Platform.pathSeparator).last,
-          )) {
+          !isLocalCoverName(base) &&
+          isLocalMangaImageName(base)) {
         files.add(entity);
       }
     }
@@ -367,8 +562,7 @@ class LocalMangaSource extends MangaSource {
     final needle = keyword.trim().toLowerCase();
     final hits = [
       for (final book in LocalMangaLibrary.cachedBooks)
-        if (needle.isEmpty || book.title.toLowerCase().contains(needle))
-          book,
+        if (needle.isEmpty || book.title.toLowerCase().contains(needle)) book,
     ];
     return _slice(hits, page, limit);
   }
@@ -388,27 +582,51 @@ class LocalMangaSource extends MangaSource {
     await LocalMangaLibrary.ensureLoaded();
     final book = LocalMangaLibrary.byId(manga.id);
     if (book == null) return const [];
+    if (book.chapters.isEmpty) {
+      return [
+        MangaChapter(
+          id: 'all',
+          volume: null,
+          chapter: null,
+          title: '全一册',
+          language: '',
+          pages: book.pages,
+          publishedAt: null,
+        ),
+      ];
+    }
     return [
-      MangaChapter(
-        id: 'all',
-        volume: null,
-        chapter: null,
-        title: '',
-        language: '',
-        pages: book.pages,
-        publishedAt: null,
-      ),
+      for (var i = 0; i < book.chapters.length; i++)
+        MangaChapter(
+          id: 'ch$i',
+          volume: null,
+          chapter: '${i + 1}',
+          title: book.chapters[i].title,
+          language: '',
+          pages: book.chapters[i].files.length,
+          publishedAt: null,
+        ),
     ];
   }
 
   @override
-  Future<List<MangaPage>> pages(
-    MangaItem manga,
-    MangaChapter chapter,
-  ) async {
+  Future<List<MangaPage>> pages(MangaItem manga, MangaChapter chapter) async {
     await LocalMangaLibrary.ensureLoaded();
     final book = LocalMangaLibrary.byId(manga.id);
     if (book == null) return const [];
+    // B425: strict chapter id; a stale/foreign id must
+    // fail visibly, not silently return the whole book.
+    final match = RegExp(r'^ch(\d+)$').firstMatch(chapter.id);
+    final index = match == null ? null : int.parse(match.group(1)!);
+    if (book.chapters.isNotEmpty) {
+      if (index == null || index >= book.chapters.length) {
+        return const [];
+      }
+      return [
+        for (final name in book.chapters[index].files)
+          MangaPage(Uri.file('${book.dirPath}/$name').toString()),
+      ];
+    }
     final files = await LocalMangaLibrary.pageFiles(book);
     return [
       for (final file in files) MangaPage(Uri.file(file.path).toString()),

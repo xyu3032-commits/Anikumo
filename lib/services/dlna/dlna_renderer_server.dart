@@ -190,22 +190,22 @@ class DlnaRendererServer {
     try {
       final path = request.uri.path;
       if (path == '/rendererDesc.xml') {
-        return _text(
+        return await _text(
           request,
           buildRendererDeviceDescription(baseUrl: baseUrl),
         );
       }
       if (path == '/AVTransport/scpd.xml') {
-        return _text(request, buildAvTransportScpd());
+        return await _text(request, buildAvTransportScpd());
       }
       if (path == '/RenderingControl/scpd.xml') {
-        return _text(request, buildRenderingControlScpd());
+        return await _text(request, buildRenderingControlScpd());
       }
       if (path == '/AVTransport/control') {
-        return _handleSoap(request);
+        return await _handleSoap(request);
       }
       if (path == '/RenderingControl/control') {
-        return _handleRenderingControl(request);
+        return await _handleRenderingControl(request);
       }
       request.response.statusCode = HttpStatus.notFound;
       await request.response.close();
@@ -232,31 +232,31 @@ class DlnaRendererServer {
       case DlnaRendererAction.setUri:
         if (command.uri.isEmpty) {
           request.response.statusCode = 500;
-          return _text(request, buildSoapFault('empty URI'));
+          return await _text(request, buildSoapFault('empty URI'));
         }
         currentUri = command.uri;
         currentTitle = command.title;
         transportState = 'STOPPED';
         _commands.add(command);
         revision.value++;
-        return _text(request, buildAvTransportResponse('SetAVTransportURI'));
+        return await _text(request, buildAvTransportResponse('SetAVTransportURI'));
       case DlnaRendererAction.play:
         transportState = 'PLAYING';
         _commands.add(command);
-        return _text(request, buildAvTransportResponse('Play'));
+        return await _text(request, buildAvTransportResponse('Play'));
       case DlnaRendererAction.pause:
         transportState = 'PAUSED_PLAYBACK';
         _commands.add(command);
-        return _text(request, buildAvTransportResponse('Pause'));
+        return await _text(request, buildAvTransportResponse('Pause'));
       case DlnaRendererAction.stop:
         transportState = 'STOPPED';
         _commands.add(command);
-        return _text(request, buildAvTransportResponse('Stop'));
+        return await _text(request, buildAvTransportResponse('Stop'));
       case DlnaRendererAction.seek:
         _commands.add(command);
-        return _text(request, buildAvTransportResponse('Seek'));
+        return await _text(request, buildAvTransportResponse('Seek'));
       case DlnaRendererAction.getTransportInfo:
-        return _text(
+        return await _text(
           request,
           buildAvTransportResponse(
             'GetTransportInfo',
@@ -266,7 +266,7 @@ class DlnaRendererServer {
           ),
         );
       case DlnaRendererAction.getPositionInfo:
-        return _text(
+        return await _text(
           request,
           buildAvTransportResponse(
             'GetPositionInfo',
@@ -278,7 +278,7 @@ class DlnaRendererServer {
           ),
         );
       case DlnaRendererAction.getMediaInfo:
-        return _text(
+        return await _text(
           request,
           buildAvTransportResponse(
             'GetMediaInfo',
@@ -293,7 +293,7 @@ class DlnaRendererServer {
       case DlnaRendererAction.setMute:
       case DlnaRendererAction.getMute:
         request.response.statusCode = 500;
-        return _text(request, buildSoapFault('unknown action'));
+        return await _text(request, buildSoapFault('unknown action'));
     }
   }
 
@@ -308,14 +308,14 @@ class DlnaRendererServer {
         final target = command.volume;
         if (target == null) {
           request.response.statusCode = 500;
-          return _text(request, buildSoapFault('bad volume'));
+          return await _text(request, buildSoapFault('bad volume'));
         }
         volume = target;
         if (target > 0) muted = false;
         _commands.add(command);
-        return _text(request, buildRenderingControlResponse('SetVolume'));
+        return await _text(request, buildRenderingControlResponse('SetVolume'));
       case DlnaRendererAction.getVolume:
-        return _text(
+        return await _text(
           request,
           buildRenderingControlResponse(
             'GetVolume',
@@ -325,9 +325,9 @@ class DlnaRendererServer {
       case DlnaRendererAction.setMute:
         muted = command.muted ?? false;
         _commands.add(command);
-        return _text(request, buildRenderingControlResponse('SetMute'));
+        return await _text(request, buildRenderingControlResponse('SetMute'));
       case DlnaRendererAction.getMute:
-        return _text(
+        return await _text(
           request,
           buildRenderingControlResponse(
             'GetMute',
@@ -336,7 +336,7 @@ class DlnaRendererServer {
         );
       default:
         request.response.statusCode = 500;
-        return _text(request, buildSoapFault('unknown action'));
+        return await _text(request, buildSoapFault('unknown action'));
     }
   }
 }

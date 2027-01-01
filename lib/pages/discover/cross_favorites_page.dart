@@ -54,28 +54,45 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     super.initState();
     PrivacySpace.revision.addListener(_onPrivacyChanged);
     PrivacyGate.guestRevision.addListener(_onPrivacyChanged);
-    VideoEngineService.instance.engine().then((engine) async {
-      final favorites = await engine.favorites.list();
-      if (mounted) {
-        setState(() {
-          _filmFavorites = favorites;
-          _loaded = true;
+    // B425: unfavoriting in a detail page must reflect
+    // here on return, for every zone.
+    GStorage.collectiblesRevision.addListener(_onPrivacyChanged);
+    MangaLibraryStore.revision.addListener(_onPrivacyChanged);
+    NovelLibraryStore.revision.addListener(_onPrivacyChanged);
+    _loadFilmFavorites();
+  }
+
+  void _loadFilmFavorites() {
+    VideoEngineService.instance
+        .engine()
+        .then((engine) async {
+          final favorites = await engine.favorites.list();
+          if (mounted) {
+            setState(() {
+              _filmFavorites = favorites;
+              _loaded = true;
+            });
+          }
+        })
+        .catchError((_) {
+          if (mounted) setState(() => _loaded = true);
         });
-      }
-    }).catchError((_) {
-      if (mounted) setState(() => _loaded = true);
-    });
   }
 
   @override
   void dispose() {
     PrivacySpace.revision.removeListener(_onPrivacyChanged);
     PrivacyGate.guestRevision.removeListener(_onPrivacyChanged);
+    GStorage.collectiblesRevision.removeListener(_onPrivacyChanged);
+    MangaLibraryStore.revision.removeListener(_onPrivacyChanged);
+    NovelLibraryStore.revision.removeListener(_onPrivacyChanged);
     super.dispose();
   }
 
   void _onPrivacyChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    _loadFilmFavorites();
   }
 
   bool _visible(Set<String>? filterKeys, String itemKey) =>
@@ -88,22 +105,24 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     // B375: locked hidden works stay out of the export.
     final hidden = PrivacySpace.hiddenChecker();
     final rows = <FavoriteExportRow>[];
-    final watchedById =
-        watchedEpisodesById(GStorage.histories.values.toList());
+    final watchedById = watchedEpisodesById(GStorage.histories.values.toList());
     for (final collected in GStorage.collectibles.values) {
       if (hidden('anime:${collected.bangumiItem.id}')) continue;
       final item = collected.bangumiItem;
       final watched = watchedById[item.id] ?? 0;
-      rows.add(FavoriteExportRow(
-        zone: 'anime',
-        title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
-        status: CollectType.fromValue(collected.type).label,
-        tags: FavoriteTags.tagsFor(_tags, FavoriteTags.animeKey(item.id)),
-        rating:
-            item.ratingScore > 0 ? item.ratingScore.toStringAsFixed(1) : '',
-        progress: watched > 0 ? '第 $watched 集' : '',
-        addedAt: collected.time.toIso8601String(),
-      ));
+      rows.add(
+        FavoriteExportRow(
+          zone: 'anime',
+          title: item.nameCn.isNotEmpty ? item.nameCn : item.name,
+          status: CollectType.fromValue(collected.type).label,
+          tags: FavoriteTags.tagsFor(_tags, FavoriteTags.animeKey(item.id)),
+          rating: item.ratingScore > 0
+              ? item.ratingScore.toStringAsFixed(1)
+              : '',
+          progress: watched > 0 ? '第 $watched 集' : '',
+          addedAt: collected.time.toIso8601String(),
+        ),
+      );
     }
     final mangaProgress = {
       for (final p in MangaLibraryStore.loadProgressList()) p.key: p,
@@ -111,13 +130,15 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     for (final favorite in MangaLibraryStore.loadFavorites()) {
       if (hidden('manga:${favorite.key}')) continue;
       final key = '${favorite.source}:${favorite.id}';
-      rows.add(FavoriteExportRow(
-        zone: 'manga',
-        title: favorite.title,
-        // MangaFavorite records no status of its own.
-        tags: FavoriteTags.tagsFor(_tags, FavoriteTags.mangaKey(key)),
-        progress: mangaProgress[key]?.chapterLabel ?? '',
-      ));
+      rows.add(
+        FavoriteExportRow(
+          zone: 'manga',
+          title: favorite.title,
+          // MangaFavorite records no status of its own.
+          tags: FavoriteTags.tagsFor(_tags, FavoriteTags.mangaKey(key)),
+          progress: mangaProgress[key]?.chapterLabel ?? '',
+        ),
+      );
     }
     final novelProgress = {
       for (final p in NovelLibraryStore.loadProgressList())
@@ -125,28 +146,37 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     };
     for (final item in NovelLibraryStore.loadFavorites()) {
       if (hidden('novel:${item.storageKey}')) continue;
-      rows.add(FavoriteExportRow(
-        zone: 'novel',
-        title: item.title,
-        tags:
-            FavoriteTags.tagsFor(_tags, FavoriteTags.novelKey(item.storageKey)),
-        progress: novelProgress[item.storageKey]?.chapterTitle ?? '',
-      ));
+      rows.add(
+        FavoriteExportRow(
+          zone: 'novel',
+          title: item.title,
+          tags: FavoriteTags.tagsFor(
+            _tags,
+            FavoriteTags.novelKey(item.storageKey),
+          ),
+          progress: novelProgress[item.storageKey]?.chapterTitle ?? '',
+        ),
+      );
     }
     for (final favorite in _filmFavorites) {
       if (favorite.mediaSnapshot.isEmpty) continue;
       if (hidden('film:${favorite.mediaId}')) continue;
       final media = TVSeries.mediaFromJson(favorite.mediaSnapshot);
-      rows.add(FavoriteExportRow(
-        zone: 'film',
-        title: media.title,
-        status: media is TVSeries ? media.status : '',
-        tags: FavoriteTags.tagsFor(
-            _tags, FavoriteTags.filmKey(favorite.mediaId)),
-        rating:
-            media.rating.score > 0 ? media.rating.score.toStringAsFixed(1) : '',
-        addedAt: favorite.createdAt.toIso8601String(),
-      ));
+      rows.add(
+        FavoriteExportRow(
+          zone: 'film',
+          title: media.title,
+          status: media is TVSeries ? media.status : '',
+          tags: FavoriteTags.tagsFor(
+            _tags,
+            FavoriteTags.filmKey(favorite.mediaId),
+          ),
+          rating: media.rating.score > 0
+              ? media.rating.score.toStringAsFixed(1)
+              : '',
+          addedAt: favorite.createdAt.toIso8601String(),
+        ),
+      );
     }
     return rows;
   }
@@ -177,17 +207,12 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     if (format == null || !mounted) return;
     final rows = _exportRows();
     if (rows.isEmpty) {
-      AnikumoDialog.showToast(
-        context: context,
-        message: S.t('还没有收藏可导出'),
-      );
+      AnikumoDialog.showToast(context: context, message: S.t('还没有收藏可导出'));
       return;
     }
     try {
       final docs = await getApplicationDocumentsDirectory();
-      final file = File(
-        '${docs.path}/anikumo_favorites.$format',
-      );
+      final file = File('${docs.path}/anikumo_favorites.$format');
       await file.writeAsString(
         format == 'json'
             ? buildFavoritesJson(rows, exportedAt: DateTime.now())
@@ -202,10 +227,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
       }
     } catch (_) {
       if (mounted) {
-        AnikumoDialog.showToast(
-          context: context,
-          message: S.t('导出失败，请稍后重试'),
-        );
+        AnikumoDialog.showToast(context: context, message: S.t('导出失败，请稍后重试'));
       }
     }
   }
@@ -233,8 +255,8 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
                     Text(
                       S.t('还没有标签，在下面新建一个'),
                       style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: Theme.of(context).colorScheme.outline,
-                          ),
+                        color: Theme.of(context).colorScheme.outline,
+                      ),
                     )
                   else
                     ConstrainedBox(
@@ -400,8 +422,9 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
     if (_tagFilter != null && !allTags.contains(_tagFilter)) {
       _tagFilter = null;
     }
-    final filterKeys =
-        _tagFilter == null ? null : FavoriteTags.keysWithTag(_tags, _tagFilter!);
+    final filterKeys = _tagFilter == null
+        ? null
+        : FavoriteTags.keysWithTag(_tags, _tagFilter!);
     return Scaffold(
       appBar: SysAppBar(
         title: Text(S.t('全部收藏')),
@@ -533,10 +556,7 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
                         '${favorite.source}:${favorite.id}',
                       ),
                       favorite.title,
-                      () => showWorkQrCode(
-                        context,
-                        title: favorite.title,
-                      ),
+                      () => showWorkQrCode(context, title: favorite.title),
                     ),
                     onTap: () => context.pushNamed(
                       '/manga/detail',
@@ -550,6 +570,8 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
                         year: null,
                         tags: const [],
                         source: favorite.source,
+                        headers: favorite.headers,
+                        coverTransformOf: favorite.coverTransformOf,
                       ),
                     ),
                   ),
@@ -562,7 +584,10 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
             emptyText: _tagFilter != null ? '没有带此标签的收藏' : '还没有小说收藏',
             children: [
               for (final item in novel)
-                if (_visible(filterKeys, FavoriteTags.novelKey(item.storageKey)))
+                if (_visible(
+                  filterKeys,
+                  FavoriteTags.novelKey(item.storageKey),
+                ))
                   ListTile(
                     title: Text(
                       item.title,
@@ -573,15 +598,10 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
                     trailing: _trailing(
                       FavoriteTags.novelKey(item.storageKey),
                       item.title,
-                      () => showWorkQrCode(
-                        context,
-                        title: item.title,
-                      ),
+                      () => showWorkQrCode(context, title: item.title),
                     ),
-                    onTap: () => context.pushNamed(
-                      '/novel/detail',
-                      arguments: item,
-                    ),
+                    onTap: () =>
+                        context.pushNamed('/novel/detail', arguments: item),
                   ),
             ],
           ),
@@ -592,16 +612,18 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
             emptyText: !_loaded
                 ? '加载中…'
                 : _tagFilter != null
-                    ? '没有带此标签的收藏'
-                    : '还没有影视收藏',
+                ? '没有带此标签的收藏'
+                : '还没有影视收藏',
             children: [
               for (final favorite in film)
                 if (favorite.mediaSnapshot.isNotEmpty &&
-                    _visible(filterKeys, FavoriteTags.filmKey(favorite.mediaId)))
+                    _visible(
+                      filterKeys,
+                      FavoriteTags.filmKey(favorite.mediaId),
+                    ))
                   ListTile(
                     title: Text(
-                      TVSeries.mediaFromJson(favorite.mediaSnapshot)
-                          .title,
+                      TVSeries.mediaFromJson(favorite.mediaSnapshot).title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -611,9 +633,9 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
                       TVSeries.mediaFromJson(favorite.mediaSnapshot).title,
                       () => showWorkQrCode(
                         context,
-                        title: TVSeries
-                            .mediaFromJson(favorite.mediaSnapshot)
-                            .title,
+                        title: TVSeries.mediaFromJson(
+                          favorite.mediaSnapshot,
+                        ).title,
                       ),
                     ),
                     onTap: () => openFilmDetail(
@@ -647,14 +669,16 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
               const SizedBox(width: 8),
               Text(
                 S.t(title),
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(width: 8),
               Text(
                 '${children.length}',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
               ),
             ],
           ),
@@ -664,8 +688,9 @@ class _CrossFavoritesPageState extends State<CrossFavoritesPage> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
               S.t(emptyText),
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.outline),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
             ),
           )
         else

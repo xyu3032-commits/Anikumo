@@ -125,8 +125,19 @@ class VideoSourceEntry {
     fromRepository: j['fromRepository']?.toString() ?? '',
   );
 
-  static String idForApi(String api) =>
-      'cms_${api.hashCode.toUnsigned(32).toRadixString(16)}';
+  /// B424: FNV-1a, stable across runs/platforms.
+  /// String.hashCode is not, so re-adding/re-importing the
+  /// same API after a restart minted a new id and orphaned
+  /// favorites/history keyed by the old one. Stored entries
+  /// keep their persisted id; only new ids use this.
+  static String idForApi(String api) {
+    var hash = 0x811c9dc5;
+    for (final unit in api.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return 'cms_${hash.toRadixString(16)}';
+  }
 }
 
 /// One user-added repository （仓库）: a name plus the URL of
@@ -306,7 +317,11 @@ class VideoEngineService extends ChangeNotifier {
   Future<LiuGuangMediaEngine> engine() {
     final ready = _engine;
     if (ready != null) return Future.value(ready);
-    return _booting ??= _boot();
+    // B424: a failed boot must not be cached forever.
+    return _booting ??= _boot().catchError((Object e) {
+      _booting = null;
+      throw e;
+    });
   }
 
   Future<LiuGuangMediaEngine> _boot() async {
@@ -338,18 +353,12 @@ class VideoEngineService extends ChangeNotifier {
     engine.registerDownloadManager(
       DownloadManager(storage: AnikumoLiuguangStorage()),
     );
-    // Batch 207: downloads ride the engine's own download
-    // manager (HLS segment concatenation + Range resume),
-    // persisted through the same Hive-backed storage.
-    engine.registerDownloadManager(
-      DownloadManager(storage: AnikumoLiuguangStorage()),
-    );
     _engine = engine;
     _syncProviders(engine);
     return engine;
   }
 
-  bool _downloadsRestored = false;
+  Future<void>? _downloadsRestoring;
 
   /// The engine's download manager with its persisted tasks
   /// restored (once). Task rows live in the engine storage's
@@ -357,10 +366,13 @@ class VideoEngineService extends ChangeNotifier {
   Future<DownloadManager> downloads() async {
     final engine = await this.engine();
     final manager = engine.requireDownloads();
-    if (!_downloadsRestored) {
-      _downloadsRestored = true;
-      await manager.restore();
-    }
+    // B424: share the restore future; flag-before-await let
+    // concurrent callers see an empty task list and made a
+    // failed restore permanent.
+    await (_downloadsRestoring ??= manager.restore().catchError((Object e) {
+      _downloadsRestoring = null;
+      throw e;
+    }));
     return manager;
   }
 
@@ -547,7 +559,11 @@ class VideoEngineService extends ChangeNotifier {
     final old = _sources[index];
     final newApi = (api ?? old.api).trim();
     if (newApi.isEmpty) return null;
-    final newId = VideoSourceEntry.idForApi(newApi);
+    // B424: rename-only edits keep the id (favorites/history
+    // key on it); only an address change re-ids.
+    final newId = newApi == old.api
+        ? old.id
+        : VideoSourceEntry.idForApi(newApi);
     if (newId != id && _sources.any((s) => s.id == newId)) {
       // Another installed source already owns that address.
       return null;
