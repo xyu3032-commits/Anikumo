@@ -1438,7 +1438,16 @@ var __mkEmptyElement = {
   parentNode: null,
   nextElementSibling: null,
   previousElementSibling: null,
-  get attributes() { return {}; },
+  // B418: any attribute read degrades to '' (bundle
+  // EMPTY_ATTRS parity) — attributes.href.split('/')
+  // must yield '' on a miss, not crash the list.
+  get attributes() {
+    return typeof Proxy === 'function'
+      ? new Proxy({}, { get: function (t, p) {
+          return typeof p === 'symbol' ? undefined : '';
+        } })
+      : {};
+  },
   getAttribute: function () { return null; },
   hasAttribute: function () { return false; },
   querySelector: function () { return __mkEmptyElement; },

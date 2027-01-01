@@ -35,6 +35,7 @@ import 'package:anikumo/navigation.dart';
 import 'package:anikumo/services/player/mini_player_session.dart';
 import 'package:anikumo/services/dlna/dlna_startup_restore.dart';
 import 'package:anikumo/services/gap29/gap29_system.dart';
+import 'package:anikumo/services/mcp/mcp_server.dart';
 import 'package:anikumo/services/gap29/gap29_wiring.dart';
 import 'package:anikumo/services/manga/manga_sources.dart';
 
@@ -156,6 +157,8 @@ void main(List<String> args) async {
   // their switches were left on — previously they only
   // restarted when the settings section was opened.
   unawaited(restoreDlnaOnStartup());
+  // B420: MCP server only if the user left it enabled.
+  unawaited(AnikumoMcpServer.restoreOnStartup());
   final showWindowButton = DesktopWindowConfig.showWindowButton;
   if (isDesktop()) {
     await windowManager.ensureInitialized();

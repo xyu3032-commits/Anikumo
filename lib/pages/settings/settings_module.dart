@@ -17,6 +17,7 @@ import 'package:anikumo/pages/settings/proxy/proxy_module.dart';
 import 'package:anikumo/pages/settings/renderer_settings.dart';
 import 'package:anikumo/pages/settings/settings_page.dart';
 import 'package:anikumo/pages/settings/extras_settings_page.dart';
+import 'package:anikumo/pages/settings/mcp_settings_page.dart';
 import 'package:anikumo/pages/settings/anime_feature_repo_page.dart';
 import 'package:anikumo/pages/settings/anime_stats_page.dart';
 import 'package:anikumo/pages/settings/storage_settings.dart';
@@ -94,6 +95,10 @@ final settingsModule = createModule(
           ..route(
             '/extras',
             child: (context, state) => const ExtrasSettingsPage(),
+          )
+          ..route(
+            '/mcp',
+            child: (context, state) => const McpSettingsPage(),
           )
           ..route(
             '/anime-features',

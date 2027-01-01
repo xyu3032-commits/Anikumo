@@ -1421,6 +1421,32 @@ class SettingsKeys {
     group: SettingGroup.misc,
   );
 
+  /// B420: local MCP server for external AI/Codex control.
+  /// Default OFF; token required; LAN/private clients only.
+  static const mcpEnabled = SettingKey<bool>(
+    'mcpEnabled',
+    false,
+    group: SettingGroup.misc,
+  );
+  static const mcpToken = SettingKey<String>(
+    'mcpToken',
+    '',
+    group: SettingGroup.misc,
+  );
+  static const mcpPort = SettingKey<int>(
+    'mcpPort',
+    8765,
+    group: SettingGroup.misc,
+  );
+
+  /// B420: plugin-style source enable/disable (JSON list of
+  /// disabled source ids; disabled sources stay installed).
+  static const mangaDisabledSourceIds = SettingKey<String>(
+    'mangaDisabledSourceIds',
+    '',
+    group: SettingGroup.misc,
+  );
+
   /// B399-B: last AI-assisted header adaptation result per
   /// source (JSON object of source id -> outcome/tried/at/
   /// via/header NAMES only — never header values, cookies
@@ -4968,6 +4994,10 @@ class SettingsKeys {
     gapPreDownloadEnabled,
     gapHealthPatrolEnabled,
     gapCrashLogText,
+    mcpEnabled,
+    mcpToken,
+    mcpPort,
+    mangaDisabledSourceIds,
     mangaAiAdaptLastJson,
     mangaTapToTurn,
     mangaReverseTap,

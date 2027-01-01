@@ -304,7 +304,14 @@ class LocalMangaLibrary {
   static Future<void> deleteBook(String id) async {
     final book = byId(id);
     if (book == null) return;
+    // B420: only ever delete inside the local library
+    // root — a corrupted/foreign dirPath must not turn
+    // book deletion into arbitrary directory deletion.
+    final root = await _root();
     final dir = Directory(book.dirPath);
+    final rootPath = root.absolute.path;
+    final dirPath = dir.absolute.path;
+    if (dirPath == rootPath || !dirPath.startsWith('$rootPath/')) return;
     if (await dir.exists()) await dir.delete(recursive: true);
     await reload();
   }

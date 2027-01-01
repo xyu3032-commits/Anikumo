@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:anikumo/services/manga/manga_complex_headers.dart';
+import 'package:anikumo/services/manga/manga_header_library.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
 import 'package:anikumo/services/storage/storage.dart';
 
@@ -88,7 +89,11 @@ class MangaSourceHeaders {
     if (raw == _decodeMemoRaw) return _decodeMemo;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map) return {};
+      if (decoded is! Map) {
+        _decodeMemoRaw = raw;
+        _decodeMemo = const {};
+        return {};
+      }
       final result = {
         for (final e in decoded.entries)
           if (e.value is Map)
@@ -103,6 +108,10 @@ class MangaSourceHeaders {
       _decodeMemo = result;
       return result;
     } catch (_) {
+      // B420: memoize corrupt payloads too — cover cards
+      // call this per rebuild while scrolling.
+      _decodeMemoRaw = raw;
+      _decodeMemo = const {};
       return {};
     }
   }
@@ -171,13 +180,42 @@ class MangaSourceHeaders {
   /// user set the same header (case-insensitive), in which
   /// case the custom value wins — that override is the
   /// whole point of per-source custom headers.
+  /// B418: a source-declared Referer with a real path
+  /// (Komiic's chapter page) is load-bearing — its image
+  /// API answers 400 to the site-root Referer (curl:
+  /// chapter 200 / root 400) — so a custom ROOT Referer
+  /// must not clobber it. A custom Referer with its own
+  /// path still wins (explicit user override).
+  static bool refererClobbersSpecific(String declared, String custom) {
+    final d = Uri.tryParse(declared.trim());
+    final c = Uri.tryParse(custom.trim());
+    if (d == null || c == null) return false;
+    final dPath = d.path.isEmpty ? '/' : d.path;
+    final cPath = c.path.isEmpty ? '/' : c.path;
+    return dPath != '/' && cPath == '/';
+  }
+
   static Map<String, dynamic> mergeCustomHeaders(
     Map<String, dynamic> declared,
     Map<String, String> custom,
   ) {
     final out = Map<String, dynamic>.of(declared);
+    final declaredReferer = declared.entries
+        .where((e) => e.key.toLowerCase() == 'referer')
+        .firstOrNull
+        ?.value
+        .toString();
     custom.forEach((k, v) {
       if (k.trim().isEmpty || v.trim().isEmpty) return;
+      // B420: hop-by-hop / Accept-Encoding custom values
+      // must never reach a request (B405 red line), even
+      // if saved before this guard existed.
+      if (mangaForbiddenHeaders.contains(k.trim().toLowerCase())) return;
+      if (k.trim().toLowerCase() == 'referer' &&
+          declaredReferer != null &&
+          refererClobbersSpecific(declaredReferer, v)) {
+        return;
+      }
       out.removeWhere(
         (existing, _) => existing.toLowerCase() == k.trim().toLowerCase(),
       );
@@ -186,13 +224,25 @@ class MangaSourceHeaders {
     return out;
   }
 
+  static final _headerNameRe = RegExp(r"^[!#\$%&'*+\-.^_`|~0-9A-Za-z]+$");
+
   static Future<void> save(String sourceId, Map<String, String> headers) async {
-    final all = _all();
-    final cleaned = {
-      for (final e in headers.entries)
-        if (e.key.trim().isNotEmpty && e.value.trim().isNotEmpty)
-          e.key.trim(): e.value.trim(),
+    // B420: copy — _all() may return the decode memo, and
+    // mutating it would pollute reads if the write fails.
+    final all = {
+      for (final e in _all().entries) e.key: Map<String, String>.of(e.value),
     };
+    final cleaned = <String, String>{};
+    for (final e in headers.entries) {
+      final key = e.key.trim();
+      final value = e.value.trim();
+      if (key.isEmpty || value.isEmpty) continue;
+      if (mangaForbiddenHeaders.contains(key.toLowerCase())) continue;
+      if (!_headerNameRe.hasMatch(key)) continue;
+      if (value.contains('\n') || value.contains('\r')) continue;
+      cleaned.removeWhere((k, _) => k.toLowerCase() == key.toLowerCase());
+      cleaned[key] = value;
+    }
     if (cleaned.isEmpty) {
       all.remove(sourceId);
     } else {
@@ -271,7 +321,25 @@ class MangaSourceHeaders {
     // metadata, priority, canonical order); declared <
     // custom, {host}/{referer} vars substituted, cookie
     // pairs merge instead of clobbering.
-    final custom = forSource(sourceId);
+    var custom = forSource(sourceId);
+    // B418: page-image merge — same Referer rule as
+    // mergeCustomHeaders, plus a custom Accept that does
+    // not admit images (text/html from a header preset)
+    // must not replace the image Accept on page loads.
+    final declaredReferer = declared.entries
+        .where((e) => e.key.toLowerCase() == 'referer')
+        .firstOrNull
+        ?.value;
+    custom = {
+      for (final e in custom.entries)
+        if (!(e.key.toLowerCase() == 'referer' &&
+                declaredReferer != null &&
+                refererClobbersSpecific(declaredReferer, e.value)) &&
+            !(e.key.toLowerCase() == 'accept' &&
+                !e.value.toLowerCase().contains('image') &&
+                !e.value.contains('*/*')))
+          e.key: e.value,
+    };
     final ua = custom.entries
             .where((e) => e.key.toLowerCase() == 'user-agent')
             .firstOrNull
@@ -284,7 +352,7 @@ class MangaSourceHeaders {
     final jarCookie = cookieHeaderFor(url);
     // B409 perf: identical merges (same source/url/declared
     // across grid rebuilds) return the memoized map.
-    final memoKey = '$sourceId|$url|${declared.entries.map((e) => '${e.key}=${e.value}').join('&')}|$jarCookie|${custom.entries.map((e) => '${e.key}=${e.value}').join('&')}';
+    final memoKey = '$sourceId|$url|${refererHint ?? ''}|${declared.entries.map((e) => '${e.key}=${e.value}').join('&')}|$jarCookie|${custom.entries.map((e) => '${e.key}=${e.value}').join('&')}';
     final memoHit = _mergeMemo[memoKey];
     if (memoHit != null) return memoHit;
     final built = buildMangaComplexHeaders(
@@ -299,8 +367,12 @@ class MangaSourceHeaders {
       ],
     );
     if (_mergeMemo.length > 256) _mergeMemo.clear();
-    _mergeMemo[memoKey] = built;
-    return built;
+    // B420: memoized map is shared across cards; hand out
+    // an unmodifiable view so a caller mutating its copy
+    // cannot poison every later merge.
+    final frozen = Map<String, String>.unmodifiable(built);
+    _mergeMemo[memoKey] = frozen;
+    return frozen;
   }
 
   static final _mergeMemo = <String, Map<String, String>>{};

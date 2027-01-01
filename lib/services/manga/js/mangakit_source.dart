@@ -6,6 +6,8 @@ import 'package:anikumo/services/manga/js/js_manga_source.dart'
 import 'package:anikumo/services/manga/js/mangakit_host.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_adapt_utils.dart'
+    show mangaIndexKeyedList;
 import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/manga/manga_source_headers.dart';
 
@@ -43,6 +45,14 @@ class MangaKitMangaSource extends JsBackedMangaSource {
   final String _code;
 
   Map<String, dynamic>? _manifest;
+
+  /// B417: ids explore already served this session. Many
+  /// sources' explore sections ignore `page` and return the
+  /// same ~30 items forever; the grid deduped them, hit
+  /// end-of-list, and 全部 stopped at 30多 though the
+  /// catalogue continues. When a later page brings nothing
+  /// new, fall back to wildcard search, which paginates.
+  final Set<String> _exploreSeenIds = {};
   Map<String, dynamic>? _diagnostics;
 
   @override
@@ -143,6 +153,22 @@ class MangaKitMangaSource extends JsBackedMangaSource {
       if (e.code != 'MK_UNSUPPORTED_KIND') rethrow;
       return _blankSearchFallback(page);
     }
+    if (page == 1) {
+      _exploreSeenIds
+        ..clear()
+        ..addAll(items.map((e) => e.id));
+    } else if (items.isEmpty ||
+        items.every((e) => _exploreSeenIds.contains(e.id))) {
+      final fallback = await _blankSearchFallback(page, seed: items);
+      if (fallback.isNotEmpty &&
+          !fallback.every((e) => _exploreSeenIds.contains(e.id))) {
+        _exploreSeenIds.addAll(fallback.map((e) => e.id));
+        return fallback;
+      }
+      return items;
+    } else {
+      _exploreSeenIds.addAll(items.map((e) => e.id));
+    }
     if (items.isNotEmpty || page > 1) return items;
     return _blankSearchFallback(page, seed: items);
   }
@@ -226,22 +252,29 @@ class MangaKitMangaSource extends JsBackedMangaSource {
       final categories = result['categories'];
       if (categories is! List) return const [];
       return [
-        for (final entry in categories)
-          if (entry is Map)
+        for (final rawEntry in categories)
+          if (rawEntry is Map)
             MangaTag(
               // B405: id aliases + name fallback, never ''.
               id:
-                  (entry['id'] ??
-                          entry['key'] ??
-                          entry['param'] ??
-                          entry['value'] ??
-                          entry['name'] ??
-                          entry['title'] ??
+                  (safeStringMap(rawEntry)['id'] ??
+                          safeStringMap(rawEntry)['key'] ??
+                          safeStringMap(rawEntry)['param'] ??
+                          safeStringMap(rawEntry)['value'] ??
+                          safeStringMap(rawEntry)['name'] ??
+                          safeStringMap(rawEntry)['title'] ??
                           '')
                       .toString(),
-              name: (entry['name'] ?? entry['title'] ?? entry['id'] ?? '')
+              name: (safeStringMap(rawEntry)['name'] ??
+                      safeStringMap(rawEntry)['title'] ??
+                      safeStringMap(rawEntry)['id'] ??
+                      '')
                   .toString(),
-              group: entry['group']?.toString() ?? '',
+              group: safeStringMap(rawEntry)['group']?.toString() ?? '',
+              itemType:
+                  safeStringMap(rawEntry)['itemType']?.toString() ??
+                  'category',
+              label: safeStringMap(rawEntry)['label']?.toString() ?? '',
             ),
       ];
     } catch (_) {
@@ -255,9 +288,14 @@ class MangaKitMangaSource extends JsBackedMangaSource {
     String? tagName,
     int limit = 30,
     int page = 1,
+    String itemType = 'category',
   }) async {
     // B405: category=name, param=id (never null param).
     final name = (tagName == null || tagName.isEmpty) ? tagId : tagName;
+    // B419: itemType 'search' parts load via search.
+    if (itemType == 'search') {
+      return search(name, limit: limit, page: page);
+    }
     final result = await _call('category', {
       'category': name,
       'param': tagId,
@@ -303,7 +341,7 @@ class MangaKitMangaSource extends JsBackedMangaSource {
       if (raw is List)
         for (final entry in raw)
           if (entry is Map)
-            mapMkChapter(entry.cast<String, dynamic>())
+            mapMkChapter(safeStringMap(entry))
           else if (entry is String || entry is num)
             mapMkChapter({'id': '$entry', 'title': '$entry'}),
     ];
@@ -344,6 +382,8 @@ class MangaKitMangaSource extends JsBackedMangaSource {
         result['items'] ??
         result['results'] ??
         result['data'];
+    // B419: index-keyed {images:{1:url,2:url}}.
+    if (images is Map) images = mangaIndexKeyedList(images) ?? images;
     // B403: same page-HTML fallback as the legacy engine.
     if (images is! List || images.isEmpty) {
       final html = result['html'] ?? result['body'] ?? result['content'];
@@ -620,6 +660,21 @@ class MangaKitMangaSource extends JsBackedMangaSource {
 MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
   final tags = <String>[];
   final rawTags = json['tags'];
+  // B419: namespace Map {group: [names]} / {group: name}.
+  if (rawTags is Map) {
+    for (final value in rawTags.values) {
+      if (value is List) {
+        for (final tag in value) {
+          final name = tag is Map
+              ? (tag['name'] ?? tag['title'] ?? '').toString()
+              : '$tag';
+          if (name.trim().isNotEmpty) tags.add(name.trim());
+        }
+      } else if (value != null && '$value'.trim().isNotEmpty) {
+        tags.add('$value'.trim());
+      }
+    }
+  }
   if (rawTags is List) {
     for (final tag in rawTags) {
       if (tag is String) {
@@ -638,7 +693,8 @@ MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
     });
   }
   DateTime? updatedAt;
-  final rawUpdated = json['updatedAt'];
+  final rawUpdated =
+      json['updatedAt'] ?? json['updateTime'] ?? json['lastUpdate'];
   if (rawUpdated is String && rawUpdated.isNotEmpty) {
     updatedAt = DateTime.tryParse(rawUpdated);
   } else if (rawUpdated is num && rawUpdated > 0) {
@@ -698,7 +754,7 @@ MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
     ]),
     author: author.isNotEmpty ? author : pick(const ['subtitle', 'subTitle']),
     status: normalizeMangaStatus(
-      pick(const ['status', 'state', 'serialStatus']),
+      pick(const ['status', 'state', 'serialStatus', 'updateStatus', 'comicStatus', 'mangaStatus', 'serial_status', 'isFinished', 'finished']),
     ),
     year: updatedAt?.year,
     tags: tags,
@@ -708,6 +764,22 @@ MangaItem mapMkComic(Map<String, dynamic> json, {required String sourceId}) {
     contentRating:
         (json['contentRating'] ?? json['ageRating'])?.toString() ?? '',
   );
+}
+
+/// B418: JS results cross as JSON, but a section/entry
+/// whose keys are not strings (or an entry that is a
+/// List) used to die as "type 'String' is not a subtype
+/// of type 'int' of 'index'" with no stack in
+/// diagnostics (ManHuaGui / mxs explore). Convert
+/// defensively instead of cast<>.
+Map<String, dynamic> safeStringMap(dynamic raw) {
+  if (raw is Map<String, dynamic>) return raw;
+  if (raw is Map) {
+    return {
+      for (final e in raw.entries) e.key.toString(): e.value,
+    };
+  }
+  return const {};
 }
 
 List<MangaItem> mapMkComicList(dynamic raw, {required String sourceId}) {
@@ -722,6 +794,10 @@ List<MangaItem> mapMkComicList(dynamic raw, {required String sourceId}) {
       'results',
       'data',
       'manga',
+      // B418: a sections/parts envelope reaching the
+      // list mapper flattens via recursion below.
+      'sections',
+      'parts',
     ]) {
       final v = list[k];
       if (v is List && v.isNotEmpty) {
@@ -736,17 +812,32 @@ List<MangaItem> mapMkComicList(dynamic raw, {required String sourceId}) {
     }
   }
   if (list is! List) return const [];
-  return [
-    for (final entry in list)
-      if (entry is Map)
-        mapMkComic(entry.cast<String, dynamic>(), sourceId: sourceId)
-      else if (entry is String || entry is num)
-        if ('$entry'.trim().isNotEmpty)
+  final out = <MangaItem>[];
+  for (final entry in list) {
+    if (entry is Map) {
+      final map = safeStringMap(entry);
+      // B418: a section entry ({title, items/comics})
+      // flattens; it is not itself a comic.
+      final nested = map['items'] ?? map['comics'] ?? map['list'];
+      if (nested is List &&
+          (map['id'] == null || '${map['id']}'.trim().isEmpty)) {
+        out.addAll(mapMkComicList(map, sourceId: sourceId));
+        continue;
+      }
+      final item = mapMkComic(map, sourceId: sourceId);
+      if (item.id.trim().isNotEmpty) out.add(item);
+    } else if (entry is String || entry is num) {
+      if ('$entry'.trim().isNotEmpty) {
+        out.add(
           mapMkComic({
             'id': '$entry'.trim(),
             'title': '$entry'.trim(),
           }, sourceId: sourceId),
-  ];
+        );
+      }
+    }
+  }
+  return out;
 }
 
 /// Maps one framework-normalized chapter to a [MangaChapter]

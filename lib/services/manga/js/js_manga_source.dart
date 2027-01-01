@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:anikumo/modules/manga/manga_item.dart';
 import 'package:anikumo/services/manga/js/venera_engine.dart';
 import 'package:anikumo/services/manga/manga_source.dart';
+import 'package:anikumo/services/manga/manga_adapt_utils.dart'
+    show mangaIndexKeyedList;
 import 'package:anikumo/services/manga/manga_source_shape.dart';
 import 'package:anikumo/services/storage/storage.dart';
 import 'package:anikumo/services/manga/manga_source_headers.dart';
@@ -72,6 +74,9 @@ class JsMangaSource extends JsBackedMangaSource {
   final String fileName;
   final VeneraEngine engine;
 
+  /// B417: see MangaKitMangaSource._exploreSeenIds.
+  final Set<String> _exploreSeenIds = {};
+
   @override
   String get code => engine.code;
 
@@ -104,6 +109,28 @@ class JsMangaSource extends JsBackedMangaSource {
   Future<List<MangaItem>> popular({int limit = 20, int page = 1}) async {
     final result = await engine.call('explore', {'page': page});
     final items = mapJsComicList(result, sourceId: id);
+    if (page == 1) {
+      _exploreSeenIds
+        ..clear()
+        ..addAll(items.map((e) => e.id));
+    } else if (items.isEmpty ||
+        items.every((e) => _exploreSeenIds.contains(e.id))) {
+      // B417: explore ignored the page; wildcard/blank
+      // search is the paginating catalogue surface.
+      for (final keyword in const ['*', '']) {
+        try {
+          final fallback = await search(keyword, limit: limit, page: page);
+          if (fallback.isNotEmpty &&
+              !fallback.every((e) => _exploreSeenIds.contains(e.id))) {
+            _exploreSeenIds.addAll(fallback.map((e) => e.id));
+            return fallback;
+          }
+        } catch (_) {}
+      }
+      return _withThumbnailConfigs(items);
+    } else {
+      _exploreSeenIds.addAll(items.map((e) => e.id));
+    }
     if (items.isNotEmpty || page > 1) {
       return _withThumbnailConfigs(items);
     }
@@ -141,8 +168,12 @@ class JsMangaSource extends JsBackedMangaSource {
     String? tagName,
     int limit = 30,
     int page = 1,
+    String itemType = 'category',
   }) async {
     final name = (tagName == null || tagName.isEmpty) ? tagId : tagName;
+    if (itemType == 'search') {
+      return search(name, limit: limit, page: page);
+    }
     final result = await engine.call('categoryComics', {
       'category': name,
       'param': tagId,
@@ -681,7 +712,7 @@ MangaItem mapJsComic(Map<String, dynamic> json, {required String sourceId}) {
       'writer',
     ]),
     status: normalizeMangaStatus(
-      pick(const ['status', 'state', 'serialStatus']),
+      pick(const ['status', 'state', 'serialStatus', 'updateStatus', 'comicStatus', 'mangaStatus', 'serial_status', 'isFinished', 'finished']),
     ),
     year: null,
     tags: tags,
@@ -761,7 +792,10 @@ List<MangaItem> mapJsComicList(dynamic result, {required String sourceId}) {
       return;
     }
     if (entry is! Map) return;
-    final map = entry.cast<String, dynamic>();
+    // B418: non-string keys must not die on cast/index.
+    final map = <String, dynamic>{
+      for (final e in entry.entries) e.key.toString(): e.value,
+    };
     // A section, not a comic: a list under any alias and
     // no comic identity of its own.
     if (map['id'] == null && map['cover'] == null) {
@@ -835,10 +869,22 @@ List<MangaTag> mapJsCategories(dynamic result) {
         tags.add(MangaTag(id: entry, name: entry, group: ''));
       }
     } else if (entry is Map) {
-      final name = (entry['name'] ?? entry['title'] ?? '').toString();
+      final name =
+          (entry['name'] ?? entry['title'] ?? entry['label'] ?? '')
+              .toString();
       if (name.isEmpty) continue;
-      final key = (entry['key'] ?? entry['id'] ?? name).toString();
-      tags.add(MangaTag(id: key, name: name, group: ''));
+      final key =
+          (entry['key'] ?? entry['id'] ?? entry['param'] ?? name)
+              .toString();
+      tags.add(
+        MangaTag(
+          id: key,
+          name: name,
+          group: entry['group']?.toString() ?? '',
+          itemType: entry['itemType']?.toString() ?? 'category',
+          label: entry['label']?.toString() ?? '',
+        ),
+      );
     }
   }
   return tags;
@@ -1027,6 +1073,11 @@ List<MangaPage> mapJsPages(Map<String, dynamic> result) {
   // chapter markup (html/body/content) instead of a URL
   // list still yields pages via lazy-attr/srcset/background
   // extraction, instead of an empty chapter.
+  // B419: index-keyed {images:{1:url,2:url}}.
+  if (images is! List || images.isEmpty) {
+    images = mangaIndexKeyedList(result['images'] ?? result['pages']) ??
+        images;
+  }
   if (images is! List || images.isEmpty) {
     final html = result['html'] ?? result['body'] ?? result['content'];
     if (html is String && html.contains('<')) {

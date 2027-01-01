@@ -249,7 +249,7 @@ class _MangaCategoriesTabState extends State<MangaCategoriesTab> {
             for (final tag in group.tags)
               ActionChip(
                 label: Text(
-                  tag.name,
+                  tag.displayName,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -352,7 +352,10 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
     final gen = ++_loadGen;
     try {
       final items = await widget.args.source
-          .byTag(widget.tag.id, tagName: widget.tag.name, limit: _pageSize)
+          .byTag(widget.tag.id,
+              tagName: widget.tag.name,
+              limit: _pageSize,
+              itemType: widget.tag.itemType)
           .timeout(const Duration(seconds: 30));
       if (!mounted || gen != _loadGen) return;
       setState(() {
@@ -395,6 +398,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
             tagName: widget.tag.name,
             limit: _pageSize,
             page: _nextPage,
+            itemType: widget.tag.itemType,
           )
           .timeout(const Duration(seconds: 30));
       if (!mounted || gen != _loadGen) return;
@@ -418,7 +422,7 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
     final displayed = _displayed;
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.tag.name),
+        title: Text(widget.tag.displayName),
         actions: [
           PopupMenuButton<MangaItemSort>(
             icon: const Icon(Icons.sort),
@@ -526,7 +530,24 @@ class _MangaCategoryPageState extends State<MangaCategoryPage> {
                     ),
                     Expanded(
                       child: displayed.isEmpty
-                          ? Center(child: Text(S.t('筛选后没有漫画')))
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(S.t('筛选后没有漫画')),
+                                  if (_hasMore) ...[
+                                    const SizedBox(height: 10),
+                                    OutlinedButton(
+                                      onPressed:
+                                          _loadingMore ? null : _loadMore,
+                                      child: Text(_loadingMore
+                                          ? S.t('正在加载更多…')
+                                          : S.t('加载更多继续找')),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            )
                           : NotificationListener<ScrollNotification>(
                   onNotification: (notification) {
                     // Batch 16: prefetch the next page before the

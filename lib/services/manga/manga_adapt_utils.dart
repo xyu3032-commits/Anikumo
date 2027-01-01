@@ -56,6 +56,8 @@ String _pick(Map<dynamic, dynamic> m, List<String> keys) {
     final v = m[k];
     if (v is String && v.trim().isNotEmpty) return v.trim();
     if (v is num) return '$v';
+    // B419: isFinished/finished booleans.
+    if (v is bool) return v ? 'finished' : 'ongoing';
     if (v is List) {
       // Author/tag lists: [{name:..}, 'x'] joins readable.
       final parts = [
@@ -126,8 +128,15 @@ MangaItem? adaptMangaItem(dynamic raw, {required String source}) {
     'slug',
     'url',
     'href',
+    'uuid',
+    'gid',
+    'aid',
+    'path_word',
   ]);
-  final title = pick(const ['title', 'name', 'bookName', 'comicName', 'label']);
+  final title = pick(const [
+    'title', 'name', 'bookName', 'comicName', 'label',
+    'comicTitle', 'bookTitle',
+  ]);
   if (id.isEmpty && title.isEmpty) return null;
   final yearRaw = pick(const ['year', 'publishYear', 'releaseYear']);
   final tagsRaw = m['tags'] ?? attrs['tags'] ?? m['genres'] ?? attrs['genres'];
@@ -145,11 +154,17 @@ MangaItem? adaptMangaItem(dynamic raw, {required String source}) {
         'img',
         'pic',
         'poster',
+        'cover_url',
+        'thumbnailUrl',
+        'imageUrl',
+        'picUrl',
       ]),
     ),
-    author: pick(const ['author', 'authors', 'artist', 'writer']),
+    author: pick(const [
+      'author', 'authors', 'artist', 'writer', 'subTitle', 'subtitle',
+    ]),
     status: normalizeMangaStatus(
-      pick(const ['status', 'state', 'serialStatus']),
+      pick(const ['status', 'state', 'serialStatus', 'updateStatus', 'comicStatus', 'mangaStatus', 'serial_status', 'isFinished', 'finished']),
     ),
     year: int.tryParse(yearRaw),
     tags: [
@@ -166,9 +181,32 @@ MangaItem? adaptMangaItem(dynamic raw, {required String source}) {
                       : ''),
       if (tagsRaw is String)
         ...tagsRaw.split(RegExp(r'[,，、]')).map((s) => s.trim()),
+      // B419: namespace Map {group: [names]} / {group: name}.
+      if (tagsRaw is Map)
+        for (final value in tagsRaw.values)
+          if (value is List)
+            for (final t in value)
+              if (t is Map)
+                _pick(t, const ['name', 'title', 'label'])
+              else
+                '$t'.trim()
+          else if (value != null)
+            '$value'.trim(),
     ].where((t) => t.isNotEmpty).toList(),
     source: source,
   );
+}
+
+/// B419: index-keyed object {1: url, 2: url} as an
+/// ordered list; null when no numeric keys.
+List<dynamic>? mangaIndexKeyedList(dynamic raw) {
+  if (raw is! Map) return null;
+  final keys = [
+    for (final k in raw.keys)
+      if (int.tryParse('$k') != null) '$k',
+  ]..sort((a, b) => int.parse(a).compareTo(int.parse(b)));
+  if (keys.isEmpty) return null;
+  return [for (final k in keys) raw[k] ?? raw[int.parse(k)]];
 }
 
 List<MangaItem> adaptMangaItems(dynamic raw, {required String source}) => [

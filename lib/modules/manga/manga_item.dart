@@ -326,20 +326,35 @@ class MangaTag {
     required this.id,
     required this.name,
     required this.group,
+    this.itemType = 'category',
+    this.label = '',
   });
 
   final String id;
   final String name;
 
-  /// genre / theme / format / content.
+  /// genre / theme / format / content, or a source
+  /// category-part name.
   final String group;
+
+  /// B419: 'category' loads via categoryComics, 'search'
+  /// via search.load(name) — Venera category parts
+  /// declare itemType per part.
+  final String itemType;
+
+  /// B419: display label when it differs from [name]
+  /// (the load argument: category / search keyword).
+  final String label;
+
+  String get displayName => label.isEmpty ? name : label;
 
   String get groupLabel => switch (group) {
         'genre' => S.t('题材'),
         'theme' => S.t('主题'),
         'format' => S.t('形式'),
         'content' => S.t('内容'),
-        _ => S.t('其他'),
+        // B419: a source part name is its own label.
+        _ => group.isEmpty ? S.t('其他') : group,
       };
 
   factory MangaTag.fromApi(Map<String, dynamic> json) {

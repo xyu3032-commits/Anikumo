@@ -47,20 +47,45 @@ class MangaPage {
 String normalizeMangaStatus(String raw) {
   final value = raw.trim().toLowerCase();
   if (value.isEmpty) return '';
-  if (value == 'ongoing' ||
-      value.contains('连载') ||
-      value.contains('連載')) {
+  // B417: sources spell status many ways (finished / 完本 /
+  // 休刊 / 更新中 ...). Anything unrecognized is UNKNOWN
+  // ('') — returning the raw spelling made the status
+  // filter kill every such item (筛选后 0 条 on device).
+  if (value.contains('连载') ||
+      value.contains('連載') ||
+      value.contains('更新中') ||
+      value.contains('ongoing') ||
+      value.contains('serial') ||
+      value.contains('updating')) {
     return 'ongoing';
   }
-  if (value == 'completed' ||
-      value.contains('完结') ||
+  if (value.contains('完结') ||
       value.contains('完結') ||
-      value.contains('已完')) {
+      value.contains('完本') ||
+      value.contains('全本') ||
+      value.contains('已完成') ||
+      value.contains('已完') ||
+      value.contains('finished') ||
+      value.contains('complete') ||
+      value == 'ended' ||
+      value == 'end' ||
+      value == 'done') {
     return 'completed';
   }
-  if (value == 'hiatus') return 'hiatus';
-  if (value == 'cancelled' || value.contains('腰斩')) return 'cancelled';
-  return value;
+  if (value.contains('hiatus') ||
+      value.contains('休刊') ||
+      value.contains('停更') ||
+      value.contains('暂停') ||
+      value.contains('paused')) {
+    return 'hiatus';
+  }
+  if (value.contains('cancel') ||
+      value.contains('腰斩') ||
+      value.contains('已取消') ||
+      value.contains('弃坑')) {
+    return 'cancelled';
+  }
+  return '';
 }
 
 /// A manga source — the zone's equivalent of one Anikumo rule
@@ -96,6 +121,7 @@ abstract class MangaSource {
     String? tagName,
     int limit = 30,
     int page = 1,
+    String itemType = 'category',
   }) async =>
       const [];
 

@@ -987,7 +987,7 @@ var __anikumoEmptyElement = {
   // id checks) instead of crashing the whole list.
   get attributes() {
     return typeof Proxy === 'function'
-        ? new Proxy({}, { get: function () { return ''; } })
+        ? new Proxy({}, { get: function (t, p) { return typeof p === 'symbol' ? undefined : ''; } })
         : {};
   },
   getAttribute: function () { return null; },
@@ -2215,6 +2215,63 @@ function __anikumoNormalizeCfg(sourceKey, mode, url, cfg) {
   delete copy.modifyImage;
   return copy;
 }
+async function __anikumoCategories(src) {
+  var cat = src.category || {};
+  if (Array.isArray(cat.categories)) return cat.categories;
+  if (!Array.isArray(cat.parts)) return null;
+  var out = [];
+  function push(entry, part, paramHint) {
+    var itemType = part.itemType === 'search' ? 'search' : 'category';
+    if (entry && typeof entry === 'object') {
+      var target = entry.target || {};
+      var attrs = target.attributes || {};
+      var name = attrs.category != null ? attrs.category
+        : target.keyword != null ? target.keyword
+        : entry.name != null ? entry.name
+        : entry.title != null ? entry.title : entry.label;
+      if (name == null || name === '') return;
+      var param = attrs.param != null ? attrs.param
+        : target.param != null ? target.param
+        : entry.param != null ? entry.param
+        : entry.id != null ? entry.id
+        : paramHint != null ? paramHint : name;
+      out.push({
+        name: String(name),
+        label: String(entry.label != null ? entry.label : name),
+        id: param === '' ? String(name) : String(param),
+        group: part.name || '',
+        itemType: target.page === 'search' || target.action === 'search'
+          ? 'search' : itemType,
+      });
+    } else if (entry != null && entry !== '') {
+      var p2 = paramHint != null ? paramHint : entry;
+      out.push({
+        name: String(entry),
+        id: p2 === '' ? String(entry) : String(p2),
+        group: part.name || '',
+        itemType: itemType,
+      });
+    }
+  }
+  for (var i = 0; i < cat.parts.length; i++) {
+    var part = cat.parts[i];
+    if (!part || typeof part !== 'object') continue;
+    var entries = part.categories || [];
+    if (part.type === 'dynamic' && typeof part.loader === 'function') {
+      try {
+        var loaded = await part.loader.call(part);
+        if (Array.isArray(loaded)) entries = loaded;
+      } catch (e) { /* keep fixed entries */ }
+    }
+    var params = part.categoryParams || [];
+    for (var j = 0; j < entries.length; j++) {
+      push(entries[j], part,
+        params[j] !== undefined ? params[j]
+          : (part.groupParam != null ? part.groupParam : undefined));
+    }
+  }
+  return out;
+}
 globalThis.__anikumoCall = async function (sourceKey, kind, args) {
   var src = globalThis.__anikumoSources[sourceKey];
   if (!src) throw new Error('source not initialized: ' + sourceKey);
@@ -2251,11 +2308,29 @@ globalThis.__anikumoCall = async function (sourceKey, kind, args) {
       return null;
     }
   } else if (kind === 'categories') {
-    r = (src.category && src.category.categories) || null;
+    // B419: category.parts shapes (fixed strings +
+    // categoryParams/groupParam, {label,target} entries,
+    // dynamic loader, itemType search) — the old read of
+    // src.category.categories found nothing on every
+    // parts-style source.
+    r = await __anikumoCategories(src);
   } else if (kind === 'categoryComics') {
+    var catOpts419 = __anikumoDefaultOptions(src.categoryComics);
+    if (!catOpts419.length
+        && src.categoryComics
+        && typeof src.categoryComics.optionLoader === 'function') {
+      try {
+        var groups419 = await src.categoryComics.optionLoader(
+            args.category, args.param || '');
+        if (Array.isArray(groups419)) {
+          catOpts419 = groups419.map(function (g) {
+            return __anikumoDefaultOptions({ optionList: [g] })[0] || '';
+          });
+        }
+      } catch (e) { /* empty defaults, load still runs */ }
+    }
     r = await src.categoryComics.load(
-        args.category, args.param || '',
-        __anikumoDefaultOptions(src.categoryComics), args.page);
+        args.category, args.param || '', catOpts419, args.page);
   } else if (kind === 'settingsSchema') {
     // Batch 191: expose the source's declared settings
     // schema so the app can render editors in its own

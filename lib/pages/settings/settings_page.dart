@@ -17,12 +17,17 @@ class _SettingsCategory {
     required this.description,
     required this.icon,
     required this.path,
+    this.keywords = '',
   });
 
   final String label;
   final String description;
   final IconData icon;
   final String path;
+
+  /// B421: extra search terms (synonyms / sub-features)
+  /// so searching a feature name finds its category.
+  final String keywords;
 }
 
 class _SettingsGroup {
@@ -70,12 +75,21 @@ const List<_SettingsGroup> _settingsGroups = [
         description: '番剧资源规则',
         icon: AnikumoIcons.extension_rounded,
         path: '/settings/plugin',
+        keywords: '规则 源 插件 仓库',
+      ),
+      _SettingsCategory(
+        label: 'MCP 服务',
+        description: '外部 AI / Codex 连接操控漫画源',
+        icon: AnikumoIcons.hub_rounded,
+        path: '/settings/mcp',
+        keywords: 'mcp ai codex 令牌 端口 漫画源 请求头 诊断 插件 token',
       ),
       _SettingsCategory(
         label: '下载设置',
         description: '并发数与弹幕缓存',
         icon: AnikumoIcons.downloading_rounded,
         path: '/settings/download-settings',
+        keywords: '下载 并发 缓存',
       ),
     ],
   ),
@@ -87,6 +101,7 @@ const List<_SettingsGroup> _settingsGroups = [
         description: '主题、配色与字体',
         icon: AnikumoIcons.palette_rounded,
         path: '/settings/theme',
+        keywords: '主题 深色 字体 配色',
       ),
       _SettingsCategory(
         label: '界面设置',
@@ -99,24 +114,28 @@ const List<_SettingsGroup> _settingsGroups = [
         description: '追番状态与多设备同步',
         icon: AnikumoIcons.cloud_rounded,
         path: '/settings/sync',
+        keywords: '同步 webdav bangumi 备份 云',
       ),
       _SettingsCategory(
         label: 'Anikumo 增强',
         description: '字体、启动页、定时深色、应用锁、存储与历史工具',
         icon: AnikumoIcons.auto_awesome_rounded,
         path: '/settings/extras',
+        keywords: '应用锁 字体 启动页 历史 存储 备份',
       ),
       _SettingsCategory(
         label: '工具箱',
         description: '卡片样式、玻璃效果、本地备份与常用工具',
         icon: AnikumoIcons.construction_rounded,
         path: '/settings/toolbox',
+        keywords: '备份 工具 卡片 玻璃',
       ),
       _SettingsCategory(
         label: '网络设置',
         description: '访问加速与代理',
         icon: AnikumoIcons.language_rounded,
         path: '/settings/proxy',
+        keywords: '代理 网络 加速 dns',
       ),
     ],
   ),
@@ -128,12 +147,14 @@ const List<_SettingsGroup> _settingsGroups = [
         description: '应用与规则更新',
         icon: AnikumoIcons.update_rounded,
         path: '/settings/update',
+        keywords: '更新 热修复 版本 检查',
       ),
       _SettingsCategory(
         label: '存储与日志',
         description: '图片缓存与错误日志',
         icon: AnikumoIcons.storage_rounded,
         path: '/settings/storage',
+        keywords: '缓存 日志 存储 清理 沙箱 录制 巡检 预下载',
       ),
       _SettingsCategory(
         label: '关于',
@@ -329,7 +350,7 @@ class SettingsIndexPage extends StatelessWidget {
   }
 }
 
-class _SettingsMenu extends StatelessWidget {
+class _SettingsMenu extends StatefulWidget {
   const _SettingsMenu({
     required this.wide,
     this.selectedPath,
@@ -341,7 +362,54 @@ class _SettingsMenu extends StatelessWidget {
   final ValueChanged<String> onSelect;
 
   @override
+  State<_SettingsMenu> createState() => _SettingsMenuState();
+}
+
+class _SettingsMenuState extends State<_SettingsMenu> {
+  // B420 feature layering: settings grew past scanning —
+  // a search box filters categories across groups, groups
+  // stay as the layer structure when not searching.
+  String _query = '';
+  final _searchController = TextEditingController();
+
+  bool get wide => widget.wide;
+  String? get selectedPath => widget.selectedPath;
+  ValueChanged<String> get onSelect => widget.onSelect;
+
+  bool _matches(_SettingsGroup group, _SettingsCategory c, String q) =>
+      S.t(c.label).toLowerCase().contains(q) ||
+      c.label.toLowerCase().contains(q) ||
+      S.t(c.description).toLowerCase().contains(q) ||
+      c.description.toLowerCase().contains(q) ||
+      c.keywords.toLowerCase().contains(q) ||
+      S.t(group.title).toLowerCase().contains(q) ||
+      group.title.contains(q);
+
+  List<_SettingsGroup> get _visibleGroups {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return _settingsGroups;
+    return [
+      for (final group in _settingsGroups)
+        if (group.categories.any((c) => _matches(group, c, q)))
+          _SettingsGroup(
+            title: group.title,
+            categories: [
+              for (final c in group.categories)
+                if (_matches(group, c, q)) c,
+            ],
+          ),
+    ];
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final groups = _visibleGroups;
     return ScrollConfiguration(
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: ListView(
@@ -349,7 +417,36 @@ class _SettingsMenu extends StatelessWidget {
             ? const EdgeInsets.fromLTRB(4, 0, 0, 12)
             : const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          for (final group in _settingsGroups)
+          Padding(
+            padding: EdgeInsets.fromLTRB(wide ? 16 : 0, 8, wide ? 16 : 0, 4),
+            child: TextField(
+              decoration: InputDecoration(
+                hintText: S.t('搜索设置'),
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _query.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () => setState(() {
+                          _query = '';
+                          _searchController.clear();
+                        }),
+                      ),
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+              ),
+              controller: _searchController,
+              onChanged: (v) => setState(() => _query = v),
+            ),
+          ),
+          if (groups.isEmpty)
+            Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text(S.t('没有匹配的设置')),
+            ),
+          for (final group in groups)
             if (wide) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(28, 16, 28, 8),

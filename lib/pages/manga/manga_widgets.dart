@@ -361,6 +361,11 @@ class MangaRailCard extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, constraints) {
             final cardWidth = width.isInfinite ? constraints.maxWidth : width;
+            // B417: grid card fed the RAW coverUrl to the
+            // image cache (MangaCover normalized, this card
+            // didn't) — protocol-relative / spaced / &amp;
+            // covers all failed here while showing elsewhere.
+            final coverUrl = MangaSourceHeaders.normalizeUrl(item.coverUrl);
             return SizedBox(
               width: cardWidth,
               // The cover flexes to whatever height the cell/rail
@@ -382,7 +387,7 @@ class MangaRailCard extends StatelessWidget {
                         children: [
                           ClipRRect(
                             borderRadius: BorderRadius.circular(14),
-                            child: item.coverUrl.isEmpty
+                            child: coverUrl.isEmpty
                                 ? Container(
                                     color: theme
                                         .colorScheme
@@ -393,10 +398,31 @@ class MangaRailCard extends StatelessWidget {
                                       ),
                                     ),
                                   )
-                                : item.coverUrl.startsWith('file://')
+                                : coverUrl.startsWith('data:')
+                                ? Image.memory(
+                                    Uri.parse(coverUrl).data!.contentAsBytes(),
+                                    width: cardWidth,
+                                    fit: BoxFit.cover,
+                                    cacheWidth: (cardWidth *
+                                            MediaQuery.devicePixelRatioOf(
+                                              context,
+                                            ))
+                                        .round(),
+                                    errorBuilder: (context, _, _) => Container(
+                                      color: theme
+                                          .colorScheme
+                                          .surfaceContainerHighest,
+                                      child: const Center(
+                                        child: Icon(
+                                          AnikumoIcons.broken_image_outlined,
+                                        ),
+                                      ),
+                                    ),
+                                  )
+                                : coverUrl.startsWith('file://')
                                 // Batch 102: local (imported) books.
                                 ? Image.file(
-                                    File(Uri.parse(item.coverUrl).toFilePath()),
+                                    File(Uri.parse(coverUrl).toFilePath()),
                                     width: cardWidth,
                                     fit: BoxFit.cover,
                                     cacheWidth:
@@ -420,7 +446,7 @@ class MangaRailCard extends StatelessWidget {
                                 // Batch 102: covers whose bytes an
                                 // onResponse transform must fix.
                                 ? MangaTransformedImage(
-                                    url: item.coverUrl,
+                                    url: coverUrl,
                                     headers: mangaCoverEffectiveHeaders(item),
                                     cacheManager: mangaCoverCacheManager,
                                     transform: coverTransformCallback(item)!,
@@ -449,7 +475,7 @@ class MangaRailCard extends StatelessWidget {
                                     ),
                                   )
                                 : CachedNetworkImage(
-                                    imageUrl: item.coverUrl,
+                                    imageUrl: coverUrl,
                                     httpHeaders: mangaCoverEffectiveHeaders(
                                       item,
                                     ),

@@ -642,7 +642,11 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     // Batch 47: pinned sources lead the list.
-    final sources = MangaSources.sortForDisplay(MangaSources.all());
+    // B420 plugin-style management: disabled sources stay
+    // listed here (with an enable switch) even though they
+    // leave every browse surface.
+    final sources =
+        MangaSources.sortForDisplay(MangaSources.allIncludingDisabled());
     // Batch 62: was MangaSources.active() — with zero
     // sources installed that throws inside build(), which
     // in release mode is the pure-grey screen users hit on
@@ -767,12 +771,24 @@ class _MangaSourcesPageState extends State<MangaSourcesPage> {
                   ],
                 ],
               ),
-              subtitle: Text(S.f('{} · 已导入', [source.description])),
+              subtitle: Text(
+                MangaSources.isDisabled(source.id)
+                    ? S.f('{} · 已停用', [source.description])
+                    : S.f('{} · 已导入', [source.description]),
+              ),
               trailing: _selecting
                   ? null
                   : Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (source.id != LocalMangaSource.sourceId)
+                    Switch(
+                      value: !MangaSources.isDisabled(source.id),
+                      onChanged: (enabled) async {
+                        await MangaSources.setDisabled(source.id, !enabled);
+                        if (mounted) setState(() {});
+                      },
+                    ),
                   if (source is JsBackedMangaSource)
                     IconButton(
                       tooltip: S.t('源账号登录'),

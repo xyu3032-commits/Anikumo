@@ -107,7 +107,12 @@ class MangaItemFilter {
     final q = tagQuery.trim().toLowerCase();
     return [
       for (final item in items)
-        if ((statuses.isEmpty || statuses.contains(item.status)) &&
+        // B417: unknown status ('' — most list endpoints
+        // don't report one) is never killed by the status
+        // filter; only a KNOWN different status filters out.
+        if ((statuses.isEmpty ||
+                item.status.isEmpty ||
+                statuses.contains(item.status)) &&
             (yearMin == null || (item.year ?? -1) >= yearMin!) &&
             (yearMax == null || (item.year ?? 99999) <= yearMax!) &&
             (!hasCoverOnly || item.coverUrl.isNotEmpty) &&

@@ -277,14 +277,16 @@ List<Map<String, String>> expandedHeaderCandidates({
 /// shapes (desktop UA + source Referer + image Accept)
 /// rank above exotic ones.
 int headerComboScore(Map<String, String> combo) {
+  // B420: user/AI combos may use lowercase header names.
+  final lower = {for (final e in combo.entries) e.key.toLowerCase(): e.value};
   var score = 0;
-  final ua = combo['User-Agent'] ?? '';
+  final ua = lower['user-agent'] ?? '';
   if (ua == MangaUaLibrary.chromeWin) score += 40;
   if (ua == MangaUaLibrary.chromeAndroid) score += 35;
   if (ua.isNotEmpty) score += 10;
-  if ((combo['Referer'] ?? '').isNotEmpty) score += 20;
-  if ((combo['Accept'] ?? '').contains('image')) score += 10;
-  if (combo.containsKey('Accept-Language')) score += 5;
-  if (combo.containsKey('Sec-Fetch-Dest')) score += 5;
+  if ((lower['referer'] ?? '').isNotEmpty) score += 20;
+  if ((lower['accept'] ?? '').contains('image')) score += 10;
+  if (lower.containsKey('accept-language')) score += 5;
+  if (lower.containsKey('sec-fetch-dest')) score += 5;
   return score;
 }

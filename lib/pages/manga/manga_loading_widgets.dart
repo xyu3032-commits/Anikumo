@@ -194,7 +194,13 @@ class MangaListFooter extends StatelessWidget {
     if (!hasMore) {
       return Text(S.f('没有更多了 · 共 {} 部', [count]), style: style);
     }
-    return Text(S.t('继续下滑自动加载'), style: style);
+    // B417: tappable — when the grid is shorter than the
+    // viewport the scroll trigger never fires and loading
+    // stalled at the first page.
+    return OutlinedButton(
+      onPressed: onRetry,
+      child: Text(S.f('加载更多 · 已加载 {} 部', [count])),
+    );
   }
 }
 

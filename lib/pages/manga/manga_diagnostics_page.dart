@@ -152,8 +152,17 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
         return line + _findingLines(classifyMangaDiagnostic(resultCount: 0));
       }
       return line;
-    } catch (e) {
+    } catch (e, stack) {
       watch.stop();
+      // B418: a bare Dart type error with no stack is
+      // unlocatable (ManHuaGui/mxs index error); carry
+      // the first frames in the report.
+      final frames = stack
+          .toString()
+          .split('\n')
+          .where((l) => l.trim().isNotEmpty)
+          .take(3)
+          .join(' | ');
       final finding = classifyMangaDiagnostic(errorText: '$e');
       if (finding.category == MangaDiagnosticCategory.verification ||
           finding.category == MangaDiagnosticCategory.loginRequired) {
@@ -161,6 +170,7 @@ class _MangaDiagnosticsPageState extends State<MangaDiagnosticsPage> {
       }
       return '  [$label] 失败 · '
           '${(watch.elapsedMilliseconds / 1000).toStringAsFixed(1)}s · $e'
+          '${frames.isEmpty ? '' : '\n    at $frames'}'
           '${_findingLines(finding)}';
     }
   }

@@ -1,7 +1,10 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 
 import 'package:anikumo/services/manga/manga_engine_extras.dart';
-import 'package:anikumo/services/manga/manga_header_presets.dart';
+import 'package:anikumo/services/manga/manga_header_library.dart';
+import 'package:anikumo/services/manga/manga_header_strategies.dart';
 import 'package:anikumo/services/manga/manga_image_pipeline.dart';
 import 'package:anikumo/services/manga/manga_source_headers.dart';
 
@@ -90,9 +93,9 @@ class MangaHeaderProbe {
       _rootOf(targetUrl),
       '',
     }..removeWhere((r) => r.isNotEmpty && !r.startsWith('http'));
-    // B401: expanded tiered library (13 UAs × Referer
-    // forms × header groups), capped at 36 real tries.
-    return expandedHeaderCandidates(
+    // B419: staged library (B401 tiers + extra UAs /
+    // groups / app shapes), capped at 48 real tries.
+    return stagedHeaderCandidates(
       keep: keep,
       referers: referers.toList(),
     );
@@ -171,14 +174,35 @@ class MangaHeaderProbe {
         error: 'no-target',
       );
     }
-    final perTarget = [for (final t in targets) combosFor(t)];
+    // B420: caller/AI combos get the same forbidden-header
+    // strip as staged ones (a manual Accept-Encoding here
+    // would kill auto-decompression and fake a failure).
+    final perTarget = [
+      for (final t in targets)
+        [for (final c in combosFor(t)) stripForbiddenHeaders(c)],
+    ];
+    final deadline = DateTime.now().add(const Duration(seconds: 90));
+    var rateLimitedHits = 0;
+    var networkHits = 0;
     final total = perTarget.fold(0, (sum, c) => sum + c.length);
     var tried = 0;
     int? lastStatus;
     var lastError = '';
     for (var i = 0; i < targets.length; i++) {
       final target = targets[i];
-      for (final combo in perTarget[i]) {
+      final queue = List<Map<String, String>>.of(perTarget[i]);
+      final reorderedFor = <MangaProbeFailure>{};
+      while (queue.isNotEmpty) {
+        if (DateTime.now().isAfter(deadline)) {
+          return MangaHeaderProbeResult(
+            ok: false,
+            tried: tried,
+            targetUrl: target,
+            lastStatus: lastStatus,
+            error: 'probe-timeout',
+          );
+        }
+        final combo = queue.removeAt(0);
         if (isCancelled?.call() ?? false) {
           return MangaHeaderProbeResult(
             ok: false,
@@ -209,11 +233,24 @@ class MangaHeaderProbe {
               response.statusCode! >= 200 &&
               response.statusCode! < 300 &&
               looksLikeImageBytes(bytes)) {
-            await MangaSourceHeaders.save(sourceId, combo);
+            // B420: the jar cookie rode along for probing;
+            // persisting it as a custom header freezes a
+            // session that will expire and then shadow the
+            // fresh jar value. Save the combo without it
+            // (merge() re-adds the live jar cookie).
+            final jarCookie = MangaSourceHeaders.cookieHeaderFor(target);
+            final toSave = {
+              for (final e in combo.entries)
+                if (!(e.key.toLowerCase() == 'cookie' &&
+                    jarCookie.isNotEmpty &&
+                    e.value == jarCookie))
+                  e.key: e.value,
+            };
+            await MangaSourceHeaders.save(sourceId, toSave);
             return MangaHeaderProbeResult(
               ok: true,
               tried: tried,
-              headers: combo,
+              headers: toSave,
               targetUrl: target,
               lastStatus: lastStatus,
             );
@@ -237,7 +274,51 @@ class MangaHeaderProbe {
             );
           }
         } catch (e) {
+          lastStatus = null;
           lastError = '$e';
+        }
+        // B419: first failure of each kind reorders the
+        // remaining combinations for that failure type
+        // (403→Referer/Sec-Fetch, 400→minimal, ...).
+        final failure = classifyProbeFailure(
+          status: lastStatus,
+          error: lastError,
+        );
+        // B420: hammering a 429 or a dead network with 48
+        // combinations only deepens the limit / wastes the
+        // user's time. Two 429s or six straight network
+        // errors end the probe with an honest error.
+        if (failure == MangaProbeFailure.rateLimited) {
+          rateLimitedHits++;
+          if (rateLimitedHits >= 2) {
+            return MangaHeaderProbeResult(
+              ok: false,
+              tried: tried,
+              targetUrl: target,
+              lastStatus: lastStatus,
+              error: 'rate-limited',
+            );
+          }
+        }
+        if (failure == MangaProbeFailure.network) {
+          networkHits++;
+          if (networkHits >= 6) {
+            return MangaHeaderProbeResult(
+              ok: false,
+              tried: tried,
+              targetUrl: target,
+              lastStatus: lastStatus,
+              error: lastError,
+            );
+          }
+        } else {
+          networkHits = 0;
+        }
+        if (queue.isNotEmpty && reorderedFor.add(failure)) {
+          final reordered = reorderCombosForFailure(queue, failure);
+          queue
+            ..clear()
+            ..addAll(reordered);
         }
       }
       // A target that 404s under every combination is a
@@ -264,9 +345,12 @@ class MangaHeaderProbe {
     if (mitigated.contains('challenge')) return true;
     if (bytes.isEmpty || looksLikeImageBytes(bytes)) return false;
     // Challenge pages are HTML; scan the head only.
-    final head = String.fromCharCodes(
-      bytes.take(8192).map((b) => b < 128 ? b : 32),
-    ).toLowerCase();
+    // B420: decode as UTF-8 (lossy) — the old latin1-ish
+    // scan replaced every non-ASCII byte, so the Chinese
+    // verification markers could never match.
+    final head = utf8
+        .decode(bytes.take(8192).toList(), allowMalformed: true)
+        .toLowerCase();
     return head.contains('just a moment') ||
         head.contains('attention required') ||
         head.contains('cf-challenge') ||

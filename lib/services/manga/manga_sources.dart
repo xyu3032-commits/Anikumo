@@ -252,17 +252,78 @@ class MangaSources {
   static List<MangaSource>? _allCache;
   static List<JsBackedMangaSource>? _allCacheJs;
   static List<LegadoNovelSource>? _allCacheNovel;
+  static int _allCacheDisabled = -1;
+  static Set<String> _allCacheDisabledSet = const {};
+
+  /// B420: plugin-style enable/disable. Disabled sources
+  /// stay installed (code/settings/cookies kept) but leave
+  /// every browse/search surface until re-enabled. The
+  /// local library can never be disabled.
+  static Set<String> disabledIds() {
+    try {
+      final raw = GStorage.getSetting(SettingsKeys.mangaDisabledSourceIds);
+      if (raw.isEmpty) return const {};
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return {
+          for (final e in decoded)
+            if (e.toString() != LocalMangaSource.sourceId) e.toString(),
+        };
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  static bool isDisabled(String id) => disabledIds().contains(id);
+
+  static Future<void> setDisabled(String id, bool disabled) async {
+    if (id == LocalMangaSource.sourceId) return;
+    final ids = {...disabledIds()};
+    if (disabled) {
+      ids.add(id);
+    } else {
+      ids.remove(id);
+    }
+    await GStorage.putSetting(
+      SettingsKeys.mangaDisabledSourceIds,
+      jsonEncode(ids.toList()),
+    );
+    _allCache = null;
+    _bump();
+    MangaApi.clearCaches();
+    if (disabled &&
+        GStorage.getSetting(SettingsKeys.mangaActiveSource) == id) {
+      final rest = all();
+      await setActive(rest.isEmpty ? '' : rest.first.id);
+    }
+  }
+
+  /// Every installed source including disabled ones (the
+  /// management / plugin list view).
+  static List<MangaSource> allIncludingDisabled() {
+    final combined = [...installed(), ...legadoAdapters()];
+    if (LocalMangaLibrary.cachedBooks.isEmpty) return combined;
+    return [...combined, LocalMangaSource.instance];
+  }
 
   static List<MangaSource> all() {
     final js = installed();
     final novel = NovelSources.imported();
+    final disabled = disabledIds();
     final cached = _allCache;
     if (cached != null &&
         identical(_allCacheJs, js) &&
-        identical(_allCacheNovel, novel)) {
+        identical(_allCacheNovel, novel) &&
+        _allCacheDisabled == disabled.length &&
+        disabled.every(_allCacheDisabledSet.contains)) {
       return cached;
     }
-    final combined = [...js, ...legadoAdapters()];
+    _allCacheDisabled = disabled.length;
+    _allCacheDisabledSet = disabled;
+    final combined = [
+      for (final s in [...js, ...legadoAdapters()])
+        if (!disabled.contains(s.id)) s,
+    ];
     _allCache = combined;
     _allCacheJs = js;
     _allCacheNovel = novel;
@@ -585,7 +646,18 @@ class MangaSources {
   /// batch removal. Deleting several sources used to pay
   /// the full blob encode + decode per source and stalled
   /// the management page. Returns how many were removed.
-  static Future<int> removeInstalledBatch(Set<String> ids) async {
+  static Future<int> removeInstalledBatch(Set<String> rawIds) async {
+    // B420: deleting a SOURCE must never delete locally
+    // imported manga. The local-library facade and any
+    // local book id are stripped here at the registry
+    // layer, so no caller (UI batch delete, MCP, future
+    // automation) can route them into file deletion.
+    final ids = {
+      for (final id in rawIds)
+        if (id != LocalMangaSource.sourceId &&
+            LocalMangaLibrary.byId(id) == null)
+          id,
+    };
     if (ids.isEmpty) return 0;
     var removed = 0;
     final novelIds = <String>{};
@@ -615,6 +687,12 @@ class MangaSources {
       _invalidateInstalled();
     }
     if (removed > 0) {
+      final disabled = {...disabledIds()}..removeAll(ids);
+      await GStorage.putSetting(
+        SettingsKeys.mangaDisabledSourceIds,
+        jsonEncode(disabled.toList()),
+      );
+      _allCache = null;
       _bump();
       MangaApi.clearCaches();
       // If the active source went away, fall back to the

@@ -238,7 +238,12 @@ class CompatElement {
   }
 }
 
-const EMPTY_ATTRS = new Proxy({}, { get: () => '' });
+// B418: symbol reads (toPrimitive/iterator/inspect)
+// must stay undefined — returning '' breaks coercion
+// and JSON walks over a missed element.
+const EMPTY_ATTRS = new Proxy({}, {
+  get: (t, p) => (typeof p === 'symbol' ? undefined : ''),
+});
 function emptyCompatElement() {
   const el = new CompatElement(null);
   Object.defineProperty(el, 'attributes', { get: () => EMPTY_ATTRS });
@@ -895,6 +900,23 @@ class VeneraCompat {
       }
     }
 
+    const looseHasMore = (raw) => {
+      const v = raw.hasMore ?? raw.has_next ?? raw.hasNext;
+      if (typeof v === 'boolean') return v;
+      if (typeof v === 'number') return v !== 0;
+      if (typeof v === 'string') {
+        const t = v.trim().toLowerCase();
+        if (t === 'true' || t === '1' || t === 'yes') return true;
+        if (t === 'false' || t === '0' || t === 'no' || t === '') return false;
+      }
+      const cursor = raw.next ?? raw.cursor ?? raw.nextCursor;
+      if (cursor !== undefined) {
+        return cursor !== null && cursor !== ''
+          && !(typeof cursor === 'object'
+            && Object.keys(cursor).length === 0);
+      }
+      return undefined;
+    };
     const adaptPaged = (raw) => {
       if (Array.isArray(raw)) return { items: raw, hasMore: false };
       if (raw && typeof raw === 'object') {
@@ -928,9 +950,8 @@ class VeneraCompat {
         return {
           items,
           maxPage: raw.maxPage ?? raw.totalPages ?? raw.pageCount,
-          hasMore: typeof raw.hasMore === 'boolean' ? raw.hasMore
-            : (typeof raw.has_next === 'boolean' ? raw.has_next
-              : (raw.next !== undefined ? raw.next !== null : undefined)),
+          // B419: loose hasMore (1/0, "true") + cursor.
+          hasMore: looseHasMore(raw),
           total: raw.total ?? raw.totalCount,
         };
       }
@@ -1050,10 +1071,63 @@ class VeneraCompat {
     if (instance.category && Array.isArray(instance.category.parts)) {
       def.categories = async () => {
         const out = [];
+        // B419: part shapes from public configs — fixed
+        // string lists (+categoryParams / groupParam),
+        // {label, target:{attributes:{category,param}}}
+        // entries, dynamic parts with an async loader,
+        // and itemType 'search' parts.
+        const pushEntry = (entry, part, paramHint) => {
+          const itemType = part.itemType === 'search' ? 'search' : 'category';
+          if (entry && typeof entry === 'object') {
+            const target = entry.target || {};
+            const attrs = target.attributes || {};
+            // name = load argument (category/keyword),
+            // label = display text; they can differ.
+            const name = attrs.category ?? target.keyword
+              ?? entry.name ?? entry.title ?? entry.label;
+            if (name === undefined || name === null || name === '') return;
+            const param = attrs.param ?? target.param ?? entry.param
+              ?? entry.id ?? paramHint ?? name;
+            out.push({
+              name: String(name),
+              label: String(entry.label ?? name),
+              // category=name, param=id, never null.
+              id: param === null || param === undefined || param === ''
+                ? String(name) : String(param),
+              group: part.name || '',
+              itemType: target.page === 'search' || target.action === 'search'
+                ? 'search' : itemType,
+            });
+          } else if (entry !== undefined && entry !== null && entry !== '') {
+            const param = paramHint ?? entry;
+            out.push({
+              name: String(entry),
+              id: param === null || param === '' ? String(entry) : String(param),
+              group: part.name || '',
+              itemType,
+            });
+          }
+        };
         for (const part of instance.category.parts) {
-          const names = part.categories || [];
+          if (!part || typeof part !== 'object') continue;
+          let entries = part.categories || [];
+          if (part.type === 'dynamic' && typeof part.loader === 'function') {
+            try {
+              const loaded = await part.loader.call(part);
+              if (Array.isArray(loaded)) entries = loaded;
+            } catch (e) {
+              // One dead dynamic part must not kill the
+              // fixed parts beside it.
+              compat.engine.logger.warn('compat',
+                `category loader failed: ${e && e.message ? e.message : e}`);
+            }
+          }
           const params = part.categoryParams || [];
-          names.forEach((name, i) => out.push({ name, id: params[i] || name, group: part.name || '' }));
+          entries.forEach((entry, i) => pushEntry(
+            entry, part,
+            params[i] !== undefined ? params[i]
+              : (part.groupParam !== undefined && part.groupParam !== null
+                ? part.groupParam : undefined)));
         }
         return out;
       };
@@ -1061,8 +1135,23 @@ class VeneraCompat {
 
     if (instance.categoryComics && typeof instance.categoryComics.load === 'function') {
       def.category = async (ctx, { category, param, page, options }) => withH(ctx, async () => {
+        let opts = options && options.length
+          ? options : categoryOptionDefaults(instance);
+        // B419: optionLoader-only sources (no optionList)
+        // still get their dynamic option defaults.
+        if (!opts.length
+          && typeof instance.categoryComics.optionLoader === 'function') {
+          try {
+            const groups = await instance.categoryComics
+              .optionLoader(category, param);
+            if (Array.isArray(groups)) {
+              opts = groups.map((g) => optionDefaultValue(
+                g && typeof g === 'object' ? g : { options: g }));
+            }
+          } catch (e) { /* defaults stay empty, load still runs */ }
+        }
         const raw = await instance.categoryComics.load(
-          category, param, options && options.length ? options : categoryOptionDefaults(instance), page);
+          category, param, opts, page);
         const paged = adaptPaged(raw);
         await thumbnailPass(paged.items);
         return { ...paged, hasMore: paged.maxPage ? page < paged.maxPage : paged.hasMore };
@@ -1128,6 +1217,17 @@ class VeneraCompat {
           }
           if (images && images.length) break;
           node = next;
+        }
+        // B419: index-keyed object {images:{1:url,2:url}}.
+        if (images === null && raw && typeof raw === 'object') {
+          const holder = (raw.images && typeof raw.images === 'object'
+              && !Array.isArray(raw.images)) ? raw.images
+            : (raw.pages && typeof raw.pages === 'object'
+              && !Array.isArray(raw.pages)) ? raw.pages : raw;
+          const keys = Object.keys(holder)
+            .filter((k) => /^\d+$/.test(k))
+            .sort((a, b) => Number(a) - Number(b));
+          if (keys.length) images = keys.map((k) => holder[k]);
         }
         if (images === null) {
           throw new Error('loadEp returned no image list');
@@ -1825,7 +1925,7 @@ function normalizeComic(raw, sourceKey) {
   // — fields live one level down, top level wins.
   const attrs = isPlainObject(raw.attributes) ? raw.attributes : {};
   const pick = (keys) => firstText(raw, keys) || firstText(attrs, keys);
-  const id = pick(['id', 'comicId', 'mangaId', 'bookId', 'uuid', 'path_word', 'slug']);
+  const id = pick(['id', 'comicId', 'mangaId', 'bookId', 'uuid', 'path_word', 'slug', 'gid', 'aid']);
   const title = pick(['title', 'name', 'bookName', 'comicName', 'label']);
   // An id-bearing item is kept even when its title is empty
   // (some sources return alt-title maps the host resolves);
@@ -1834,8 +1934,14 @@ function normalizeComic(raw, sourceKey) {
   const tags = [];
   const rawTags = raw.tags ?? raw.tagList ?? raw.themes ?? raw.genres
     ?? attrs.tags ?? attrs.genres;
+  // B419: namespace Map {group: [names]} / {group: name}
+  // (also a real JS Map from ComicDetails).
+  const tagMap = rawTags instanceof Map ? Object.fromEntries(rawTags)
+    : (isPlainObject(rawTags) ? rawTags : null);
   const tagList = Array.isArray(rawTags) ? rawTags
-    : (typeof rawTags === 'string' && rawTags ? rawTags.split(/[,，、]/) : []);
+    : (typeof rawTags === 'string' && rawTags ? rawTags.split(/[,，、]/)
+      : (tagMap ? Object.values(tagMap).flatMap(
+          (v) => Array.isArray(v) ? v : [v]) : []));
   for (const t of tagList) {
     const s = isPlainObject(t)
       ? pickText(t.name ?? t.title ?? t.label
@@ -1850,15 +1956,20 @@ function normalizeComic(raw, sourceKey) {
     subtitle: pick(['subtitle', 'subTitle']),
     author: pick(['author', 'authors', 'artist', 'writer']),
     cover: pick(['cover', 'coverUrl', 'cover_url', 'thumb', 'thumbnail',
-      'image', 'img', 'pic', 'poster']),
+      'thumbnailUrl', 'image', 'imageUrl', 'img', 'pic', 'picUrl', 'poster']),
     coverHeaders: normalizeHeaders(raw.coverHeaders),
     coverTransformOf: raw.coverTransformOf ? str(raw.coverTransformOf) : null,
     description: pick(['description', 'desc', 'summary', 'brief', 'intro']),
-    status: normalizeStatus(pick(['status', 'state', 'serialStatus'])),
+    status: normalizeStatus(pick(['status', 'state', 'serialStatus',
+      'updateStatus', 'comicStatus', 'mangaStatus', 'serial_status'])
+      || (typeof (raw.isFinished ?? raw.finished) === 'boolean'
+        ? ((raw.isFinished ?? raw.finished) ? 'finished' : 'ongoing')
+        : '')),
     tags,
-    rating: raw.rating === undefined ? null : num(raw.rating, NaN) || null,
+    rating: (raw.rating ?? raw.stars ?? raw.score) === undefined ? null
+      : num(raw.rating ?? raw.stars ?? raw.score, NaN) || null,
     updatedAt: pick(['updatedAt', 'updated_at', 'datetime_updated',
-      'lastUpdate', 'lastUpdated']),
+      'lastUpdate', 'lastUpdated', 'updateTime', 'updateDate']),
     raw,
   };
 }
@@ -1866,10 +1977,13 @@ function normalizeComic(raw, sourceKey) {
 function normalizeStatus(raw) {
   const v = str(raw).trim().toLowerCase();
   if (!v) return '';
-  if (v === 'ongoing' || v.includes('连载') || v.includes('連載')) return 'ongoing';
-  if (v === 'completed' || v.includes('完结') || v.includes('完結') || v.includes('已完')) return 'completed';
-  if (v === 'hiatus') return 'hiatus';
-  if (v === 'cancelled' || v.includes('腰斩')) return 'cancelled';
+  if (v === 'ongoing' || v.includes('连载') || v.includes('連載')
+    || v.includes('更新中') || v.includes('serial')) return 'ongoing';
+  if (v === 'completed' || v === 'finished' || v.includes('完结')
+    || v.includes('完結') || v.includes('已完') || v.includes('完本')
+    || v.includes('complete')) return 'completed';
+  if (v === 'hiatus' || v.includes('休刊') || v.includes('停更')) return 'hiatus';
+  if (v === 'cancelled' || v.includes('腰斩') || v.includes('cancel')) return 'cancelled';
   return v;
 }
 
@@ -1917,9 +2031,20 @@ function normalizePaged(raw, sourceKey, extra = {}) {
   let hasMore = null;
   let maxPage = null;
   if (isPlainObject(raw)) {
-    if (typeof raw.hasMore === 'boolean') hasMore = raw.hasMore;
-    else if (typeof raw.has_next === 'boolean') hasMore = raw.has_next;
-    else if (raw.next !== undefined) hasMore = raw.next !== null;
+    // B419: loose hasMore spellings + cursor forms.
+    const hm = raw.hasMore ?? raw.has_next ?? raw.hasNext;
+    if (typeof hm === 'boolean') hasMore = hm;
+    else if (typeof hm === 'number') hasMore = hm !== 0;
+    else if (typeof hm === 'string' && hm.trim() !== '') {
+      const t = hm.trim().toLowerCase();
+      hasMore = t === 'true' || t === '1' || t === 'yes';
+    } else {
+      const cursor = raw.next ?? raw.cursor ?? raw.nextCursor;
+      if (cursor !== undefined) {
+        hasMore = cursor !== null && cursor !== ''
+          && !(isPlainObject(cursor) && Object.keys(cursor).length === 0);
+      }
+    }
     const mp = raw.maxPage ?? raw.totalPages ?? raw.pageCount ?? raw.pages;
     if (mp !== undefined) maxPage = num(mp, 0) || null;
     const total = raw.total ?? raw.totalCount;
@@ -2209,6 +2334,20 @@ function normalizePages(raw, extra = {}) {
     if (list && list.length) break;
     node = next;
   }
+  // B419: index-keyed object {0: url, 1: url} / nested
+  // {images: {1: url, 2: url}} — numeric keys in order.
+  if (!Array.isArray(list)) {
+    const holder = isPlainObject(raw)
+      ? (isPlainObject(raw.images) ? raw.images
+        : isPlainObject(raw.pages) ? raw.pages : raw)
+      : null;
+    if (holder) {
+      const keys = Object.keys(holder)
+        .filter((k) => /^\d+$/.test(k))
+        .sort((a, b) => Number(a) - Number(b));
+      if (keys.length) list = keys.map((k) => holder[k]);
+    }
+  }
   if (!Array.isArray(list)) {
     throw new MkError(ERR.BAD_RESULT, 'pages result has no image list', extra);
   }
@@ -2243,25 +2382,43 @@ function normalizePages(raw, extra = {}) {
 /// string lists, or grouped {group: [names]} shapes.
 function normalizeCategories(raw, extra = {}) {
   const out = [];
-  const push = (name, id, group) => {
+  const push = (name, id, group, itemType, label) => {
     const n = str(name);
-    if (n) out.push({ name: n, id: str(id, n), group: str(group) });
+    if (n) {
+      out.push({
+        name: n, id: str(id, n), group: str(group),
+        itemType: itemType === 'search' ? 'search' : 'category',
+        label: str(label, n),
+      });
+    }
+  };
+  const pushEntry = (entry, group) => {
+    if (isPlainObject(entry)) {
+      const target = isPlainObject(entry.target) ? entry.target : {};
+      const attrs = isPlainObject(target.attributes)
+        ? target.attributes : {};
+      push(
+        attrs.category ?? target.keyword ?? entry.name
+          ?? entry.title ?? entry.label,
+        entry.id ?? entry.key ?? entry.param ?? attrs.param
+          ?? target.param,
+        entry.group ?? group,
+        entry.itemType ?? (target.page === 'search'
+          || target.action === 'search' ? 'search' : undefined),
+        entry.label);
+    } else {
+      push(entry, entry, group);
+    }
   };
   if (Array.isArray(raw)) {
-    for (const entry of raw) {
-      if (isPlainObject(entry)) push(entry.name ?? entry.title, entry.id ?? entry.key ?? entry.param, entry.group);
-      else push(entry, entry, '');
-    }
+    for (const entry of raw) pushEntry(entry, '');
     return out;
   }
   if (isPlainObject(raw)) {
     for (const group of Object.keys(raw)) {
       const value = raw[group];
       if (Array.isArray(value)) {
-        for (const entry of value) {
-          if (isPlainObject(entry)) push(entry.name ?? entry.title, entry.id ?? entry.key ?? entry.param, group);
-          else push(entry, entry, group);
-        }
+        for (const entry of value) pushEntry(entry, group);
       }
     }
     return out;

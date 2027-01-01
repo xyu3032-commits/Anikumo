@@ -8,6 +8,7 @@ import 'package:anikumo/bean/widget/empty_state_widget.dart';
 import 'package:anikumo/pages/manga/manga_verification_page.dart';
 import 'package:anikumo/pages/manga/manga_loading_widgets.dart';
 import 'package:anikumo/pages/manga/manga_widgets.dart';
+import 'package:anikumo/pages/manga/manga_categories_page.dart' show MangaCategoryArgs;
 import 'package:anikumo/services/gap29/gap29_system.dart';
 import 'package:anikumo/services/manga/js/js_manga_source.dart';
 import 'package:anikumo/services/manga/manga_api.dart';
@@ -44,6 +45,21 @@ class _MangaExploreTabState extends State<MangaExploreTab> {
   /// one of their loads succeeds again — the fold-away the
   /// novel home got in batch 46, in chip form.
   final Set<String> _failedIds = {};
+
+  // B417: category chips for the selected source — 全部
+  // browse had no category entry at all.
+  List<MangaTag> _tags = const [];
+  String _tagsForId = '';
+
+  void _loadTags(MangaSource source) {
+    if (_tagsForId == source.id) return;
+    _tagsForId = source.id;
+    source.tags().timeout(const Duration(seconds: 20)).then((tags) {
+      if (mounted && _tagsForId == source.id) {
+        setState(() => _tags = tags);
+      }
+    }).catchError((_) {});
+  }
 
   void _onGridAvailability(String sourceId, bool ok) {
     if (ok) {
@@ -198,6 +214,39 @@ class _MangaExploreTabState extends State<MangaExploreTab> {
               },
             ),
           ),
+          Builder(builder: (context) {
+            _loadTags(selected);
+            if (_tags.isEmpty) return const SizedBox.shrink();
+            return SizedBox(
+              height: 44,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(S.t('全部')),
+                      selected: true,
+                      onSelected: (_) {},
+                    ),
+                  ),
+                  for (final tag in _tags.take(60))
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: ActionChip(
+                        label: Text(tag.name),
+                        onPressed: () => context.pushNamed(
+                          '/manga/category',
+                          arguments:
+                              MangaCategoryArgs(source: selected, tag: tag),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          }),
           Expanded(
             child: MangaSourceGrid(
               key: ValueKey('explore-${selected.id}'),

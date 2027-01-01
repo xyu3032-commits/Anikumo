@@ -513,10 +513,37 @@ class MangaHttp {
         return (reply: reply, headers: fields, size: body.length);
       }),
       safe: retry && reqData == null && (verb == 'GET' || verb == 'HEAD'),
-      maxAttempts: 2,
+      // B418: connection-reset hosts (copy API) need a
+      // third attempt; backoff in mangaRetry spaces them.
+      maxAttempts: 3,
       status: (value) => value.reply['status'] as int,
     );
-    var result = await send(url, headers, data);
+    late ({Map<String, dynamic> reply, Map<String, dynamic> headers, int size})
+    result;
+    try {
+      result = await send(url, headers, data);
+    } on DioException catch (e) {
+      // B418: known API mirror hosts — the copy API host
+      // resets connections for stretches (device + curl
+      // empty-reply) while its mirror serves the same
+      // paths. One mirror attempt on transport failure,
+      // idempotent reads only; original error rethrows if
+      // the mirror also fails.
+      final mirror = (retry && data == null && (verb == 'GET' || verb == 'HEAD'))
+          ? mangaMirrorUrl(url)
+          : null;
+      if (mirror == null ||
+          !const {
+            DioExceptionType.connectionError,
+            DioExceptionType.connectionTimeout,
+            DioExceptionType.receiveTimeout,
+            DioExceptionType.sendTimeout,
+          }.contains(e.type)) {
+        rethrow;
+      }
+      result = await send(mirror, headers, data);
+      result.reply['mirrorRetry'] = mirror;
+    }
     // B412: a `br` body cannot be decoded here (no brotli
     // in dart:io) and must not reach the source as garbage
     // bytes. Retry once advertising only gzip/deflate —
@@ -542,6 +569,46 @@ class MangaHttp {
       } catch (_) {
         result.reply['contentDecoding'] =
             '${result.reply['contentDecoding']}+br-retry-failed';
+      }
+    }
+    // B418: bot-challenge retry. MangaDex's API answers a
+    // browser UA with a 302 to /edge/challenge (HTML 200
+    // after redirects — the explore "response is not JSON"
+    // report); curl proof: browser UA -> challenge HTML,
+    // app UA -> JSON 200. Our host injects a browser UA
+    // when the source set none, so retry once with a
+    // non-browser UA and no client-hint/fetch-metadata
+    // headers. Idempotent reads only.
+    if (retry &&
+        data == null &&
+        (verb == 'GET' || verb == 'HEAD') &&
+        isMangaBotChallenge(
+          finalUrl: '${result.reply['url'] ?? ''}',
+          body: '${result.reply['body'] ?? ''}',
+          responseKind: '${result.reply['responseKind'] ?? ''}',
+        )) {
+      final appHeaders = <String, dynamic>{
+        for (final e in headers.entries)
+          if (!e.key.toLowerCase().startsWith('sec-') &&
+              e.key.toLowerCase() != 'user-agent')
+            e.key: e.value,
+        'User-Agent': 'Anikumo/1.6.5',
+        'Accept': 'application/json, */*;q=0.8',
+      };
+      try {
+        final next = await send(url, appHeaders, data);
+        if (!isMangaBotChallenge(
+          finalUrl: '${next.reply['url'] ?? ''}',
+          body: '${next.reply['body'] ?? ''}',
+          responseKind: '${next.reply['responseKind'] ?? ''}',
+        )) {
+          next.reply['challengeRetry'] = 'app-ua-ok';
+          result = next;
+        } else {
+          result.reply['challengeRetry'] = 'app-ua-still-challenged';
+        }
+      } catch (_) {
+        result.reply['challengeRetry'] = 'app-ua-failed';
       }
     }
     // B409: HTTP 400 retry variants. A 400 is the server
@@ -628,4 +695,44 @@ class MangaHttp {
     _gate.maxConcurrent = _adaptive.limit;
     return result.reply;
   }
+}
+
+
+/// B418: bot-challenge page detection (MangaDex edge
+/// challenge and kin): final URL on a challenge path, or
+/// an HTML body naming the challenge. Plain HTML source
+/// pages (responseKind html, no challenge wording) do
+/// not match.
+bool isMangaBotChallenge({
+  required String finalUrl,
+  required String body,
+  required String responseKind,
+}) {
+  final lowerUrl = finalUrl.toLowerCase();
+  if (lowerUrl.contains('/edge/challenge') ||
+      lowerUrl.contains('bot-challenge') ||
+      lowerUrl.contains('/challenge?')) {
+    return true;
+  }
+  final head = body.length > 4096 ? body.substring(0, 4096) : body;
+  final lower = head.toLowerCase();
+  return lower.contains('bot challenge') ||
+      lower.contains('redirecting to bot challenge') ||
+      (responseKind == 'html' &&
+          lower.contains('challenge') &&
+          lower.contains('verify you are human'));
+}
+
+/// B418: same-path mirror for API hosts known to reset
+/// connections in stretches. Null when no mirror known.
+String? mangaMirrorUrl(String url) {
+  final uri = Uri.tryParse(url);
+  if (uri == null) return null;
+  const mirrors = {
+    'api.copy2000.online': 'api.copy-manga.com',
+    'api.copy-manga.com': 'api.copy2000.online',
+  };
+  final host = mirrors[uri.host.toLowerCase()];
+  if (host == null) return null;
+  return uri.replace(host: host).toString();
 }

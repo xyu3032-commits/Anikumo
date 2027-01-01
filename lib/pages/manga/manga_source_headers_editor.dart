@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:anikumo/bean/dialog/dialog.dart';
 import 'package:anikumo/services/i18n/app_strings.dart';
 import 'package:anikumo/services/manga/manga_header_presets.dart';
+import 'package:anikumo/services/manga/manga_header_strategies.dart';
 import 'package:anikumo/services/manga/manga_header_probe.dart';
 import 'package:anikumo/services/manga/manga_source_headers.dart';
 
@@ -102,9 +103,14 @@ class _MangaSourceHeadersEditorState extends State<MangaSourceHeadersEditor> {
         ],
       ),
     );
+    // B420: dialog controllers were leaked per edit.
+    final keyText = keyController.text;
+    final valueText = valueController.text;
+    keyController.dispose();
+    valueController.dispose();
     if (saved != true) return;
-    final key = keyController.text.trim();
-    final value = valueController.text.trim();
+    final key = keyText.trim();
+    final value = valueText.trim();
     if (key.isEmpty || value.isEmpty) return;
     setState(() {
       if (existingKey != null && existingKey != key) {
@@ -241,7 +247,7 @@ class _MangaSourceHeadersEditorState extends State<MangaSourceHeadersEditor> {
             spacing: 8,
             runSpacing: 8,
             children: [
-              for (final preset in mangaHeaderPresets)
+              for (final preset in [...mangaHeaderPresets, ...mangaHeaderPresetsExtra])
                 ActionChip(
                   label: Text(S.t(preset.labelKey)),
                   onPressed: _probing
