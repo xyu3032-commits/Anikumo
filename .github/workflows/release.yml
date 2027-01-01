@@ -50,6 +50,19 @@ jobs:
           if [ -z "$VER" ]; then VER="${GITHUB_REF_NAME#v}"; fi
           echo "VERSION=$VER" >> "$GITHUB_ENV"
       - run: flutter pub get
+      - name: Fetch WanShu closed SDK (private, binaries only)
+        env:
+          GH_TOKEN: ${{ secrets.WANSHU_SDK_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            gh repo clone xyu3032-commits/wanshu-sdk /tmp/wanshu-sdk -- --depth 1
+            mkdir -p android/app/src/main/jniLibs
+            cp -r /tmp/wanshu-sdk/android/* android/app/src/main/jniLibs/
+            ls -R android/app/src/main/jniLibs
+            if find android/app/src/main/jniLibs -name '*.cpp' -o -name '*.hpp' -o -name '*.ws' | grep .; then echo "source leak"; exit 1; fi
+          else
+            echo "WANSHU_SDK_TOKEN missing; building without WanShu (Dart fallback)"
+          fi
       - name: Inject built-in keys from secrets (optional)
         env:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
